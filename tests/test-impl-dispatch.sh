@@ -102,7 +102,10 @@ same "directory marker"
 rmdir "$MARK"
 ln -s "$D/no-such-file" "$MARK"
 same "dangling link marker"
-rm -f "$MARK"
+printf 'zzz\n' >"$D/elsewhere"
+ln -s "$D/elsewhere" "$MARK"
+same "symlink marker to a readable file"
+rm -f "$MARK" "$D/elsewhere"
 
 echo "== unit: for a native verb an unknown value is an error, never a silent fallback =="
 RIGFORGE_IMPL=zzz rig2 help
@@ -134,6 +137,34 @@ ln -s "$D/no-such-file" "$MARK2"
 rig2 help
 check "a dangling link marker is an error" 1 "$rc"
 rm -f "$MARK2"
+printf 'zzzcanary\n' >"$D/elsewhere"
+ln -s "$D/elsewhere" "$MARK2"
+rig2 help
+check "a marker symlinked to a readable file is an error" 1 "$rc"
+has "the symlink-marker error names the marker" "empty or unreadable" "$err"
+lacks "the symlink target contents are not reported" "zzzcanary" "$err"
+rm -f "$MARK2" "$D/elsewhere"
+mkfifo "$MARK2"
+rig2 help
+check "a fifo marker is refused instead of blocking" 1 "$rc"
+has "the fifo-marker error names the marker" "empty or unreadable" "$err"
+rm -f "$MARK2"
+head -c 200000 /dev/zero | tr '\0' x >"$MARK2"
+rig2 help
+check "a huge marker is an error" 1 "$rc"
+check "the huge-marker error is bounded" yes "$([ "${#err}" -lt 5000 ] && echo yes || echo "no:${#err}")"
+rm -f "$MARK2"
+printf 'es\033[1mcapes\n' >"$MARK2"
+rig2 help
+has "a marker control character is still named as unknown" "Unknown RIGFORGE_IMPL value" "$err"
+lacks "a marker control character never reaches the terminal" "$(printf '\033')" "$err"
+rm -f "$MARK2"
+printf 'lit\\033]66;66a\n' >"$MARK2"
+rig2 help
+lacks "a marker backslash escape is not interpreted" "$(printf '\033')" "$err"
+rm -f "$MARK2"
+RIGFORGE_IMPL=$'rs\033X' rig2 help
+lacks "an environment control character never reaches the terminal" "$(printf '\033')" "$err"
 printf 'bash\n' >"$MARK2"
 rig2 help
 check "marker bash takes the Bash path: output" "$base2" "$rc:$out"
