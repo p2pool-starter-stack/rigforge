@@ -49,15 +49,19 @@ check 0 "linux.sh runs every pass by default" test "$(ran)" = "deploy appliance 
 
 GATE_LINE="$(grep -F 'scripts/require-success.sh' "$ROOT/.github/workflows/ci.yml")"
 for id in deploy appliance isolation allowlist; do
-    check 0 "ci.yml gates the $id step" grep -qE "^ +id: $id\$" "$ROOT/.github/workflows/ci.yml"
+    check 0 "ci.yml gates the $id step" grep -qE "^ +id: assert_$id\$" "$ROOT/.github/workflows/ci.yml"
     var="$(printf '%s' "$id" | tr '[:lower:]' '[:upper:]')"
-    check 0 "ci.yml maps $var to the $id outcome" grep -qE "^ +$var: \\$\\{\\{ steps\\.$id\\.outcome \\}\\}\$" "$ROOT/.github/workflows/ci.yml"
+    check 0 "ci.yml maps $var to the $id outcome" grep -qE "^ +$var: \\$\\{\\{ steps\\.assert_$id\\.outcome \\}\\}\$" "$ROOT/.github/workflows/ci.yml"
     case "$id" in
-    allowlist) run='docker run .* bash /src/tests/test-api-allowlist-linux\.sh' ;;
+    allowlist) run='run: docker run .* bash /src/tests/test-api-allowlist-linux\.sh' ;;
     *) run="run: bash tests/e2e/linux\\.sh $id" ;;
     esac
-    check 0 "ci.yml runs the $id pass in the $id step" bash -c 'grep -A4 -E "^ +id: $1\$" "$2" | grep -qE -- "^ +$3\$"' _ "$id" "$ROOT/.github/workflows/ci.yml" "$run"
-    check 0 "ci.yml runs the $id step after a failed sibling" bash -c 'grep -A1 -E "^ +id: $1\$" "$2" | grep -qE "^ +if: \\\$\{\{ !cancelled\(\) \}\}\$"' _ "$id" "$ROOT/.github/workflows/ci.yml"
+    check 0 "ci.yml runs the $id pass in the $id step" bash -c 'grep -A4 -E "^ +id: assert_$1\$" "$2" | grep -qE -- "^ +$3\$"' _ "$id" "$ROOT/.github/workflows/ci.yml" "$run"
+    case "$id" in
+    allowlist) cond=" \\&\\& steps\\.setup_allowlist_image\\.outcome == 'success'" ;;
+    *) cond="" ;;
+    esac
+    check 0 "ci.yml runs the $id step after a failed sibling" bash -c 'grep -A1 -E "^ +id: assert_$1\$" "$2" | grep -qE "^ +if: \\\$\{\{ !cancelled\(\)$3 \}\}\$"' _ "$id" "$ROOT/.github/workflows/ci.yml" "$cond"
     case "$GATE_LINE" in
     *"\"$id=\$$var\""*) echo "PASS: gate line lists $id" ;;
     *)
@@ -66,7 +70,7 @@ for id in deploy appliance isolation allowlist; do
         ;;
     esac
 done
-check 0 "ci.yml always runs the gate step" bash -c 'grep -A1 -F -- "- name: Require every Docker mode" "$1" | grep -qE "^ +if: \\\$\{\{ always\(\) \}\}\$"' _ "$ROOT/.github/workflows/ci.yml"
+check 0 "ci.yml always runs the gate step" bash -c 'grep -A1 -E "^ +id: assert_docker_modes\$" "$1" | grep -qE "^ +if: \\\$\{\{ always\(\) \}\}\$"' _ "$ROOT/.github/workflows/ci.yml"
 check 1 "ci.yml lets no step continue on error" grep -q 'continue-on-error' "$ROOT/.github/workflows/ci.yml"
 
 G="$ROOT/scripts/require-success.sh"
