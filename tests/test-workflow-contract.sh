@@ -133,8 +133,10 @@ for wf in sys.argv[1:]:
                 allowed_ifs = ("runner.os == 'Linux'",)
             elif sidv == "assert_categorize":
                 allowed_ifs = ("always()",)
-            elif job == "e2e" and sidv in ("assert_deploy", "assert_appliance", "assert_isolation", "setup_allowlist_image", "assert_allowlist"):
+            elif job == "e2e" and sidv in ("assert_deploy", "assert_appliance", "assert_isolation", "setup_allowlist_image"):
                 allowed_ifs = ("${{ !cancelled() }}",)
+            elif job == "e2e" and sidv == "assert_allowlist":
+                allowed_ifs = ("${{ !cancelled() && steps.setup_allowlist_image.outcome == 'success' }}",)
             elif job == "e2e" and sidv == "assert_docker_modes":
                 allowed_ifs = ("${{ always() }}",)
             elif sidv == "cleanup_allowlist_image":

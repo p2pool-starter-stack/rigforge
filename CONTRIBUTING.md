@@ -125,8 +125,9 @@ gitleaks scan and its checksum-verified install, the online zizmor advisory audi
 the allowlist kernel-test pair, the deploy, appliance and isolation e2e passes and the
 `assert: Require every Docker mode` gate over them, the stock-home matrix, the Homebrew formula proof
 and its OS matrix, every `make lint*`/`make test*` entry point CI runs) stops appearing with its exact command.
-The e2e passes, the allowlist image build and its test run under `if: ${{ !cancelled() }}` so one
-failed mode does not hide the others. The test pins
+The e2e passes and the allowlist image build run under `if: ${{ !cancelled() }}` so one failed mode
+does not hide the others; the allowlist test runs only once its image built, so a failed build shows
+as a red `setup-allowlist-image` row, a skipped `assert-allowlist` row and a red gate. The test pins
 workflow text, not hosted execution: a green hosted run is what proves the environment itself stayed
 honest.
 

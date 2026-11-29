@@ -248,7 +248,7 @@ jobs:
         run: docker build -q -t rigforge-allowlist tests/docker
       - name: "assert: API allowlist kernel test"
         id: assert_allowlist
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.setup_allowlist_image.outcome == 'success' }}
         run: docker run --rm --privileged -v "$PWD:/src:ro" rigforge-allowlist bash /src/tests/test-api-allowlist-linux.sh
       - name: "cleanup: Remove the API allowlist kernel test image"
         id: cleanup_allowlist_image

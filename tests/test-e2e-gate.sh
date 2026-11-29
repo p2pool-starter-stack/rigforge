@@ -57,7 +57,11 @@ for id in deploy appliance isolation allowlist; do
     *) run="run: bash tests/e2e/linux\\.sh $id" ;;
     esac
     check 0 "ci.yml runs the $id pass in the $id step" bash -c 'grep -A4 -E "^ +id: assert_$1\$" "$2" | grep -qE -- "^ +$3\$"' _ "$id" "$ROOT/.github/workflows/ci.yml" "$run"
-    check 0 "ci.yml runs the $id step after a failed sibling" bash -c 'grep -A1 -E "^ +id: assert_$1\$" "$2" | grep -qE "^ +if: \\\$\{\{ !cancelled\(\) \}\}\$"' _ "$id" "$ROOT/.github/workflows/ci.yml"
+    case "$id" in
+    allowlist) cond=" \\&\\& steps\\.setup_allowlist_image\\.outcome == 'success'" ;;
+    *) cond="" ;;
+    esac
+    check 0 "ci.yml runs the $id step after a failed sibling" bash -c 'grep -A1 -E "^ +id: assert_$1\$" "$2" | grep -qE "^ +if: \\\$\{\{ !cancelled\(\)$3 \}\}\$"' _ "$id" "$ROOT/.github/workflows/ci.yml" "$cond"
     case "$GATE_LINE" in
     *"\"$id=\$$var\""*) echo "PASS: gate line lists $id" ;;
     *)
