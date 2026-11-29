@@ -16,9 +16,9 @@ Three things moved since the issue was filed. The release workflow now builds st
 
 | Channel | How the binary arrives | Trust path |
 |---|---|---|
-| Release `.zip`/`.tar.gz` (#708, shipped) | Inside the bundle: `bin/rigforge-<tag>-<arch>-unknown-linux-musl` beside the deploy tree | `sha256sum -c SHA256SUMS`, the same checksums-only posture as the bundle itself (SECURITY.md) |
-| apt (#731) | Inside the `.deb` | The signed feed with the pinned fingerprint (ADR 0003 D3–D6); apt refuses an unsigned package |
-| Homebrew (#732, shipped) | The formula installs the release tarball — the bundle above — whose tree carries `bin/` | The formula pins the tarball's SHA256, generated from `SHA256SUMS`; on macOS the binary plays no role (D7) |
+| Release `.zip`/`.tar.gz` (#708, shipped) | Inside the bundle: `bin/rigforge-<tag>-<arch>-unknown-linux-musl` under a `bin/` dir at the top of the deploy tree | `sha256sum -c SHA256SUMS`, the same checksums-only posture as the bundle itself (SECURITY.md) |
+| apt (#731) | Inside the `.deb` | The signed feed with the pinned fingerprint (ADR 0003 D3–D6); apt refuses to install from an index not signed by that fingerprint |
+| Homebrew (#732, shipped) | The formula installs the release tarball — the bundle above — whose tree carries `bin/` from the first tag cut after #708 (the formula's currently pinned tag predates it) | The formula pins the tarball's SHA256, generated from `SHA256SUMS`; on macOS the binary plays no role (D7) |
 | git clone / remote upgrade | Not in the tree. Setup or upgrade fetches the tag's release asset and verifies it against that release's `SHA256SUMS` before first use (option b) | GitHub over TLS — ADR 0002 D5 — plus the binding and pairing rules of D2 |
 | Appliance (RigForge-only rig role, and Pithead+RigForge) | Baked in at image build from the release assets after an `SHA256SUMS` check; a pin move delivers the matching binary through the appliance's own updater, on the same signed, Tor-only path as the rest of the update (pithead#4212) | The updater's own signature and Tor-only path; no boot-time fetch, no build |
 
