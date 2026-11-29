@@ -89,7 +89,7 @@ to stdout, and a contributor deliberately redirects and reviews it.
 
 ### Test manifest
 
-`tests/manifest.json` lists every suite the Makefile or a workflow runs, with its `file`, `phases`, `all_runs`, `timeout_seconds`, `inputs`, `exit_codes` and `needs`. Phases exist only for harnesses that dispatch on their first argument (`tests/e2e-real.sh`, `tests/e2e-pithead.sh`); every other suite runs whole and has an empty list. `all_runs` is the subset the `all` phase runs. `needs` draws on `needs_vm`, `needs_hardware`, `needs_docker`, `needs_root` and `needs_macos`. The manifest names no CI system, host or status context. `tests/manifest-selftest.sh` runs in `make test-suite` and fails when the phases, `all_runs` or documented inputs drift from the harnesses, or when the Makefile or a workflow runs a `tests/` script that has no suite, so update the manifest in the same change that adds a suite, phase or input. A documented input is any `E2E_*` name in a harness's leading comment block, or any `NAME=` there that the harness does not set itself.
+`tests/manifest.json` lists every suite the Makefile or a workflow runs, with its `file`, `phases`, `all_runs`, `timeout_seconds`, `inputs`, `exit_codes` and `needs`. Phases exist only for harnesses that dispatch on their first argument (`tests/e2e-real.sh`, `tests/e2e-pithead.sh`, `tests/e2e/linux.sh`); every other suite runs whole and has an empty list. `all_runs` is the subset the `all` phase runs. `needs` draws on `needs_vm`, `needs_hardware`, `needs_docker`, `needs_root` and `needs_macos`. The manifest names no CI system, host or status context. `tests/manifest-selftest.sh` runs in `make test-suite` and fails when the phases, `all_runs` or documented inputs drift from the harnesses, or when the Makefile or a workflow runs a `tests/` script that has no suite, so update the manifest in the same change that adds a suite, phase or input. A documented input is any `E2E_*` name in a harness's leading comment block, or any `NAME=` there that the harness does not set itself.
 
 ### Config & docs linting
 
@@ -122,8 +122,11 @@ the red `setup-checkout` step is then the category. `tests/test-workflow-contrac
 (in `make test-suite`) fails when a step loses its category, id, or categorize coverage, when a step
 or job gains an unapproved or misplaced `if:` condition, or when a preserved gate (the full-history
 gitleaks scan and its checksum-verified install, the online zizmor advisory audit, the file-budget base check,
-the allowlist kernel-test pair, the stock-home matrix, the Homebrew formula proof and its OS matrix,
-every `make lint*`/`make test*` entry point) stops appearing with its exact command. The test pins
+the allowlist kernel-test pair, the deploy, appliance and isolation e2e passes and the
+`assert: Require every Docker mode` gate over them, the stock-home matrix, the Homebrew formula proof
+and its OS matrix, every `make lint*`/`make test*` entry point CI runs) stops appearing with its exact command.
+The e2e passes, the allowlist image build and its test run under `if: ${{ !cancelled() }}` so one
+failed mode does not hide the others. The test pins
 workflow text, not hosted execution: a green hosted run is what proves the environment itself stayed
 honest.
 
@@ -201,6 +204,12 @@ RigForge uses a two-branch model (same as [Pithead](https://github.com/p2pool-st
 1. Fork the repo and create a topic branch off `develop`.
 2. Make your change and confirm `shellcheck` passes.
 3. Open a PR against `develop` and fill out the template.
+   Before you submit any bench proof, finish `make lint-all` and `make test`
+   (the suite includes the offline contract credential checks), then submit
+   with `bench-ci submit --base develop`. Retry a submission whose outcome is
+   unknown with its original `--idempotency-key`; a deliberate rerun of a
+   completed job omits the key so the client generates a fresh one. Cancelling
+   superseded runs stays manual.
 4. A PR into `develop` merges on green required checks and review of the head SHA.
    Merges are explicit, never automatic: bring the branch up to date with
    `develop`, then `gh pr merge --squash`. Only the owner's account merges; a PR

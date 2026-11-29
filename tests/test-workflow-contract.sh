@@ -133,6 +133,10 @@ for wf in sys.argv[1:]:
                 allowed_ifs = ("runner.os == 'Linux'",)
             elif sidv == "assert_categorize":
                 allowed_ifs = ("always()",)
+            elif job == "e2e" and sidv in ("assert_deploy", "assert_appliance", "assert_isolation", "setup_allowlist_image", "assert_allowlist"):
+                allowed_ifs = ("${{ !cancelled() }}",)
+            elif job == "e2e" and sidv == "assert_docker_modes":
+                allowed_ifs = ("${{ always() }}",)
             elif sidv == "cleanup_allowlist_image":
                 allowed_ifs = ("always() && steps.setup_allowlist_image.outcome == 'success'",)
             elif sidv and sidv.startswith("cleanup_"):
@@ -227,7 +231,10 @@ for want in \
     'run: make lint-md' \
     'run: make lint-actions' \
     'run: make test-suite' \
-    'run: make test-e2e' \
+    'run: bash tests/e2e/linux.sh deploy' \
+    'run: bash tests/e2e/linux.sh appliance' \
+    'run: bash tests/e2e/linux.sh isolation' \
+    'run: bash scripts/require-success.sh "deploy=$DEPLOY" "appliance=$APPLIANCE" "isolation=$ISOLATION" "allowlist=$ALLOWLIST"' \
     'run: make coverage' \
     'run: sudo bash tests/test-apt-feed.sh' \
     'run: timeout 1800 bash tests/test-stock-home.sh "$TEST_REVISION" "$TEST_EXPECTATION"' \
