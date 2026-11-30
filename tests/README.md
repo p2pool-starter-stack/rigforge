@@ -63,12 +63,16 @@ The opt-in `shared-host` phase of `e2e-pithead.sh` is not part of `all`;
 
 The suite's parse helpers (`parse_and_print`, `parse_rc`, `ats_fails`, `parse_fails`) reuse one parsed
 result per identical observation through [`parse-cache.sh`](parse-cache.sh), whose cache lives only in the
-run's own `$SANDBOX/parse-cache` and dies with it. A hit requires an identical key over the fixture bytes,
-`rigforge.sh` and `util/` content, the PATH stubs and the parse-time environment, so mutating any of them
-between reads forces a fresh parse; failed parses are never stored, so negative cases always re-parse.
-`RIGFORGE_PARSE_CACHE=0` makes every call re-parse; `RIGFORGE_PARSE_CACHE_REPORT=1` prints the running
-calls/hits/parses counters to stderr. [`test-parse-cache.sh`](test-parse-cache.sh) proves the reuse, the
-invalidation, the negative-case exemption and that a wrong cached result turns the suite red.
+run's own `$SANDBOX/parse-cache` and dies with it. A hit requires a matching key over the fixture bytes,
+`rigforge.sh` and the `util/*.sh` plus `util/*.jq` content it sources, the PATH stubs, the `MEMINFO`,
+`CPUINFO` and `RIGFORGE_APPLIANCE_MARKER` files when those are set, and the full environment of the call —
+that last one through exported variables only, so a helper that sets a non-exported shell variable the parse
+reads must not reuse a result. Mutating any of them between reads forces a fresh parse; failed parses are
+never stored, so negative cases always re-parse, and a fixture that parses to an empty value is stored as
+that empty value rather than treated as a failure. `RIGFORGE_PARSE_CACHE=0` makes every call re-parse; the
+suite prints the final `parse-cache: calls=… hits=… parses=…` counters through `pc_summary` when the cache
+is active. [`test-parse-cache.sh`](test-parse-cache.sh) proves the reuse, the invalidation, the negative-case
+exemption and that a served entry is authoritative, which is why every input the parse reads belongs in the key.
 
 `tests/test-randomx-mode.sh`, registered in `tests/run.sh`, covers the RandomX overlay, light-mode
 reservation sizing, tuning candidates, setup preview, and doctor memory warnings with isolated fixtures.

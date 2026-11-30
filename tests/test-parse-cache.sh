@@ -25,7 +25,7 @@ bad() {
     printf '  FAIL %s: %s\n' "$1" "$2"
 }
 assert_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$3], got [$2]"; fi; }
-assert_rc() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected rc $3, got $2"; fi; }
+assert_rc() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected rc $3, got [$2]"; fi; }
 
 summary() {
     printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
@@ -43,7 +43,13 @@ ok "stub factory extracted from run.sh"
 make_stubs "$STUBS"
 source "$ROOT/tests/parse-cache.sh"
 PCDIR="$_PC_DIR"
-pcn() { cat "$PCDIR/$1" 2>/dev/null || printf '0'; }
+pcn() {
+    if [ -f "$PCDIR/$1" ]; then
+        wc -c <"$PCDIR/$1"
+    else
+        printf '0'
+    fi
+}
 delta() { printf '%s' "$(($(pcn "$1") - $2))"; }
 
 mkcfg() {
@@ -87,6 +93,18 @@ assert_rc "cached valid rc still 0" "$r2rc" "0"
 assert_eq "rc-only reads count as calls" "$(delta calls "$calls0")" "5"
 assert_eq "second rc read was served" "$(delta hits "$hits0")" "3"
 
+printf '== the key is fixture content, not the file name ==\n'
+ckjson="{ $POOL, \"uid\": \"pc-ck\" }"
+ck1="$(mkcfg ck1 "$ckjson")"
+ck2="$(mkcfg ck2 "$ckjson")"
+parses0="$(pcn parses)"
+hits0="$(pcn hits)"
+w1="$(parse_and_print "$ck1" "$ROOT" POOLS_JSON)"
+w2="$(parse_and_print "$ck2" "$ROOT" POOLS_JSON)"
+assert_eq "identical bytes under a new name reuse the parse" "$(delta hits "$hits0")" "1"
+assert_eq "one parse served both names" "$(delta parses "$parses0")" "1"
+assert_eq "the reused read matches the fresh one" "$w2" "$w1"
+
 printf '== negative cases are never served from the cache ==\n'
 cbad="$(mkcfg bad '{"pools": [{"url":"noport"}]}')"
 calls0="$(pcn calls)"
@@ -121,7 +139,7 @@ rcu=$?
 assert_rc "poisoned fixture rejected without the cache" "$rcu" "1"
 
 printf '== a mutated fixture forces a fresh parse ==\n'
-c="$(mkcfg mutate "{ $POOL }")"
+c="$(mkcfg mutate "{ $POOL, \"uid\": \"pc-mut\" }")"
 parses0="$(pcn parses)"
 hits0="$(pcn hits)"
 u1="$(parse_and_print "$c" "$ROOT" POOLS_JSON | jq -r '.[0].url')"
@@ -140,6 +158,7 @@ printf ': \n' >>"$WORK/tree/rigforge.sh"
 SCRIPT="$WORK/tree/rigforge.sh"
 parses0="$(pcn parses)"
 a1="$(parse_and_print "$c" "$ROOT" POOLS_JSON)"
+assert_eq "the fresh parse yields the pool fixture" "$(printf '%s' "$a1" | jq -r '.[0].url')" "g:4444"
 assert_eq "script copy parsed once" "$(delta parses "$parses0")" "1"
 printf ': \n' >>"$WORK/tree/rigforge.sh"
 a2="$(parse_and_print "$c" "$ROOT" POOLS_JSON)"
@@ -160,27 +179,30 @@ assert_eq "new environment variable forces a fresh parse" "$(delta parses "$pars
 export PCX_PROBE=2
 e2="$(parse_and_print "$c" "$ROOT" POOLS_JSON)"
 assert_eq "changed environment value forces a fresh parse" "$(delta parses "$parses0")" "2"
-unset PCX_PROBE
+export PCX_PROBE=1
 e3="$(parse_and_print "$c" "$ROOT" POOLS_JSON)"
-assert_eq "restored environment hits again" "$(delta parses "$parses0")" "2"
-assert_eq "restored environment was served" "$(delta hits "$hits0")" "1"
+assert_eq "restored environment value was served" "$(delta hits "$hits0")" "1"
 assert_eq "restored environment returns the same value" "$e3" "$e1"
+unset PCX_PROBE
+e4="$(parse_and_print "$c" "$ROOT" POOLS_JSON)"
+assert_eq "cleared environment parses to the same value" "$(printf '%s' "$e4" | jq -r '.[0].url')" "g:4444"
 
-printf '== a wrong cached result turns the differential guard red ==\n'
-cg="$(mkcfg guard "{ $POOL }")"
-k="$(_pc_key print POOLS_JSON "$cg" "$ROOT")"
-printf 'POISONED' >"$PCDIR/$k"
+printf '== a stored entry is authoritative, so the key is the whole defense ==\n'
+cg="$(mkcfg guard "{ $POOL, \"uid\": \"pc-guard\" }")"
+parses0="$(pcn parses)"
+g1="$(parse_and_print "$cg" "$ROOT" POOLS_JSON)"
+assert_eq "the guard fixture parsed once" "$(delta parses "$parses0")" "1"
+_k=''
+_pc_key _k print POOLS_JSON "$cg" "$ROOT"
+printf 'POISONED' >"$PCDIR/$_k"
 served="$(parse_and_print "$cg" "$ROOT" POOLS_JSON)"
-assert_eq "a stored entry is authoritative for the read path" "$served" "POISONED"
-(
-    RIGFORGE_PARSE_CACHE=0 parse_and_print "$cg" "$ROOT" POOLS_JSON >"$WORK/fresh.out"
-    parse_and_print "$cg" "$ROOT" POOLS_JSON >"$WORK/cached.out"
-    cmp -s "$WORK/fresh.out" "$WORK/cached.out"
-)
-assert_rc "cached-versus-fresh comparison rejects the poisoned entry" "$?" "1"
-rm -f "$PCDIR/$k"
-healed="$(parse_and_print "$cg" "$ROOT" POOLS_JSON | jq -r '.[0].url')"
-assert_eq "clearing the poisoned entry forces the true parse" "$healed" "h:3333"
+assert_eq "a stored entry is served for a matching key" "$served" "POISONED"
+printf '%s\n' '{ "pools": [{"url":"fresh:3333"}] }' >"$cg"
+g2="$(parse_and_print "$cg" "$ROOT" POOLS_JSON)"
+assert_eq "the poisoned entry cannot survive a fixture mutation" "$(printf '%s' "$g2" | jq -r '.[0].url')" "fresh:3333"
+assert_eq "the mutation reparsed past the poisoned entry" "$(delta parses "$parses0")" "2"
+assert_eq "after mutation the cached read matches the uncached read" "$(printf '%s' "$g2" | jq -r '.[0].url')" "$(RIGFORGE_PARSE_CACHE=0 parse_and_print "$cg" "$ROOT" POOLS_JSON | jq -r '.[0].url')"
+unset _k
 
 printf '== positive captured-output reads reuse too ==\n'
 parses0="$(pcn parses)"
@@ -190,6 +212,15 @@ t2="$(ats_fails "$cg")"
 assert_eq "successful captured output is stable" "$t2" "$t1"
 assert_eq "one parse served both captured reads" "$(delta parses "$parses0")" "1"
 assert_eq "second captured read was served" "$(delta hits "$hits0")" "1"
+
+printf '== the counters summarize without a re-parse ==\n'
+calls0="$(pcn calls)"
+pc_out="$(pc_summary)"
+assert_eq "pc_summary adds no parse calls" "$(pcn calls)" "$calls0"
+case "$pc_out" in
+"parse-cache: calls="*"hits="*"parses="*) ok "pc_summary reports labeled counters" ;;
+*) bad "pc_summary reports labeled counters" "got [$pc_out]" ;;
+esac
 
 printf '== the cache lives only in the run sandbox ==\n'
 case "$PCDIR" in

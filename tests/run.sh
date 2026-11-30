@@ -9507,6 +9507,7 @@ fi
 
 bash "$ROOT/tests/docs-replay-commands.sh"
 assert_rc "docs replay markers (#586)" "$?" 0
+pc_summary
 SUITE_COMPLETE=1
 printf 'rigforge tests: \033[1;32m%d passed\033[0m, ' "$PASS"
 if [ "$FAIL" -gt 0 ]; then
