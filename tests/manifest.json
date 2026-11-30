@@ -14,6 +14,18 @@
       "needs": []
     },
     {
+      "name": "parse-cache",
+      "file": "tests/test-parse-cache.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "contract-credentials",
       "file": "tests/test-contract-credentials.sh",
       "phases": [],

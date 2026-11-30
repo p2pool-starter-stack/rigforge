@@ -223,30 +223,9 @@ assert_rc "appliance pool policy rejects edits and preserves tuning (#583)" "$(
     bash "$ROOT/tests/test-appliance-pools.sh" "$SCRIPT" >/dev/null
     echo $?
 )" "0"
-parse_and_print() { # <config_file> <script_dir> <var>
-    (
-        source "$SCRIPT"
-        CONFIG_JSON="$1"
-        SCRIPT_DIR="$2"
-        local var="$3"
-        set +eu
-        PATH="$STUBS:$PATH" parse_config >/dev/null 2>&1
-        printf '%s' "${!var}"
-    )
-}
-# host-resolution regression tests can assert a bare host.
+source "$ROOT/tests/parse-cache.sh"
 pool_host0() { # <config_file> <script_dir>
     parse_and_print "$1" "$2" POOLS_JSON | jq -r '.[0].url | sub(":[0-9]+$"; "")'
-}
-# Same, but we only care about parse_config's exit code.
-parse_rc() { # <config_file> <script_dir>
-    (
-        source "$SCRIPT"
-        CONFIG_JSON="$1"
-        SCRIPT_DIR="$2"
-        set +e
-        PATH="$STUBS:$PATH" parse_config >/dev/null 2>&1
-    )
 }
 
 # Write a config.json into the sandbox and echo its path.
@@ -582,7 +561,6 @@ parse_rc "$c" "$ROOT"
 assert_rc "ACCESS_TOKEN with space rejected" "$?" "1"
 
 # ACCESS_TOKENS (#516): a named map of additional Bearer tokens, one per consuming Pithead stack.
-ats_fails() { (source "$SCRIPT" && CONFIG_JSON="$1" SCRIPT_DIR="$ROOT" && set +e && parse_config 2>&1); }
 c="$(mkconf ats_ok "{ $POOL, \"ACCESS_TOKENS\": {\"bench\": \"bench-tok-1\", \"prod\": \"prod-tok-1\"} }")"
 assert_eq "ACCESS_TOKENS parses as its own JSON object" "$(parse_and_print "$c" "$ROOT" ACCESS_TOKENS_JSON | jq -r '.bench')" "bench-tok-1"
 c="$(mkconf ats_absent "{ $POOL }")"
@@ -2697,7 +2675,6 @@ assert_eq "watchdog interval honours the override" "$(parse_and_print "$c" "$ROO
 assert_eq "max_temp_c honours the override" "$(parse_and_print "$c" "$ROOT" MAX_TEMP_C)" "85"
 c="$(mkconf wd_true "{ $POOL, \"watchdog\": true }")"
 assert_eq "watchdog legacy true -> enabled" "$(wd_mode "$c")" "enabled"
-parse_fails() { (source "$SCRIPT" && CONFIG_JSON="$1" SCRIPT_DIR="$ROOT" && set +e && PATH="$STUBS:$PATH" parse_config 2>&1); }
 c="$(mkconf wd_typo "{ $POOL, \"watchdog\": \"enbaled\" }")"
 assert_contains "watchdog typo hard-errors" "$(parse_fails "$c")" 'Invalid "watchdog" value'
 c="$(mkconf wd_iv0 "{ $POOL, \"watchdog_interval_min\": 0 }")"

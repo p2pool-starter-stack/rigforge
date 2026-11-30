@@ -18,6 +18,7 @@ test: lint test-suite ## Lint + the dependency-free suite (runs on macOS or Linu
 
 test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simulated
 	bash tests/run.sh
+	bash tests/test-parse-cache.sh
 	bash tests/test-doctor-json.sh
 	bash tests/test-contract-credentials.sh
 	bash tests/test-access-token-readiness.sh

@@ -61,6 +61,15 @@ CI median/p90, failures and occupied hours; missing evidence leaves acceptance o
 The opt-in `shared-host` phase of `e2e-pithead.sh` is not part of `all`;
 [docs/shared-host.md](../docs/shared-host.md) describes what it checks and restores.
 
+The suite's parse helpers (`parse_and_print`, `parse_rc`, `ats_fails`, `parse_fails`) reuse one parsed
+result per identical observation through [`parse-cache.sh`](parse-cache.sh), whose cache lives only in the
+run's own `$SANDBOX/parse-cache` and dies with it. A hit requires an identical key over the fixture bytes,
+`rigforge.sh` and `util/` content, the PATH stubs and the parse-time environment, so mutating any of them
+between reads forces a fresh parse; failed parses are never stored, so negative cases always re-parse.
+`RIGFORGE_PARSE_CACHE=0` makes every call re-parse; `RIGFORGE_PARSE_CACHE_REPORT=1` prints the running
+calls/hits/parses counters to stderr. [`test-parse-cache.sh`](test-parse-cache.sh) proves the reuse, the
+invalidation, the negative-case exemption and that a wrong cached result turns the suite red.
+
 `tests/test-randomx-mode.sh`, registered in `tests/run.sh`, covers the RandomX overlay, light-mode
 reservation sizing, tuning candidates, setup preview, and doctor memory warnings with isolated fixtures.
 
