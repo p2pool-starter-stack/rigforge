@@ -28,7 +28,7 @@ _pc_count() {
 
 _pc_note() {
     [ -d "$_PC_DIR" ] && _pc_bump calls
-    if [ "${RIGFORGE_PARSE_CACHE_REPORT:-0}" = 1 ]; then
+    if [ "${RIGFORGE_PARSE_CACHE_REPORT:-1}" = 1 ]; then
         printf 'parse-cache: calls=%s hits=%s parses=%s\n' \
             "$(_pc_count calls)" "$(_pc_count hits)" "$(_pc_count parses)" >&2
     fi
