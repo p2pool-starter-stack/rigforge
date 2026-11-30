@@ -36,7 +36,7 @@ eval "$(awk '/^make_stubs\(\) \{/{copy=1} /^STUBS=/{exit} copy{print}' "$ROOT/te
 STUBS="$SANDBOX/stubs"
 make_stubs "$STUBS"
 
-eval "$(awk '/^parse_and_print\(\) \{/{copy=1} copy{print} copy && /^POOL=/{exit}' "$ROOT/tests/run.sh")"
+eval "$(awk '/^mkconf\(\) \{/{copy=1} copy{print} copy && /^POOL=/{exit}' "$ROOT/tests/run.sh")"
 
 source "$SCRIPT"
 set +e
