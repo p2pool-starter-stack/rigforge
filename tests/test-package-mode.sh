@@ -138,7 +138,9 @@ for form in bare symlink; do
         cd "$PL/tree" || exit
         unset RIGFORGE_STATE RIGFORGE_LIB RIGFORGE_HOME RIGFORGE_PACKAGE_MARKER
         id() { echo 1000; }
-        if [ "$form" = bare ]; then source rigforge.sh >/dev/null 2>&1; else source "$PL/link.sh" >/dev/null 2>&1; fi
+        entry=rigforge.sh
+        [ "$form" = bare ] || entry="$PL/link.sh"
+        source "$entry" >/dev/null 2>&1
         printf '%s %s' "$CONFIG_JSON" "${RIGFORGE_LIB:-}"
     )" "/var/lib/rigforge/config.json $PLT"
 done
