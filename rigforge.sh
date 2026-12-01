@@ -4083,16 +4083,7 @@ for path in sys.argv[1:]:
 PY
 }
 
-_config_replace() {
-    local tmp="$CONFIG_JSON.new.$$"
-    (umask 077 && cp "$1" "$tmp") && chmod 600 "$tmp" && mv -f "$tmp" "$CONFIG_JSON" && return 0
-    rm -f "$tmp"
-    return 1
-}
-# Merge an allowlisted, parse-valid staged change into config.json after snapshotting the old one.
-# rc 0 = committed, 1 = invalid/rejected, 2 = install failed with old config restored, and 3 =
-# storage failed after rename and recovery is uncertain. The caller records the matching terminal.
-_control_commit() { # <staged.json> <backups-dir>
+_control_commit() {
     local staged="$1" backups="$2"
     local CONTROL_WRITABLE_KEYS="pools DONATION autotune watchdog watchdog_interval_min max_temp_c"
     local change allow badkeys stamp backup cand msg
