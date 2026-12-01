@@ -13,7 +13,7 @@ purge)
         case "$unit" in *.timer | *.path) svc=${unit%.*}.service ;; *) svc=$unit ;; esac
         if ours "$svc"; then drop="$drop $unit"; fi
     done
-    if ours rigforge-api.service || ours rigforge-control.service; then drop="$drop rigforge-api-firewall.nft"; fi
+    if ours xmrig.service || ours rigforge-api.service || ours rigforge-control.service; then drop="$drop rigforge-api-firewall.nft"; fi
     if ours rigforge-control.service; then rm -rf "$ROOT/var/lib/rigforge-control" "$ROOT/var/lib/rigforge-control-upgrade"; fi
     for unit in $drop; do rm -f "$U/$unit"; done
     if grep -qs /var/lib/rigforge/ "$ROOT/etc/logrotate.d/xmrig"; then rm -f "$ROOT/etc/logrotate.d/xmrig"; fi

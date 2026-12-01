@@ -117,7 +117,12 @@ check "fixture miner unit carries the package state dir" "$(grep -qx 'Environmen
 left=$(cd "$D/postrm-purge/etc/systemd/system" && ls)
 check "purge removes every rendered unit, timer and path and the firewall rules (left: $left)" "$([ "$left" = rigforge-other.service ] && echo 0 || echo 1)"
 check "purge removes the logrotate rule and the control state" "$([ ! -e "$D/postrm-purge/etc/logrotate.d/xmrig" ] && [ ! -e "$D/postrm-purge/var/lib/rigforge-control" ] && echo 0 || echo 1)"
-LIB=/home/op/rigforge STATE=/home/op/rigforge maint postrm-foreign postrm purge
+LIB=/opt/rigforge STATE=/opt/rigforge maint postrm-foreign postrm purge
+r="$D/postrm-minerfw"
+maint postrm-minerfw postrm remove
+rm -f "$r/etc/systemd/system/rigforge-api.service" "$r/etc/systemd/system/rigforge-control.service"
+RIGFORGE_PKG_ROOT="$r" PATH="$STUBS:$PATH" sh "$ROOT/packaging/debian/postrm" purge >/dev/null 2>&1
+check "purge removes the firewall rules the package miner unit loads" "$([ ! -e "$r/etc/systemd/system/rigforge-api-firewall.nft" ] && echo 0 || echo 1)"
 foreign=$(cd "$D/postrm-foreign/etc/systemd/system" && ls | wc -l | tr -d ' ')
 check "purge keeps every unit and the control state of a non-package install" "$([ "$foreign" -eq "$(($(ls "$ROOT"/systemd/*.template | wc -l) + 2))" ] && [ -d "$D/postrm-foreign/var/lib/rigforge-control" ] && [ -f "$D/postrm-foreign/etc/logrotate.d/xmrig" ] && echo 0 || echo 1)"
 check "purge keeps a unit it did not render" "$([ -f "$D/postrm-purge/etc/systemd/system/rigforge-other.service" ] && echo 0 || echo 1)"

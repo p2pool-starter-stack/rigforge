@@ -67,6 +67,7 @@ guest() {
     mkdir -p /etc/systemd/system
     printf '[Service]\nEnvironment=RIGFORGE_STATE=/var/lib/rigforge\nExecStart=/var/lib/rigforge/data/worker/xmrig/build/xmrig\n' >/etc/systemd/system/xmrig.service
     printf '[Timer]\nOnCalendar=monthly\n' >/etc/systemd/system/rigforge-autotune.timer
+    printf '[Service]\nExecStart=/usr/lib/rigforge/rigforge.sh autotune\n' >/etc/systemd/system/rigforge-autotune.service
     apt-get install -y -qq "/debs/rigforge_${b}_all.deb" >/dev/null
     [ "$(rigforge --version)" = "RigForge $b" ] || {
         echo "FAIL: rigforge --version after upgrade"
@@ -92,7 +93,7 @@ guest() {
     }
     echo "ok: remove deletes the code and keeps config and state"
     apt-get purge -y -qq rigforge >/dev/null
-    [ ! -e /var/lib/rigforge ] && [ ! -e /etc/systemd/system/xmrig.service ] && [ ! -e /etc/systemd/system/rigforge-autotune.timer ] || {
+    [ ! -e /var/lib/rigforge ] && [ ! -e /etc/systemd/system/xmrig.service ] && [ ! -e /etc/systemd/system/rigforge-autotune.timer ] && [ ! -e /etc/systemd/system/rigforge-autotune.service ] || {
         echo "FAIL: purge left residue"
         return 1
     }
