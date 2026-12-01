@@ -3,8 +3,29 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMAGE=ubuntu:24.04
 
+doctor_runs() {
+    local rc
+    set +e
+    out=$(rigforge doctor 2>&1)
+    rc=$?
+    set -e
+    printf '%s\n' "$out" | sed 's/^/  doctor| /'
+    case "$rc" in
+    0 | 1) ;;
+    *)
+        echo "FAIL: doctor exited $rc ($1)"
+        return 1
+        ;;
+    esac
+    grep -q "Checking the worker" <<<"$out" || {
+        echo "FAIL: doctor did not run its checks ($1)"
+        return 1
+    }
+    echo "ok: doctor runs its checks from the packaged tree ($1, exit $rc)"
+}
+
 guest() {
-    local a=$1 b=$2 out rc
+    local a=$1 b=$2
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
     apt-get install -y -qq "/debs/rigforge_${a}_all.deb" >/dev/null
@@ -18,49 +39,53 @@ guest() {
         return 1
     }
     echo "ok: package marker reads apt"
-    set +e
-    out=$(rigforge doctor 2>&1)
-    rc=$?
-    set -e
-    printf '%s\n' "$out" | sed 's/^/  doctor| /'
-    case "$rc" in
-    0 | 1) ;;
-    *)
-        echo "FAIL: doctor exited $rc"
-        return 1
-        ;;
-    esac
-    grep -q "Checking the worker" <<<"$out" || {
-        echo "FAIL: doctor did not run its checks"
+    lib_before=$(find /usr/lib/rigforge -printf '%p %s %T@\n' | sort | sha256sum)
+    doctor_runs "no config yet"
+    grep -q "no config.json" <<<"$out" || {
+        echo "FAIL: doctor found a config before setup"
         return 1
     }
-    echo "ok: doctor runs its checks from the packaged tree (exit $rc: no miner is provisioned)"
-    echo '{}' >/usr/lib/rigforge/config.json
+    cp /usr/lib/rigforge/config.minimal.json /var/lib/rigforge/config.json
+    doctor_runs "config in /var/lib/rigforge"
+    if grep -q "no config.json" <<<"$out"; then
+        echo "FAIL: doctor did not read /var/lib/rigforge/config.json"
+        return 1
+    fi
+    echo "ok: rigforge reads its config from RIGFORGE_STATE"
+    [ "$(find /usr/lib/rigforge -printf '%p %s %T@\n' | sort | sha256sum)" = "$lib_before" ] || {
+        echo "FAIL: running rigforge wrote under /usr/lib/rigforge"
+        return 1
+    }
+    echo "ok: nothing was written under /usr/lib/rigforge"
     echo kept >/var/lib/rigforge/state-probe
     mkdir -p /etc/systemd/system
-    printf '[Service]\nExecStart=/usr/lib/rigforge/xmrig/xmrig\n' >/etc/systemd/system/xmrig.service
+    printf '[Service]\nExecStart=/usr/lib/rigforge/rigforge.sh start\n' >/etc/systemd/system/xmrig.service
     apt-get install -y -qq "/debs/rigforge_${b}_all.deb" >/dev/null
     [ "$(rigforge --version)" = "RigForge $b" ] || {
         echo "FAIL: rigforge --version after upgrade"
         return 1
     }
-    [ -f /usr/lib/rigforge/config.json ] && [ -f /var/lib/rigforge/state-probe ] || {
+    [ -f /var/lib/rigforge/config.json ] && [ -f /var/lib/rigforge/state-probe ] || {
         echo "FAIL: upgrade lost config or state"
         return 1
     }
-    echo "ok: upgrade to $b keeps config and state"
+    [ "$(cat /var/lib/rigforge/upgrade-pending 2>/dev/null)" = "$b" ] || {
+        echo "FAIL: upgrade of a configured host did not queue the package upgrade"
+        return 1
+    }
+    echo "ok: upgrade to $b keeps config and state and queues the package upgrade"
     apt-get remove -y -qq rigforge >/dev/null
-    [ ! -e /usr/bin/rigforge ] && [ ! -e /usr/lib/rigforge/rigforge.sh ] || {
+    [ ! -e /usr/bin/rigforge ] && [ ! -e /usr/lib/rigforge ] || {
         echo "FAIL: remove left the code"
         return 1
     }
-    [ -f /usr/lib/rigforge/config.json ] && [ -f /var/lib/rigforge/state-probe ] && [ -f /etc/systemd/system/xmrig.service ] || {
+    [ -f /var/lib/rigforge/config.json ] && [ -f /var/lib/rigforge/state-probe ] && [ -f /etc/systemd/system/xmrig.service ] || {
         echo "FAIL: remove dropped config, state or the rendered unit"
         return 1
     }
     echo "ok: remove deletes the code and keeps config and state"
     apt-get purge -y -qq rigforge >/dev/null
-    [ ! -e /usr/lib/rigforge ] && [ ! -e /var/lib/rigforge ] && [ ! -e /etc/rigforge ] && [ ! -e /etc/systemd/system/xmrig.service ] || {
+    [ ! -e /var/lib/rigforge ] && [ ! -e /etc/systemd/system/xmrig.service ] || {
         echo "FAIL: purge left residue"
         return 1
     }

@@ -3,7 +3,7 @@ set -e
 
 ROOT=${RIGFORGE_PKG_ROOT:-}
 STATE=$ROOT/var/lib/rigforge
-CONFIG=$ROOT/etc/rigforge/config.json
+CONFIG=$STATE/config.json
 RETRY='sudo rigforge upgrade'
 
 case "$1" in

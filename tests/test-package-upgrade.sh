@@ -37,8 +37,8 @@ check() {
 
 postinst() {
     local r="$D/$1"
-    mkdir -p "$r/etc/rigforge"
-    [ "$4" != y ] || echo '{}' >"$r/etc/rigforge/config.json"
+    mkdir -p "$r/var/lib/rigforge"
+    [ "$4" != y ] || echo '{}' >"$r/var/lib/rigforge/config.json"
     [ "${5:-y}" != y ] || mkdir -p "$r/run/systemd/system"
     : >"$CALLS"
     NEW_VERSION="$3" RIGFORGE_PKG_ROOT="$r" PATH="$STUBS:$PATH" sh "$POSTINST" configure "$2" >"$r/out" 2>&1
@@ -76,9 +76,8 @@ check "systemctl failure never fails dpkg" "$([ "$rc" -eq 0 ] && grep -q 'sudo r
 
 maint() {
     local r="$D/$1" script=$2 arg=$3
-    mkdir -p "$r/run/systemd/system" "$r/etc/rigforge" "$r/var/lib/rigforge" "$r/usr/lib/rigforge"
-    echo '{}' >"$r/etc/rigforge/config.json"
-    echo '{}' >"$r/usr/lib/rigforge/config.json"
+    mkdir -p "$r/run/systemd/system" "$r/var/lib/rigforge"
+    echo '{}' >"$r/var/lib/rigforge/config.json"
     mkdir -p "$r/etc/systemd/system"
     printf 'ExecStart=/usr/lib/rigforge/rigforge.sh watchdog\n' >"$r/etc/systemd/system/rigforge-watchdog.service"
     printf 'ExecStart=/usr/lib/rigforge/xmrig/xmrig\n' >"$r/etc/systemd/system/xmrig.service"
@@ -102,9 +101,9 @@ done
 maint prerm-upgrade prerm upgrade
 check "prerm upgrade leaves the miner running" "$([ ! -s "$CALLS" ] && echo 0 || echo 1)"
 maint postrm-remove postrm remove
-check "remove keeps config and state" "$([ -f "$D/postrm-remove/etc/rigforge/config.json" ] && [ -f "$D/postrm-remove/usr/lib/rigforge/config.json" ] && [ -d "$D/postrm-remove/var/lib/rigforge" ] && echo 0 || echo 1)"
+check "remove keeps config and state" "$([ -f "$D/postrm-remove/var/lib/rigforge/config.json" ] && echo 0 || echo 1)"
 maint postrm-purge postrm purge
-check "purge removes config, state and the tree's leftovers" "$([ ! -e "$D/postrm-purge/etc/rigforge" ] && [ ! -e "$D/postrm-purge/var/lib/rigforge" ] && [ ! -e "$D/postrm-purge/usr/lib/rigforge" ] && echo 0 || echo 1)"
+check "purge removes config and state" "$([ ! -e "$D/postrm-purge/var/lib/rigforge" ] && echo 0 || echo 1)"
 check "purge removes the units setup rendered for the package tree" "$([ ! -e "$D/postrm-purge/etc/systemd/system/xmrig.service" ] && [ ! -e "$D/postrm-purge/etc/systemd/system/rigforge-watchdog.service" ] && echo 0 || echo 1)"
 check "purge keeps a unit it did not render" "$([ -f "$D/postrm-purge/etc/systemd/system/rigforge-other.service" ] && echo 0 || echo 1)"
 check "remove keeps the rendered units" "$([ -f "$D/postrm-remove/etc/systemd/system/xmrig.service" ] && echo 0 || echo 1)"

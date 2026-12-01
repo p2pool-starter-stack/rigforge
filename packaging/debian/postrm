@@ -10,7 +10,7 @@ purge)
         f="$ROOT/etc/systemd/system/$unit"
         if [ -f "$f" ] && grep -qs /usr/lib/rigforge "$f"; then rm -f "$f"; fi
     done
-    rm -rf "$ROOT/etc/rigforge" "$ROOT/var/lib/rigforge" "$ROOT/usr/lib/rigforge"
+    rm -rf "$ROOT/var/lib/rigforge"
     if [ -d "$ROOT/run/systemd/system" ]; then systemctl daemon-reload || true; fi
     ;;
 remove)

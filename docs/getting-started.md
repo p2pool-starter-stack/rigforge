@@ -54,14 +54,18 @@ safe place for code that root-run units execute, so prefer the git route below o
 ### Install with apt (Debian / Ubuntu on Linux)
 
 The apt steps (signing key, source entry, `apt install rigforge`) are in the
-[README](../README.md), under **Prefer `apt`?**. Installing changes nothing on the host: the package puts the
-release bundle in `/usr/lib/rigforge` (without the developer notes under `docs/dev`), links `/usr/bin/rigforge` to it and adds the one-shot upgrade unit.
-Provision with `sudo rigforge setup`. Until `RIGFORGE_STATE` lands (#780), `setup` keeps
-`config.json` and the XMRig build inside `/usr/lib/rigforge`; `apt upgrade` and `apt remove` keep
-them, and `apt purge` deletes them with `/var/lib/rigforge`. For the same reason the
-[queued upgrade](operations.md#upgrading-through-apt), which looks for `/etc/rigforge/config.json`,
-does not start yet: run `sudo rigforge upgrade` after `apt upgrade rigforge`. Neither remove nor purge reverts
-system tuning; that is `rigforge uninstall`.
+[README](../README.md), under **Prefer `apt`?**. Installing changes nothing on the host: the
+package puts the release bundle (without the developer notes under `docs/dev`) in the root-owned
+`/usr/lib/rigforge`, adds the one-shot upgrade unit, and installs a `/usr/bin/rigforge` that runs
+it with `RIGFORGE_LIB=/usr/lib/rigforge` and `RIGFORGE_STATE=/var/lib/rigforge`
+([where files live](operations.md#where-files-live)). Provision with `sudo rigforge setup`, which
+creates `config.json`, the XMRig build and every other piece of state under `/var/lib/rigforge`;
+that directory is root's, so run `backup` and `restore` with `sudo` too.
+
+`apt upgrade rigforge` on a configured host queues the
+[package upgrade](operations.md#upgrading-through-apt). `apt remove` stops and disables the units
+and keeps `/var/lib/rigforge`; `apt purge` also deletes it and the units `setup` rendered. Neither
+reverts system tuning; that is `rigforge uninstall`.
 
 ---
 
