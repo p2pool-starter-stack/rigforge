@@ -1721,6 +1721,7 @@ decide_rebuild() {
 }
 
 _reown_worker() {
+    [ ! -f "$CONFIG_JSON" ] || chmod 600 "$CONFIG_JSON" 2>/dev/null || true
     [ "$(id -u)" -eq 0 ] || return 0
     local owner
     case "$OS_TYPE" in
@@ -1729,10 +1730,7 @@ _reown_worker() {
     *) return 0 ;;
     esac
     if ! _rg_claim_worker && ! _rg_worker_kept >/dev/null && [ -e "${WORKER_ROOT:-}" ]; then sudo chown -R "$owner" "$WORKER_ROOT" 2>/dev/null || true; fi
-    if [ -f "$CONFIG_JSON" ]; then
-        sudo chown "$owner" "$CONFIG_JSON" 2>/dev/null || true
-        sudo chmod 600 "$CONFIG_JSON" 2>/dev/null || true
-    fi
+    if [ -f "$CONFIG_JSON" ]; then sudo chown "$owner" "$CONFIG_JSON" 2>/dev/null || true; fi
     [ "$OS_TYPE" = Linux ] || return 0
     if [ "${SHARED_HOST:-false}" = true ] && [ "${RIGFORGE_APPLIANCE:-0}" != 1 ] && [ -d "$WORKER_ROOT" ]; then sudo touch "$WORKER_ROOT/xmrig.log" 2>/dev/null || true; fi
     if [ -n "${MINER_USER:-}" ]; then
