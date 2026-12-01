@@ -74,17 +74,22 @@ rc=$?
 set -e
 check "systemctl failure never fails dpkg" "$([ "$rc" -eq 0 ] && grep -q 'sudo rigforge upgrade' "$D/sysfail/out" && echo 0 || echo 1)"
 
+render() {
+    local r=$1 lib=$2 state=$3 t
+    mkdir -p "$r/etc/systemd/system" "$r/etc/logrotate.d" "$r/var/lib/rigforge-control"
+    for t in "$ROOT"/systemd/*.template; do
+        sed "s|\$SCRIPT_DIR|$lib|g; s|\$RIGFORGE_STATE|$state|g" "$t" |
+            RIGFORGE_LIB=$lib RIGFORGE_STATE=$state bash -c 'source "$1/util/config-apply-state.sh"; _unit_split_env' _ "$ROOT" >"$r/etc/systemd/system/$(basename "$t" .template)"
+    done
+    : >"$r/etc/systemd/system/rigforge-api-firewall.nft"
+    printf '%s/data/worker/xmrig.log {\n}\n' "$state" >"$r/etc/logrotate.d/xmrig"
+}
+
 maint() {
     local r="$D/$1" script=$2 arg=$3
     mkdir -p "$r/run/systemd/system" "$r/var/lib/rigforge"
     echo '{}' >"$r/var/lib/rigforge/config.json"
-    mkdir -p "$r/etc/systemd/system" "$r/etc/logrotate.d" "$r/var/lib/rigforge-control"
-    for t in "$ROOT"/systemd/rigforge-*.template; do
-        cp "$t" "$r/etc/systemd/system/$(basename "$t" .template)"
-    done
-    RIGFORGE_LIB=/usr/lib/rigforge RIGFORGE_STATE=/var/lib/rigforge bash -c 'source "$1/util/config-apply-state.sh"; _unit_split_env <"$1/systemd/xmrig.service.template"' _ "$ROOT" >"$r/etc/systemd/system/xmrig.service"
-    : >"$r/etc/systemd/system/rigforge-api-firewall.nft"
-    printf '/var/lib/rigforge/data/worker/xmrig.log {\n}\n' >"$r/etc/logrotate.d/xmrig"
+    render "$r" "${LIB:-/usr/lib/rigforge}" "${STATE:-/var/lib/rigforge}"
     printf '[Service]\nExecStart=/usr/lib/rigforge/rigforge.sh other\n' >"$r/etc/systemd/system/rigforge-other.service"
     : >"$CALLS"
     RIGFORGE_PKG_ROOT="$r" PATH="$STUBS:$PATH" sh "$ROOT/packaging/debian/$script" "$arg" >"$r/out" 2>&1
@@ -112,10 +117,9 @@ check "fixture miner unit carries the package state dir" "$(grep -qx 'Environmen
 left=$(cd "$D/postrm-purge/etc/systemd/system" && ls)
 check "purge removes every rendered unit, timer and path and the firewall rules (left: $left)" "$([ "$left" = rigforge-other.service ] && echo 0 || echo 1)"
 check "purge removes the logrotate rule and the control state" "$([ ! -e "$D/postrm-purge/etc/logrotate.d/xmrig" ] && [ ! -e "$D/postrm-purge/var/lib/rigforge-control" ] && echo 0 || echo 1)"
-maint postrm-foreign postrm purge
-printf '[Service]\nExecStart=/opt/xmrig/xmrig\n' >"$D/postrm-foreign/etc/systemd/system/xmrig.service"
-RIGFORGE_PKG_ROOT="$D/postrm-foreign" PATH="$STUBS:$PATH" sh "$ROOT/packaging/debian/postrm" purge >/dev/null 2>&1
-check "purge keeps an xmrig.service that RigForge's package did not render" "$([ -f "$D/postrm-foreign/etc/systemd/system/xmrig.service" ] && echo 0 || echo 1)"
+LIB=/home/op/rigforge STATE=/home/op/rigforge maint postrm-foreign postrm purge
+foreign=$(cd "$D/postrm-foreign/etc/systemd/system" && ls | wc -l | tr -d ' ')
+check "purge keeps every unit and the control state of a non-package install" "$([ "$foreign" -eq "$(($(ls "$ROOT"/systemd/*.template | wc -l) + 2))" ] && [ -d "$D/postrm-foreign/var/lib/rigforge-control" ] && [ -f "$D/postrm-foreign/etc/logrotate.d/xmrig" ] && echo 0 || echo 1)"
 check "purge keeps a unit it did not render" "$([ -f "$D/postrm-purge/etc/systemd/system/rigforge-other.service" ] && echo 0 || echo 1)"
 check "remove keeps the rendered units" "$([ -f "$D/postrm-remove/etc/systemd/system/xmrig.service" ] && echo 0 || echo 1)"
 set +e

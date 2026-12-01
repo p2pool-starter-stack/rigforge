@@ -6,7 +6,7 @@ IMAGE=ubuntu:24.04
 doctor_runs() {
     local rc
     set +e
-    out=$(rigforge doctor 2>&1)
+    out=$("${2:-rigforge}" doctor 2>&1)
     rc=$?
     set -e
     printf '%s\n' "$out" | sed 's/^/  doctor| /'
@@ -52,7 +52,8 @@ guest() {
         return 1
     fi
     echo "ok: rigforge reads its config from RIGFORGE_STATE"
-    if /usr/lib/rigforge/rigforge.sh doctor 2>&1 | grep -q "no config.json"; then
+    doctor_runs "direct /usr/lib/rigforge/rigforge.sh" /usr/lib/rigforge/rigforge.sh
+    if grep -q "no config.json" <<<"$out"; then
         echo "FAIL: running /usr/lib/rigforge/rigforge.sh directly did not use /var/lib/rigforge"
         return 1
     fi
