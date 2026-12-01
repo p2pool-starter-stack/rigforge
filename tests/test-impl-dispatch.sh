@@ -277,6 +277,28 @@ err=$(cat "$D/err")
 check "the real script with a bad binary exits 1" 1 "$rc"
 has "the real script names the way out" "RIGFORGE_IMPL=bash" "$err"
 lacks "the real script prints no abort banner first" "aborted while starting up" "$err"
+for flag in unset 0 2 yes; do
+    rm -f "$D/ran.flag"
+    if [ "$flag" = unset ]; then
+        out=$(cd "$D/work" && env -u RIGFORGE_TEST_OVERRIDES RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/standin" bash "$T2/rigforge.sh" help 2>"$D/err")
+    else
+        out=$(cd "$D/work" && RIGFORGE_TEST_OVERRIDES=$flag RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/standin" bash "$T2/rigforge.sh" help 2>"$D/err")
+    fi
+    rc=$?
+    err=$(cat "$D/err")
+    check "RIGFORGE_TEST_OVERRIDES $flag: RIGFORGE_BIN is ignored, so the missing default binary is an error" 1 "$rc"
+    has "RIGFORGE_TEST_OVERRIDES $flag: the error names the default binary" "$BIN2" "$err"
+    lacks "RIGFORGE_TEST_OVERRIDES $flag: the override is not named" "$D/standin" "$err"
+    check "RIGFORGE_TEST_OVERRIDES $flag: the override did not run" no "$([ -e "$D/ran.flag" ] && echo yes || echo no)"
+done
+out=$(cd "$D/work" && RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/standin" bash "$T2/rigforge.sh" help 2>/dev/null)
+rc=$?
+check "RIGFORGE_TEST_OVERRIDES=1: RIGFORGE_BIN is the binary that runs" "9:yes" "$rc:$([ -e "$D/ran.flag" ] && echo yes || echo no)"
+out=$(cd "$D/work" && RIGFORGE_LIB="$T2" RIGFORGE_IMPL=rust bash "$T/rigforge.sh" help 2>"$D/err")
+rc=$?
+err=$(cat "$D/err")
+check "RIGFORGE_LIB supplies the dispatcher: its native list makes help native" 1 "$rc"
+has "RIGFORGE_LIB supplies the dispatcher: the binary is looked for in the lib directory" "$BIN2" "$err"
 
 echo "== unit: sourcing rigforge.sh is unaffected =="
 for sel in zzz rust; do
@@ -292,7 +314,7 @@ echo "== unit: the text of the switch keeps the frozen shapes =="
 block=$(sed -n '/_RIGFORGE_SOURCED" = "0" \]; then/,/^fi$/p' "$SCRIPT")
 check "the call is the first statement of the not-sourced block" '    _impl_handover "$@"' "$(printf '%s\n' "$block" | sed -n 2p)"
 check "the call appears once" 1 "$(grep -c '^ *_impl_handover "\$@"$' "$SCRIPT")"
-check "the util file is sourced once" 1 "$(grep -c '^source "$(_script_dir)/util/impl-handover.sh"$' "$SCRIPT")"
+check "the util file is sourced once, from the lib directory" 1 "$(grep -c '^source "${RIGFORGE_LIB:-$(_script_dir)}/util/impl-handover.sh"$' "$SCRIPT")"
 check "no bash) or rust) label in the verb case" 0 "$(printf '%s\n' "$block" | grep -cE '^    (bash|rust)[ |)]' || true)"
 check "the extra-argument template appears once" 1 "$(grep -c 'Unexpected argument for [a-z$]' "$SCRIPT")"
 check "RIGFORGE_IMPL is not forwarded through sudo" 0 "$(grep -c 'RIGFORGE_IMPL' "$SCRIPT")"

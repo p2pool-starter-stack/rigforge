@@ -59,7 +59,8 @@ x86_64 is **required**: a release that cannot build x86_64 does not publish — 
 ## Consequences
 
 - **Shipped before this record:** #708 — per-tag static binaries staged in `bin/` and listed in `SHA256SUMS`; the formula pinning the tarball; the feed workflow verifying against the pinned fingerprint.
-- **Still to implement:** the git-route fetch, verify and paired swap plus the root guard's `bin/` coverage, landing with the port that flips a channel's default; the fetch-layer port (#718); the `.deb` contents (#731); the appliance bake-in, updater delivery and its Rust-default gate (pithead#4212).
+- **Shipped with the dispatcher (#706):** the root guard checks `.rigforge-impl`, `bin` and `bin/rigforge-rs` before `setup`, `upgrade` and `control-upgrade` act as root. It does not check other names under `bin/`, and the pre-exec re-check is owed by the first native verb.
+- **Still to implement:** the git-route fetch, verify and paired swap, landing with the port that flips a channel's default; the fetch-layer port (#718); the `.deb` contents (#731); the appliance bake-in, updater delivery and its Rust-default gate (pithead#4212).
 - **The default flip is gated per channel.** No port flips a default on a channel that cannot yet deliver a verified binary.
 - **Docs follow implementation.** SECURITY.md's "checksums play no role on that path" stays true of the git route until the fetch ships — no binary exists on it today — and its Release-integrity section gains the binary rule in the change that ships the fetch, with this ADR as its source.
 
