@@ -350,6 +350,18 @@
       "needs": []
     },
     {
+      "name": "impl-dispatch",
+      "file": "tests/test-impl-dispatch.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "apt-feed",
       "file": "tests/test-apt-feed.sh",
       "phases": [],
