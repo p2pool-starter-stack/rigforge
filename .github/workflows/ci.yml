@@ -242,6 +242,10 @@ jobs:
         id: assert_isolation
         if: ${{ !cancelled() }}
         run: bash tests/e2e/linux.sh isolation
+      - name: "assert: deb install pass"
+        id: assert_deb_install
+        if: ${{ !cancelled() }}
+        run: bash tests/test-deb-install.sh
       - name: "setup: Build the API allowlist kernel test image"
         id: setup_allowlist_image
         if: ${{ !cancelled() }}
@@ -262,13 +266,15 @@ jobs:
           APPLIANCE: ${{ steps.assert_appliance.outcome }}
           ISOLATION: ${{ steps.assert_isolation.outcome }}
           ALLOWLIST: ${{ steps.assert_allowlist.outcome }}
-        run: bash scripts/require-success.sh "deploy=$DEPLOY" "appliance=$APPLIANCE" "isolation=$ISOLATION" "allowlist=$ALLOWLIST"
+          DEB_INSTALL: ${{ steps.assert_deb_install.outcome }}
+        run: bash scripts/require-success.sh "deploy=$DEPLOY" "appliance=$APPLIANCE" "isolation=$ISOLATION" "allowlist=$ALLOWLIST" "deb-install=$DEB_INSTALL"
       - name: "assert: categorize outcome"
         id: assert_categorize
         if: always()
         env:
           CAT_ASSERT_ALLOWLIST: ${{ steps.assert_allowlist.outcome }}
           CAT_ASSERT_APPLIANCE: ${{ steps.assert_appliance.outcome }}
+          CAT_ASSERT_DEB_INSTALL: ${{ steps.assert_deb_install.outcome }}
           CAT_ASSERT_DEPLOY: ${{ steps.assert_deploy.outcome }}
           CAT_ASSERT_DOCKER_MODES: ${{ steps.assert_docker_modes.outcome }}
           CAT_ASSERT_ISOLATION: ${{ steps.assert_isolation.outcome }}
