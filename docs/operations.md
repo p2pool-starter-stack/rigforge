@@ -674,14 +674,18 @@ kept. Restore therefore needs to be able to write next to `config.json`.
 ### Two reasons to use it
 
 - Recover from data loss. A wiped disk would otherwise mean re-doing setup and re-tuning. With a backup
-  it's `restore` + `setup`.
+  it's `restore` + `setup`. If the rig kept its worker folder under a custom `HOME_DIR`, run first-run
+  setup with that `HOME_DIR` before restoring, because restore keeps the running install's worker folder.
 - Roll a tune across a fleet. Tune one machine, `backup`, then `restore` on each identical machine; they
   all get the same config and the same tuning without re-running the slow search.
 
 > NOTE: Tuning is CPU-specific. Only reuse `tune-overrides.json` between identical CPUs. On different
 > hardware, restore the config but re-run `tune` (or `tune --clear` to drop the inherited tuning).
-> Backups made with the default `HOME_DIR` (`DYNAMIC_HOME`) are fully portable; an absolute `HOME_DIR`
-> carries that machine's path.
+> Restore never takes `HOME_DIR` from the archive. The restored `config.json` keeps the running
+> install's `HOME_DIR`, and the tuning files go to that install's worker folder. When there is no live
+> `config.json`, or its `HOME_DIR` is unusable, the key is dropped and the default worker folder is used.
+> When the archive names a `HOME_DIR` that maps to a different worker folder, restore prints a warning
+> naming it and the folder used.
 
 ---
 
