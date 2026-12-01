@@ -26,6 +26,7 @@ SPACED_PW='SpacedPoolPw "a\ü$'"'"'z'
 FP=$(printf '%064d' 7)
 TOK='Tok3nValueQ7'
 PROMPT_PW='Pr0mptPassZ4'
+COMMIT_PW='CommitPoolPw"k\n$7'"'"'v3'
 run_all() {
     (
         RIGFORGE_HOME=$(dirname "$SCRIPT") LOGROTATE_DIR="$D/logrotate" source "$SCRIPT"
@@ -50,6 +51,15 @@ first_run() {
         _reown_worker() { :; }
         printf '%b' "$2" | PATH="$D/bin:$PATH" ensure_config_exists >/dev/null 2>&1
     )
+}
+commit_change() {
+    (
+        source "$SCRIPT"
+        CONFIG_JSON="$1" SCRIPT_DIR=$(dirname "$SCRIPT") OS_TYPE=Linux
+        _fsync_paths() { :; }
+        PATH="$D/bin:$PATH"
+        _control_commit "$2" "$D/commit-backups"
+    ) 2>/dev/null
 }
 
 echo "== pool settings and the API token reach jq off its argument list =="
@@ -80,4 +90,11 @@ absent "no pool password in any jq argument list" "$D/argv.log" PlantedPoolPw
 absent "no spaced pool password in any jq argument list" "$D/argv.log" SpacedPoolPw
 absent "no API token in any jq argument list" "$D/argv.log" "$TOK"
 absent "no first-run password in any jq argument list" "$D/argv.log" "$PROMPT_PW"
+jq -n --arg pw "$COMMIT_PW" '{pools: [{url: "new.example:3333", user: "w.rig", pass: $pw}], DONATION: 2}' >"$D/staged.json"
+printf '{"pools":[{"url":"old.example:3333"}],"DONATION":1}\n' >"$D/commit.json"
+commit_out=$(commit_change "$D/commit.json" "$D/staged.json")
+eq "a staged change with a pool password commits" "${commit_out%% *}" "committed"
+eq "the committed config keeps the staged password" "$(jq -r '.pools[0].pass' "$D/commit.json")" "$COMMIT_PW"
+eq "the committed config keeps the other staged keys" "$(jq -c '[.DONATION, .pools[0].url]' "$D/commit.json")" '[2,"new.example:3333"]'
+absent "no staged pool password in any jq argument list" "$D/argv.log" CommitPoolPw
 [ "$FAIL" -eq 0 ]

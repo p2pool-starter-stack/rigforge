@@ -21,7 +21,7 @@ fail() {
 make_case() {
     CASE_DIR="$TMP/$1"
     mkdir -p "$CASE_DIR/worker/xmrig/build"
-    printf '%s\n' '{"pools":[],"http":{"enabled":true},"background":true,"autosave":true,"watch":true,"pause-on-active":true,"pause-on-battery":true,"stress":"other","benchmark":true}' >"$CASE_DIR/worker/xmrig/build/config.json"
+    printf '%s\n' '{"pools":[],"http":{"enabled":true},"background":true,"autosave":true,"watch":true,"pause-on-active":true,"pause-on-battery":true,"stress":"other","benchmark":true,"randomx":{"mode":"fast","wrmsr":[1,2],"rdmsr":true},"syslog":true,"dns":{"ttl":1},"opencl":{"enabled":true},"cuda":{"enabled":true}}' >"$CASE_DIR/worker/xmrig/build/config.json"
     CALLS="$CASE_DIR/calls"
     : >"$CALLS"
     CLOCK=0
@@ -163,7 +163,7 @@ done
 grep -q -- '--stress' "$CASE_DIR/argv" || fail 'XMRig stress mode was not used'
 safe_cfg=$(sed -n 's/.*--config=\([^ ]*\).*/\1/p' "$CASE_DIR/argv")
 if [ -e "$safe_cfg" ]; then fail 'temporary stress config was not removed'; fi
-jq -e 'has("pools") == false and has("http") == false and has("stress") == false and has("benchmark") == false and .background == false and .autosave == false and .watch == false and ."pause-on-active" == false and ."pause-on-battery" == false' "$CASE_DIR/stress-config" >/dev/null || fail 'stress config was not sanitized'
+jq -e 'has("pools") == false and has("http") == false and has("stress") == false and has("benchmark") == false and .background == false and .autosave == false and .watch == false and ."pause-on-active" == false and ."pause-on-battery" == false and .randomx == {"mode":"fast","rdmsr":true} and has("syslog") == false and has("dns") == false and .opencl == false and .cuda == false' "$CASE_DIR/stress-config" >/dev/null || fail 'stress config was not sanitized'
 grep -q 'Stress PASS:.*peak temperature 50°C' "$CASE_DIR/output" || fail 'success report lacks peak temperature'
 printf 'PASS: hashing run stops and restores the active miner\n'
 
@@ -180,6 +180,16 @@ for busy_unit in autotune watchdog; do
     grep -q '^start rigforge-watchdog.timer$' "$CALLS" || fail "watchdog timer was not restored after $busy_unit refusal"
 done
 printf 'PASS: activating scheduled units refuse stress before miner changes\n'
+
+make_case badcfg 1
+make_xmrig
+printf '[1]\n' >"$CASE_DIR/worker/xmrig/build/config.json"
+bad_rc=0
+(stress --minutes 1 >"$CASE_DIR/output" 2>&1) || bad_rc=$?
+[ "$bad_rc" -ne 0 ] || fail 'a config that is not an object passed stress'
+grep -q 'Could not prepare the offline stress config' "$CASE_DIR/output" || fail 'unusable config was not reported'
+if grep -q '^stop xmrig$' "$CALLS"; then fail 'miner stopped for an unusable config'; fi
+printf 'PASS: an unusable config is refused before the miner is touched\n'
 
 make_case default 0
 make_xmrig

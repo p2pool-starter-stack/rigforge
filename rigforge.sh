@@ -1726,6 +1726,7 @@ decide_rebuild() {
 }
 
 _reown_worker() {
+    [ ! -f "$CONFIG_JSON" ] || chmod 600 "$CONFIG_JSON" 2>/dev/null || true
     [ "$(id -u)" -eq 0 ] || return 0
     local owner
     case "$OS_TYPE" in
@@ -1733,11 +1734,8 @@ _reown_worker() {
     Darwin) owner="$REAL_USER" ;;
     *) return 0 ;;
     esac
-    if ! _rg_claim_worker && ! _rg_worker_kept >/dev/null && [ -e "${WORKER_ROOT:-}" ]; then sudo chown -R "$owner" "$WORKER_ROOT" 2>/dev/null || true; fi
-    if [ -f "$CONFIG_JSON" ]; then
-        sudo chown "$owner" "$CONFIG_JSON" 2>/dev/null || true
-        sudo chmod 600 "$CONFIG_JSON" 2>/dev/null || true
-    fi
+    if ! _rg_claim_worker && ! _rg_worker_kept >/dev/null && [ -e "${WORKER_ROOT:-}" ]; then sudo chown -R "$owner" "${@:-$WORKER_ROOT}" 2>/dev/null || true; fi
+    if [ -f "$CONFIG_JSON" ]; then sudo chown "$owner" "$CONFIG_JSON" 2>/dev/null || true; fi
     [ "$OS_TYPE" = Linux ] || return 0
     if [ "${SHARED_HOST:-false}" = true ] && [ "${RIGFORGE_APPLIANCE:-0}" != 1 ] && [ -d "$WORKER_ROOT" ]; then sudo touch "$WORKER_ROOT/xmrig.log" 2>/dev/null || true; fi
     if [ -n "${MINER_USER:-}" ]; then
@@ -3415,8 +3413,6 @@ _read_api_summary() {
     fi
 }
 
-# Same never-fails contract as its reader: `|| true` covers the jq leg too, so a malformed body (or a
-# missing jq) can't ride pipefail out and trip the ERR trap in a caller's $( ) either (#364).
 _read_api_hashrate() {
     if [ -n "${API_CMD:-}" ]; then
         eval "$API_CMD" || true
@@ -3494,9 +3490,8 @@ backup() {
     log "Restore with: $0 restore $archive"
 }
 
-# restore [-y|--yes] <archive>: put config.json + tuning back from a backup archive.
 restore() {
-    local assume_yes=0 archive="" arg names
+    local assume_yes=0 archive="" arg names home wr old src
     for arg in "$@"; do
         case "$arg" in
         -y | --yes) assume_yes=1 ;;
@@ -3523,13 +3518,16 @@ restore() {
     tar -xzf "$archive" -C "$STAGE_DIR" --no-same-owner --no-same-permissions 2>/dev/null || error "Could not extract $archive — is it a RigForge backup?"
     [ -z "$(find "$STAGE_DIR" \( ! -type f ! -type d \) -o \( -type f -links +1 \))" ] || error "Archive has a member that is not a regular file or directory; refusing it."
     [ -f "$STAGE_DIR/config.json" ] || error "Archive has no config.json — not a RigForge backup."
+    home=$(jq -r '.HOME_DIR // empty' "$CONFIG_JSON" 2>/dev/null || true)
+    _worker_root_for_home "$home" >/dev/null || home=
+    wr=$(_worker_root_for_home "$home")
+    old=$(jq -r 'if type == "object" then .HOME_DIR // "" | tostring else "" end' "$STAGE_DIR/config.json" 2>/dev/null | tr -cd '[:alnum:]._/-' || true)
+    jq --arg h "$home" 'if type != "object" then . elif $h == "" then del(.HOME_DIR) else .HOME_DIR = $h end' "$STAGE_DIR/config.json" >"$STAGE_DIR/home.json" && mv -f "$STAGE_DIR/home.json" "$STAGE_DIR/config.json" || error "Could not read the backup's config.json — existing config left untouched."
     chmod 600 "$STAGE_DIR/config.json"
     (CONFIG_JSON="$STAGE_DIR/config.json" && parse_config) >/dev/null 2>&1 || error "Backup's config.json failed validation — existing config left untouched."
-    if [ -f "$STAGE_DIR/rigforge-backup.json" ]; then
-        local src
-        src=$(jq -r '.source_host // empty' "$STAGE_DIR/rigforge-backup.json" 2>/dev/null)
-        [ -n "$src" ] && log "Backup was made on host: $src"
-    fi
+    [ -z "$old" ] || [ "$(_worker_root_for_home "${old%/}")" = "$(_worker_root_for_home "${home%/}")" ] || warn "The backup's HOME_DIR '$old' is not kept; the restored config and tuning use this install's worker folder $wr."
+    src=$(jq -r '.source_host // empty' "$STAGE_DIR/rigforge-backup.json" 2>/dev/null | tr -cd '[:alnum:]._:-' || true)
+    [ -z "$src" ] || log "Backup was made on host: $src"
 
     local backups snap && backups="$(_state_dir)/config-backups"
     if [ -f "$CONFIG_JSON" ]; then
@@ -3542,13 +3540,14 @@ restore() {
     fi
     _config_replace "$STAGE_DIR/config.json" || error "Could not write $CONFIG_JSON."
     _stamp_config_meta restore
-    local restored="config.json" wr f
-    wr=$(_worker_root_from_config)
+    local restored="config.json" f owned=("$CONFIG_JSON")
     [ "$(id -u)" -ne 0 ] || WORKER_ROOT="$wr" _rg_claim_worker || ! WORKER_ROOT="$wr" _rg_worker_kept >/dev/null || error "Could not keep $wr root-owned; the tuning was not restored."
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
         if [ -f "$STAGE_DIR/$f" ]; then
+            [ -d "$wr" ] || owned+=("$wr")
             mkdir -p "$wr" 2>/dev/null || sudo mkdir -p "$wr"
             cp "$STAGE_DIR/$f" "$wr/$f" 2>/dev/null || sudo cp "$STAGE_DIR/$f" "$wr/$f"
+            owned+=("$wr/$f")
             [ "$f" != tune-overrides.json ] || sudo rm -f "$wr/tune-overrides-pre.json" 2>/dev/null || true
             restored="$restored $f"
         fi
@@ -3561,13 +3560,9 @@ restore() {
         ;;
     esac
     log "Next: 'sudo $0 setup' to build + apply (or 'sudo $0 apply' if XMRig is already built)."
-    WORKER_ROOT="$wr" _reown_worker # restored config.json + tuning were written as root
+    WORKER_ROOT="$wr" _reown_worker "${owned[@]}"
 }
 
-# Structural secret redaction for the support bundle (#147): jq path operations only — NEVER sed
-# over secret values (a regex that misses one quoting variant leaks; a JSON path can't). Tokens and
-# pool passwords go entirely; the pool user (usually a wallet) keeps first-4…last-4 so a maintainer
-# can still tell rigs apart and spot the same-wallet-wrong-field misconfig.
 _redact_config() {
     jq 'def mask: if length > 12 then .[0:4] + "…" + .[-4:] else "<redacted>" end; (if (.ACCESS_TOKEN // "") != "" then .ACCESS_TOKEN = "<redacted>" else . end) | (if (.ACCESS_TOKENS // {}) != {} then .ACCESS_TOKENS = (.ACCESS_TOKENS | map_values("<redacted>")) else . end) | (if .http?."access-token" != null then .http."access-token" = "<redacted>" else . end) | (if .pools then .pools = (.pools | map((if (.pass // "") != "" then .pass = "<redacted>" else . end) | (if (.user // "") != "" then .user = (.user | mask) else . end))) else . end)'
 }
@@ -4150,10 +4145,8 @@ _control_commit() { # <staged.json> <backups-dir>
             return 1
         fi
     fi
-    # Build the candidate: current config with ONLY the allowlisted staged keys overlaid (pools and
-    # other arrays replace, scalars replace). Filter again so a stray key can never ride in.
     cand="$CONFIG_JSON.control.$$"
-    if ! (umask 077 && jq -n --slurpfile base "$CONFIG_JSON" --argjson chg "$change" --argjson a "$allow" '$base[0] * ($chg | with_entries(select(.key as $k | $a | index($k))))' >"$cand" 2>/dev/null); then
+    if ! (umask 077 && jq -n --slurpfile base "$CONFIG_JSON" --slurpfile chg /dev/fd/3 --argjson a "$allow" '$base[0] * ($chg[0] | with_entries(select(.key as $k | $a | index($k))))' >"$cand" 2>/dev/null 3<<<"$change"); then
         rm -f "$cand"
         echo "rejected merge-failed"
         return 1
@@ -4362,7 +4355,31 @@ _with_control_lock() {
     flock -x 8 || error "Could not take the privileged control lock."
     "$@"
 }
-_control_claim_staged() { # <untrusted spool file> <change id>: echo frozen root-only path
+_control_spool_take() {
+    cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$3/${1##*/}" ] || exit 4
+    newest=$(ls -t -- "$2"-*.json 2>/dev/null | head -1) || true
+    [ -n "$newest" ] || exit 3
+    ls -t -- "$2"-*.json | tail -n +2 | while IFS= read -r f; do rm -f -- "$f"; done
+    cid=${newest%.json}
+    printf '%s\n' "${cid#"$2"-}"
+    _control_claim_staged "$newest" "${cid#"$2"-}" || exit 1
+}
+_control_spool_claim() {
+    local base claimed="" rc=0
+    cid="" staged=""
+    base=$(cd -P -- "$(dirname "$1")" 2>/dev/null && pwd -P) && { [ -e "$1" ] || [ -L "$1" ]; } || rc=3
+    [ "$rc" -ne 0 ] || claimed=$(_control_spool_take "$1" "$2" "$base") || rc=$?
+    cid=${claimed%%$'\n'*}
+    case "$rc" in
+    0) staged=${claimed#*$'\n'} ;;
+    3) log "control: nothing staged." ;;
+    *)
+        [ "$rc" -ne 1 ] || _control_status "$3" failed "$cid" "$4" "$5" ""
+        warn "control: the staged entry was not taken from the spool."
+        ;;
+    esac
+}
+_control_claim_staged() {
     local src="$1" cid="$2" proc="${RIGFORGE_CONTROL_PROCESSING:-/run/rigforge-control}" staged claim
     staged="$proc/$cid.json"
     claim="$proc/.claim-$cid"
@@ -4396,26 +4413,12 @@ control_apply() {
     spool="$state/spool"
     status="$state/status.json"
     backups="$(_state_dir)/config-backups"
-    local newest older cid change_keys result rc backup staged
-    newest=$(ls -t "$spool"/pending-*.json 2>/dev/null | head -1) || true
-    if [ -z "$newest" ]; then
-        log "control-apply: nothing staged."
-        return 0
-    fi
-    older=$(ls -t "$spool"/pending-*.json 2>/dev/null | tail -n +2) || true
-    if [ -n "$older" ]; then
-        printf '%s\n' "$older" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
-    fi
-    cid=$(basename "$newest" .json)
-    cid="${cid#pending-}"
-    if ! staged=$(_control_claim_staged "$newest" "$cid"); then
-        _control_status "$status" failed "$cid" "?" "could not secure the staged change" ""
-        warn "control-apply: could not freeze change $cid in the root-only processing directory."
-        return 0
-    fi
+    local cid change_keys result rc backup staged
+    _control_spool_claim "$spool" pending "$status" "?" "could not secure the staged change"
+    [ -n "$staged" ] || return 0
     change_keys=$(jq -r 'keys | join(",")' "$staged" 2>/dev/null || echo "?")
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "$change_keys" "the apply run ended before recording an outcome (aborted or killed mid-apply); config.json may already hold the change — check config-backups/ and re-run apply")
-    trap _control_run_incomplete EXIT # #509: the spool entry is claimed; nothing else will retry it
+    trap _control_run_incomplete EXIT
     rc=0
     result=$(_control_commit "$staged" "$backups" || exit $?) || rc=$?
     rm -f "$staged"
@@ -4510,26 +4513,11 @@ control_upgrade() {
     local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" spool status
     spool="$state/spool"
     status="$state/status.json"
-    local newest older cid target installed old_tag staged
-    newest=$(ls -t "$spool"/upgrade-*.json 2>/dev/null | head -1) || true
-    if [ -z "$newest" ]; then
-        log "control-upgrade: nothing staged."
-        return 0
-    fi
-    older=$(ls -t "$spool"/upgrade-*.json 2>/dev/null | tail -n +2) || true
-    [ -n "$older" ] && printf '%s\n' "$older" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
-    cid=$(basename "$newest" .json)
-    cid="${cid#upgrade-}"
-    if ! staged=$(_control_claim_staged "$newest" "$cid"); then
-        _control_status "$status" failed "$cid" version "could not secure staged upgrade (processing directory, move, or symlink)" ""
-        warn "control-upgrade: could not freeze $cid in the root-only processing directory."
-        return 0
-    fi
-    # #320: a NON-terminal record once the intent is claimed (D8 move done, nothing can swap it), so a
-    # poller can tell this run from the PREVIOUS change's outcome; the terminal record below overwrites
-    # it. A run that dies first gets the EXIT floor's `failed` (#535): only SIGKILL or power loss is left.
+    local cid target installed old_tag staged
+    _control_spool_claim "$spool" upgrade "$status" version "could not secure staged upgrade (processing directory, move, or symlink)"
+    [ -n "$staged" ] || return 0
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" version "the upgrade run ended before recording an outcome (aborted or killed mid-fetch/build); the checkout may be half-updated and this upgrade will not be retried — check the installed version and re-request the upgrade")
-    trap _control_run_incomplete EXIT # #535: the spool entry is claimed; nothing else will retry it
+    trap _control_run_incomplete EXIT
     _control_status "$status" started "$cid" version "" ""
     target=$(jq -r 'if (type == "object" and (keys | sort) == ["version"] and (.version | type == "string")) then .version else empty end' "$staged" 2>/dev/null)
     rm -f "$staged"

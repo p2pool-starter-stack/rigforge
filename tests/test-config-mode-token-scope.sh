@@ -47,6 +47,23 @@ mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
     exit "$FAIL"
 ) || FAIL=1
 
+(
+    source "$SCRIPT"
+    id() { printf '1000\n'; }
+    OS_TYPE=Linux
+    CONFIG_JSON="$TEST_DIR/notroot.json"
+    printf '{}\n' >"$CONFIG_JSON"
+    chmod 644 "$CONFIG_JSON"
+    _reown_worker
+    assert_eq "re-own without root tightens config.json" "$(mode_of "$CONFIG_JSON")" 600
+    mkdir -p "$TEST_DIR/cfgdir"
+    chmod 755 "$TEST_DIR/cfgdir"
+    CONFIG_JSON="$TEST_DIR/cfgdir"
+    _reown_worker
+    assert_eq "re-own leaves a folder at the config path alone" "$(mode_of "$CONFIG_JSON")" 755
+    exit "$FAIL"
+) || FAIL=1
+
 run_doctor() {
     (
         source "$SCRIPT"
