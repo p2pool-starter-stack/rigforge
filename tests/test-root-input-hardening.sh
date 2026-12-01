@@ -322,6 +322,13 @@ printf '{"cpu":{}}\n' >"$BENCH_DIR/rx-absent.json"
 ) >/dev/null 2>&1 || bad "the benchmark filter failed on a config without randomx"
 [ "$(jq -c '[has("randomx"), .cpu]' "$BENCH_DIR/rx-absent-out.json")" = '[false,{}]' ] || bad "a config without randomx was changed beyond the filter"
 
+(
+    source "$SCRIPT"
+    _bench_safe_config "$BENCH_DIR/plain.json" "$BENCH_DIR/pt-out.json" 10
+    _bench_safe_config "$BENCH_DIR/rx-absent.json" "$BENCH_DIR/pt-absent-out.json" 10
+) >/dev/null 2>&1 || bad "the benchmark filter failed with a print-time argument"
+[ "$(jq -c '[."print-time"]' "$BENCH_DIR/pt-out.json" "$BENCH_DIR/pt-absent-out.json" | tr -d '\n')" = '[10][10]' ] || bad "the print-time argument was not applied"
+
 printf '[1]\n' >"$BENCH_DIR/array.json"
 if (
     source "$SCRIPT"
