@@ -198,6 +198,22 @@ run_restore home "$TEST_DIR/home.tar.gz"
 [ ! -e "$TEST_DIR/elsewhere" ] || bad "home: restore wrote under the archive's HOME_DIR"
 [ "$(jq -r .HOME_DIR "$TEST_DIR/fr-home/config.json")" = DYNAMIC_HOME ] || bad "home: the restored config.json does not name the running install's worker folder"
 [ "$(jq -r .DONATION "$TEST_DIR/fr-home/config.json")" = 7 ] || bad "home: the other restored settings changed"
+[[ "$OUT" == *"HOME_DIR '$TEST_DIR/elsewhere' is not kept"*"$TEST_DIR/fr-home/data/worker"* ]] || bad "home: restore did not say it replaced the archive's HOME_DIR: $OUT"
+run_restore same "$TEST_DIR/good.tar.gz"
+[[ "$OUT" != *"is not kept"* ]] || bad "same: restore reported a HOME_DIR change when the archive had none: $OUT"
+LIVE_HOME="$TEST_DIR/livehome2" run_restore samelive "$TEST_DIR/good.tar.gz"
+[[ "$OUT" != *"is not kept"* ]] || bad "samelive: restore reported a HOME_DIR change when the archive had none: $OUT"
+new_archive slash
+jq --arg h "$TEST_DIR/livehome3" '. + {HOME_DIR: $h}' <<<"$CFG" >"$SRC/config.json"
+tar -czf "$TEST_DIR/slash.tar.gz" -C "$SRC" config.json tune-overrides.json
+LIVE_HOME="$TEST_DIR/livehome3/" run_restore slash "$TEST_DIR/slash.tar.gz"
+[[ "$OUT" != *"is not kept"* ]] || bad "slash: restore reported a HOME_DIR change for the same folder: $OUT"
+new_archive escape
+jq '. + {HOME_DIR: "/x\u001b[31mRED\\033[0m"}' <<<"$CFG" >"$SRC/config.json"
+tar -czf "$TEST_DIR/escape.tar.gz" -C "$SRC" config.json tune-overrides.json
+run_restore escape "$TEST_DIR/escape.tar.gz"
+[[ "$OUT" == *"HOME_DIR '/x31mRED033"*"is not kept"* ]] || bad "escape: restore did not report the archive's HOME_DIR: $OUT"
+[[ "$OUT" != *$'\e'* ]] || bad "escape: restore printed a terminal escape from the archive"
 LIVE_HOME="$TEST_DIR/livehome" run_restore live "$TEST_DIR/home.tar.gz"
 [ "$RC" = 0 ] || bad "live: restore was refused: $OUT"
 [ "$(jq -r .cpu.rx "$TEST_DIR/livehome/worker/tune-overrides.json")" = 4 ] || bad "live: the tuning was not restored under the running install's HOME_DIR"
@@ -207,6 +223,11 @@ LIVE_HOME=relative/path run_restore badlive "$TEST_DIR/home.tar.gz"
 [ "$RC" = 0 ] || bad "badlive: restore was refused when the running config has an unusable HOME_DIR: $OUT"
 [ "$(jq -r .cpu.rx "$TEST_DIR/fr-badlive/data/worker/tune-overrides.json")" = 4 ] || bad "badlive: the tuning was not restored under the default worker folder"
 [ "$(jq 'has("HOME_DIR")' "$TEST_DIR/fr-badlive/config.json")" = false ] || bad "badlive: the restored config.json kept a HOME_DIR the install cannot use"
+new_archive notobject
+printf '[1]\n' >"$SRC/config.json"
+tar -czf "$TEST_DIR/notobject.tar.gz" -C "$SRC" config.json
+LIVE_HOME="$TEST_DIR/livehome4" expect_refused notobject "$TEST_DIR/notobject.tar.gz" "failed validation"
+[[ "$OUT" != *"is not kept"* ]] || bad "notobject: restore reported a HOME_DIR change for an archive it refused: $OUT"
 NO_LIVE_CONFIG=1 run_restore nolive "$TEST_DIR/home.tar.gz"
 [ "$RC" = 0 ] || bad "nolive: restore with no live config was refused: $OUT"
 [ "$(jq 'has("HOME_DIR")' "$TEST_DIR/fr-nolive/config.json")" = false ] || bad "nolive: the restored config.json kept the archive's HOME_DIR"
@@ -297,13 +318,28 @@ bench_randomx() {
     ) >/dev/null 2>&1 || bad "the benchmark filter failed on randomx $1"
     [ "$(jq -cS '.randomx' "$BENCH_DIR/rx-out.json")" = "$2" ] || bad "randomx $1 became $(jq -cS .randomx "$BENCH_DIR/rx-out.json"), wanted $2"
 }
-bench_randomx '{"mode":"evil","wrmsr":[1,2],"rdmsr":true,"init":99999,"init-avx2":5,"scratchpad_prefetch_mode":9,"1gb-pages":"yes","numa":true,"cache_qos":false,"extra":1}' '{"cache_qos":false,"numa":true,"rdmsr":true}'
+bench_randomx '{"mode":"evil","wrmsr":[1,2],"rdmsr":true,"init":-5,"init-avx2":5,"scratchpad_prefetch_mode":9,"1gb-pages":"yes","numa":true,"cache_qos":false,"extra":1}' '{"cache_qos":false,"numa":true,"rdmsr":true}'
 bench_randomx '{"mode":"light","wrmsr":false,"1gb-pages":false,"scratchpad_prefetch_mode":3,"init":-1,"init-avx2":0}' '{"1gb-pages":false,"init":-1,"init-avx2":0,"mode":"light","scratchpad_prefetch_mode":3,"wrmsr":false}'
 bench_randomx '{"mode":"auto","scratchpad_prefetch_mode":0,"init":1,"init-avx2":-1,"wrmsr":true,"cache_qos":true,"numa":false}' '{"cache_qos":true,"init":1,"init-avx2":-1,"mode":"auto","numa":false,"scratchpad_prefetch_mode":0,"wrmsr":true}'
 bench_randomx '{"init":1024,"init-avx2":1,"scratchpad_prefetch_mode":2}' '{"init":1024,"init-avx2":1,"scratchpad_prefetch_mode":2}'
 bench_randomx '{"scratchpad_prefetch_mode":1}' '{"scratchpad_prefetch_mode":1}'
-bench_randomx '{"init":0,"init-avx2":2,"scratchpad_prefetch_mode":4,"wrmsr":1,"cache_qos":"on","numa":1,"1gb-pages":null}' '{}'
-bench_randomx '{"init":1025}' '{}'
+bench_randomx '{"init":0,"init-avx2":2,"scratchpad_prefetch_mode":4,"wrmsr":16,"cache_qos":"on","numa":1,"1gb-pages":null}' '{}'
+bench_randomx '{"init":1025}' '{"init":1025}'
+bench_randomx '{"init":2147483647}' '{"init":2147483647}'
+bench_randomx '{"init":2147483648}' '{}'
+bench_randomx '{"wrmsr":1}' '{"wrmsr":1}'
+bench_randomx '{"wrmsr":15}' '{"wrmsr":15}'
+bench_randomx '{"wrmsr":-1}' '{"wrmsr":-1}'
+bench_randomx '{"wrmsr":0}' '{"wrmsr":0}'
+bench_randomx '{"wrmsr":-2}' '{}'
+bench_randomx '{"wrmsr":1.5}' '{}'
+bench_randomx '{"wrmsr":[[2976,255]]}' '{}'
+(
+    source "$SCRIPT"
+    _tune_knobs_json 0 false -1 false 2 true false 1 >"$BENCH_DIR/tune-in.json"
+    _bench_safe_config "$BENCH_DIR/tune-in.json" "$BENCH_DIR/tune-out.json"
+) >/dev/null 2>&1 || bad "the benchmark filter failed on a tuner candidate"
+[ "$(jq -c .randomx.wrmsr "$BENCH_DIR/tune-out.json" 2>/dev/null)" = 1 ] || bad "a tuner candidate's numeric wrmsr preset did not reach the benchmark config"
 bench_randomx '{"init":1.5}' '{}'
 bench_randomx '{"init":"4","mode":1,"scratchpad_prefetch_mode":"1"}' '{}'
 bench_randomx '"fast"' '{}'

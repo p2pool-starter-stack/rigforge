@@ -3486,7 +3486,7 @@ backup() {
 }
 
 restore() {
-    local assume_yes=0 archive="" arg names home wr
+    local assume_yes=0 archive="" arg names home wr old src
     for arg in "$@"; do
         case "$arg" in
         -y | --yes) assume_yes=1 ;;
@@ -3516,14 +3516,13 @@ restore() {
     home=$(jq -r '.HOME_DIR // empty' "$CONFIG_JSON" 2>/dev/null || true)
     _worker_root_for_home "$home" >/dev/null || home=
     wr=$(_worker_root_for_home "$home")
-    jq --arg h "$home" 'if $h == "" then del(.HOME_DIR) else .HOME_DIR = $h end' "$STAGE_DIR/config.json" >"$STAGE_DIR/home.json" && mv -f "$STAGE_DIR/home.json" "$STAGE_DIR/config.json" || error "Could not point the backup's config.json at this install's worker folder."
+    old=$(jq -r 'if type == "object" then .HOME_DIR // "" | tostring else "" end' "$STAGE_DIR/config.json" 2>/dev/null | tr -cd '[:alnum:]._/-' || true)
+    jq --arg h "$home" 'if type != "object" then . elif $h == "" then del(.HOME_DIR) else .HOME_DIR = $h end' "$STAGE_DIR/config.json" >"$STAGE_DIR/home.json" && mv -f "$STAGE_DIR/home.json" "$STAGE_DIR/config.json" || error "Could not read the backup's config.json — existing config left untouched."
     chmod 600 "$STAGE_DIR/config.json"
     (CONFIG_JSON="$STAGE_DIR/config.json" && parse_config) >/dev/null 2>&1 || error "Backup's config.json failed validation — existing config left untouched."
-    if [ -f "$STAGE_DIR/rigforge-backup.json" ]; then
-        local src
-        src=$(jq -r '.source_host // empty' "$STAGE_DIR/rigforge-backup.json" 2>/dev/null)
-        [ -n "$src" ] && log "Backup was made on host: $src"
-    fi
+    [ -z "$old" ] || [ "$(_worker_root_for_home "${old%/}")" = "$(_worker_root_for_home "${home%/}")" ] || warn "The backup's HOME_DIR '$old' is not kept; the restored config and tuning use this install's worker folder $wr."
+    src=$(jq -r '.source_host // empty' "$STAGE_DIR/rigforge-backup.json" 2>/dev/null | tr -cd '[:alnum:]._:-' || true)
+    [ -z "$src" ] || log "Backup was made on host: $src"
 
     local backups snap && backups="$(_state_dir)/config-backups"
     if [ -f "$CONFIG_JSON" ]; then
