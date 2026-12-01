@@ -20,7 +20,7 @@ _bench_safe_config() { # <source-or-empty> <destination>
     local src="${1:-}" dst="$2"
     if [ -n "$src" ]; then
         [ -f "$src" ] || return 1
-        jq 'if type != "object" then error("config must be an object") else . end | with_entries(select(.key | IN("cpu", "randomx", "colors", "print-time", "health-print-time", "verbose", "autosave", "background", "watch", "pause-on-active", "pause-on-battery"))) | .colors = true | .opencl = false | .cuda = false | .background = false | .autosave = false | .watch = false | ."pause-on-active" = false | ."pause-on-battery" = false' "$src" >"$dst" 2>/dev/null
+        jq 'if type != "object" then error("config must be an object") else . end | with_entries(select(.key | IN("cpu", "randomx", "colors", "print-time", "health-print-time", "verbose", "autosave", "background", "watch", "pause-on-active", "pause-on-battery"))) | if has("randomx") then .randomx |= (if type == "object" then with_entries(select((.key == "mode" and (.value | IN("auto", "fast", "light"))) or ((.key | IN("1gb-pages", "numa", "cache_qos", "rdmsr", "wrmsr")) and (.value | type == "boolean")) or (.key == "scratchpad_prefetch_mode" and (.value | IN(0, 1, 2, 3))) or (.key == "init" and (.value | type == "number" and . == floor and (. == -1 or (. >= 1 and . <= 1024)))) or (.key == "init-avx2" and (.value | IN(-1, 0, 1))))) else {} end) else . end | .colors = true | .opencl = false | .cuda = false | .background = false | .autosave = false | .watch = false | ."pause-on-active" = false | ."pause-on-battery" = false' "$src" >"$dst" 2>/dev/null
     else
         printf '{}\n' | jq '.colors = true | .background = false | .autosave = false | .watch = false | ."pause-on-active" = false | ."pause-on-battery" = false' >"$dst" 2>/dev/null
     fi

@@ -289,6 +289,39 @@ printf '{ "cpu": { "rx": 4 }, "randomx": { "mode": "fast" }, "print-time": 60 }\
 ) >/dev/null 2>&1 || bad "the benchmark filter failed on a plain config"
 [ "$(jq -cS . "$BENCH_DIR/plain-out.json")" = '{"autosave":false,"background":false,"colors":true,"cpu":{"rx":4},"cuda":false,"opencl":false,"pause-on-active":false,"pause-on-battery":false,"print-time":60,"randomx":{"mode":"fast"},"watch":false}' ] || bad "a plain config changed unexpectedly: $(jq -cS . "$BENCH_DIR/plain-out.json")"
 
+bench_randomx() {
+    jq -n --argjson r "$1" '{randomx: $r}' >"$BENCH_DIR/rx-in.json"
+    (
+        source "$SCRIPT"
+        _bench_safe_config "$BENCH_DIR/rx-in.json" "$BENCH_DIR/rx-out.json"
+    ) >/dev/null 2>&1 || bad "the benchmark filter failed on randomx $1"
+    [ "$(jq -cS '.randomx' "$BENCH_DIR/rx-out.json")" = "$2" ] || bad "randomx $1 became $(jq -cS .randomx "$BENCH_DIR/rx-out.json"), wanted $2"
+}
+bench_randomx '{"mode":"evil","wrmsr":[1,2],"rdmsr":true,"init":99999,"init-avx2":5,"scratchpad_prefetch_mode":9,"1gb-pages":"yes","numa":true,"cache_qos":false,"extra":1}' '{"cache_qos":false,"numa":true,"rdmsr":true}'
+bench_randomx '{"mode":"light","wrmsr":false,"1gb-pages":false,"scratchpad_prefetch_mode":3,"init":-1,"init-avx2":0}' '{"1gb-pages":false,"init":-1,"init-avx2":0,"mode":"light","scratchpad_prefetch_mode":3,"wrmsr":false}'
+bench_randomx '{"mode":"auto","scratchpad_prefetch_mode":0,"init":1,"init-avx2":-1,"wrmsr":true,"cache_qos":true,"numa":false}' '{"cache_qos":true,"init":1,"init-avx2":-1,"mode":"auto","numa":false,"scratchpad_prefetch_mode":0,"wrmsr":true}'
+bench_randomx '{"init":1024,"init-avx2":1,"scratchpad_prefetch_mode":2}' '{"init":1024,"init-avx2":1,"scratchpad_prefetch_mode":2}'
+bench_randomx '{"scratchpad_prefetch_mode":1}' '{"scratchpad_prefetch_mode":1}'
+bench_randomx '{"init":0,"init-avx2":2,"scratchpad_prefetch_mode":4,"wrmsr":1,"cache_qos":"on","numa":1,"1gb-pages":null}' '{}'
+bench_randomx '{"init":1025}' '{}'
+bench_randomx '{"init":1.5}' '{}'
+bench_randomx '{"init":"4","mode":1,"scratchpad_prefetch_mode":"1"}' '{}'
+bench_randomx '"fast"' '{}'
+bench_randomx '[1]' '{}'
+bench_randomx 'null' '{}'
+bench_randomx '{"rdmsr":false,"wrmsr":true}' '{"rdmsr":false,"wrmsr":true}'
+bench_randomx '{"rdmsr":true,"wrmsr":[1,2]}' '{"rdmsr":true}'
+bench_randomx '{"rdmsr":"yes","wrmsr":"true"}' '{}'
+bench_randomx '{"rdmsr":0}' '{}'
+bench_randomx '{"rdmsr":[1]}' '{}'
+bench_randomx '{"rdmsr":null}' '{}'
+printf '{"cpu":{}}\n' >"$BENCH_DIR/rx-absent.json"
+(
+    source "$SCRIPT"
+    _bench_safe_config "$BENCH_DIR/rx-absent.json" "$BENCH_DIR/rx-absent-out.json"
+) >/dev/null 2>&1 || bad "the benchmark filter failed on a config without randomx"
+[ "$(jq -c '[has("randomx"), .cpu]' "$BENCH_DIR/rx-absent-out.json")" = '[false,{}]' ] || bad "a config without randomx was changed beyond the filter"
+
 printf '[1]\n' >"$BENCH_DIR/array.json"
 if (
     source "$SCRIPT"
