@@ -4353,7 +4353,31 @@ _with_control_lock() {
     flock -x 8 || error "Could not take the privileged control lock."
     "$@"
 }
-_control_claim_staged() { # <untrusted spool file> <change id>: echo frozen root-only path
+_control_spool_claim() {
+    local base claimed="" rc=0
+    cid="" staged=""
+    base=$(cd -P -- "$(dirname "$1")" 2>/dev/null && pwd -P) || rc=3
+    [ "$rc" -ne 0 ] || [ -e "$1" ] || [ -L "$1" ] || rc=3
+    [ "$rc" -ne 0 ] || claimed=$(
+        cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$base/${1##*/}" ] || exit 4
+        newest=$(ls -t -- "$2"-*.json 2>/dev/null | head -1) || true
+        [ -n "$newest" ] || exit 3
+        ls -t -- "$2"-*.json | tail -n +2 | while IFS= read -r f; do rm -f -- "$f"; done
+        cid=${newest%.json}
+        printf '%s\n' "${cid#"$2"-}"
+        _control_claim_staged "$newest" "${cid#"$2"-}" || exit 1
+    ) || rc=$?
+    cid=${claimed%%$'\n'*}
+    case "$rc" in
+    0) staged=${claimed#*$'\n'} ;;
+    3) log "control: nothing staged." ;;
+    *)
+        [ "$rc" -ne 1 ] || _control_status "$3" failed "$cid" "$4" "$5" ""
+        warn "control: the staged entry was not taken from the spool."
+        ;;
+    esac
+}
+_control_claim_staged() {
     local src="$1" cid="$2" proc="${RIGFORGE_CONTROL_PROCESSING:-/run/rigforge-control}" staged claim
     staged="$proc/$cid.json"
     claim="$proc/.claim-$cid"
@@ -4387,26 +4411,12 @@ control_apply() {
     spool="$state/spool"
     status="$state/status.json"
     backups="$(_state_dir)/config-backups"
-    local newest older cid change_keys result rc backup staged
-    newest=$(ls -t "$spool"/pending-*.json 2>/dev/null | head -1) || true
-    if [ -z "$newest" ]; then
-        log "control-apply: nothing staged."
-        return 0
-    fi
-    older=$(ls -t "$spool"/pending-*.json 2>/dev/null | tail -n +2) || true
-    if [ -n "$older" ]; then
-        printf '%s\n' "$older" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
-    fi
-    cid=$(basename "$newest" .json)
-    cid="${cid#pending-}"
-    if ! staged=$(_control_claim_staged "$newest" "$cid"); then
-        _control_status "$status" failed "$cid" "?" "could not secure the staged change" ""
-        warn "control-apply: could not freeze change $cid in the root-only processing directory."
-        return 0
-    fi
+    local cid change_keys result rc backup staged
+    _control_spool_claim "$spool" pending "$status" "?" "could not secure the staged change"
+    [ -n "$staged" ] || return 0
     change_keys=$(jq -r 'keys | join(",")' "$staged" 2>/dev/null || echo "?")
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "$change_keys" "the apply run ended before recording an outcome (aborted or killed mid-apply); config.json may already hold the change — check config-backups/ and re-run apply")
-    trap _control_run_incomplete EXIT # #509: the spool entry is claimed; nothing else will retry it
+    trap _control_run_incomplete EXIT
     rc=0
     result=$(_control_commit "$staged" "$backups" || exit $?) || rc=$?
     rm -f "$staged"
@@ -4501,26 +4511,11 @@ control_upgrade() {
     local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" spool status
     spool="$state/spool"
     status="$state/status.json"
-    local newest older cid target installed old_tag staged
-    newest=$(ls -t "$spool"/upgrade-*.json 2>/dev/null | head -1) || true
-    if [ -z "$newest" ]; then
-        log "control-upgrade: nothing staged."
-        return 0
-    fi
-    older=$(ls -t "$spool"/upgrade-*.json 2>/dev/null | tail -n +2) || true
-    [ -n "$older" ] && printf '%s\n' "$older" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
-    cid=$(basename "$newest" .json)
-    cid="${cid#upgrade-}"
-    if ! staged=$(_control_claim_staged "$newest" "$cid"); then
-        _control_status "$status" failed "$cid" version "could not secure staged upgrade (processing directory, move, or symlink)" ""
-        warn "control-upgrade: could not freeze $cid in the root-only processing directory."
-        return 0
-    fi
-    # #320: a NON-terminal record once the intent is claimed (D8 move done, nothing can swap it), so a
-    # poller can tell this run from the PREVIOUS change's outcome; the terminal record below overwrites
-    # it. A run that dies first gets the EXIT floor's `failed` (#535): only SIGKILL or power loss is left.
+    local cid target installed old_tag staged
+    _control_spool_claim "$spool" upgrade "$status" version "could not secure staged upgrade (processing directory, move, or symlink)"
+    [ -n "$staged" ] || return 0
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" version "the upgrade run ended before recording an outcome (aborted or killed mid-fetch/build); the checkout may be half-updated and this upgrade will not be retried — check the installed version and re-request the upgrade")
-    trap _control_run_incomplete EXIT # #535: the spool entry is claimed; nothing else will retry it
+    trap _control_run_incomplete EXIT
     _control_status "$status" started "$cid" version "" ""
     target=$(jq -r 'if (type == "object" and (keys | sort) == ["version"] and (.version | type == "string")) then .version else empty end' "$staged" 2>/dev/null)
     rm -f "$staged"
