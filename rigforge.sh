@@ -1729,7 +1729,7 @@ _reown_worker() {
     Darwin) owner="$REAL_USER" ;;
     *) return 0 ;;
     esac
-    if ! _rg_claim_worker && ! _rg_worker_kept >/dev/null && [ -e "${WORKER_ROOT:-}" ]; then sudo chown -R "$owner" "$WORKER_ROOT" 2>/dev/null || true; fi
+    if ! _rg_claim_worker && ! _rg_worker_kept >/dev/null && [ -e "${WORKER_ROOT:-}" ]; then sudo chown -R "$owner" "${@:-$WORKER_ROOT}" 2>/dev/null || true; fi
     if [ -f "$CONFIG_JSON" ]; then sudo chown "$owner" "$CONFIG_JSON" 2>/dev/null || true; fi
     [ "$OS_TYPE" = Linux ] || return 0
     if [ "${SHARED_HOST:-false}" = true ] && [ "${RIGFORGE_APPLIANCE:-0}" != 1 ] && [ -d "$WORKER_ROOT" ]; then sudo touch "$WORKER_ROOT/xmrig.log" 2>/dev/null || true; fi
@@ -3408,8 +3408,6 @@ _read_api_summary() {
     fi
 }
 
-# Same never-fails contract as its reader: `|| true` covers the jq leg too, so a malformed body (or a
-# missing jq) can't ride pipefail out and trip the ERR trap in a caller's $( ) either (#364).
 _read_api_hashrate() {
     if [ -n "${API_CMD:-}" ]; then
         eval "$API_CMD" || true
@@ -3487,9 +3485,8 @@ backup() {
     log "Restore with: $0 restore $archive"
 }
 
-# restore [-y|--yes] <archive>: put config.json + tuning back from a backup archive.
 restore() {
-    local assume_yes=0 archive="" arg names
+    local assume_yes=0 archive="" arg names home wr
     for arg in "$@"; do
         case "$arg" in
         -y | --yes) assume_yes=1 ;;
@@ -3516,6 +3513,10 @@ restore() {
     tar -xzf "$archive" -C "$STAGE_DIR" --no-same-owner --no-same-permissions 2>/dev/null || error "Could not extract $archive — is it a RigForge backup?"
     [ -z "$(find "$STAGE_DIR" \( ! -type f ! -type d \) -o \( -type f -links +1 \))" ] || error "Archive has a member that is not a regular file or directory; refusing it."
     [ -f "$STAGE_DIR/config.json" ] || error "Archive has no config.json — not a RigForge backup."
+    home=$(jq -r '.HOME_DIR // empty' "$CONFIG_JSON" 2>/dev/null || true)
+    _worker_root_for_home "$home" >/dev/null || home=
+    wr=$(_worker_root_for_home "$home")
+    jq --arg h "$home" 'if $h == "" then del(.HOME_DIR) else .HOME_DIR = $h end' "$STAGE_DIR/config.json" >"$STAGE_DIR/home.json" && mv -f "$STAGE_DIR/home.json" "$STAGE_DIR/config.json" || error "Could not point the backup's config.json at this install's worker folder."
     chmod 600 "$STAGE_DIR/config.json"
     (CONFIG_JSON="$STAGE_DIR/config.json" && parse_config) >/dev/null 2>&1 || error "Backup's config.json failed validation — existing config left untouched."
     if [ -f "$STAGE_DIR/rigforge-backup.json" ]; then
@@ -3535,13 +3536,14 @@ restore() {
     fi
     _config_replace "$STAGE_DIR/config.json" || error "Could not write $CONFIG_JSON."
     _stamp_config_meta restore
-    local restored="config.json" wr f
-    wr=$(_worker_root_from_config)
+    local restored="config.json" f owned=("$CONFIG_JSON")
     [ "$(id -u)" -ne 0 ] || WORKER_ROOT="$wr" _rg_claim_worker || ! WORKER_ROOT="$wr" _rg_worker_kept >/dev/null || error "Could not keep $wr root-owned; the tuning was not restored."
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
         if [ -f "$STAGE_DIR/$f" ]; then
+            [ -d "$wr" ] || owned+=("$wr")
             mkdir -p "$wr" 2>/dev/null || sudo mkdir -p "$wr"
             cp "$STAGE_DIR/$f" "$wr/$f" 2>/dev/null || sudo cp "$STAGE_DIR/$f" "$wr/$f"
+            owned+=("$wr/$f")
             [ "$f" != tune-overrides.json ] || sudo rm -f "$wr/tune-overrides-pre.json" 2>/dev/null || true
             restored="$restored $f"
         fi
@@ -3554,13 +3556,9 @@ restore() {
         ;;
     esac
     log "Next: 'sudo $0 setup' to build + apply (or 'sudo $0 apply' if XMRig is already built)."
-    WORKER_ROOT="$wr" _reown_worker # restored config.json + tuning were written as root
+    WORKER_ROOT="$wr" _reown_worker "${owned[@]}"
 }
 
-# Structural secret redaction for the support bundle (#147): jq path operations only — NEVER sed
-# over secret values (a regex that misses one quoting variant leaks; a JSON path can't). Tokens and
-# pool passwords go entirely; the pool user (usually a wallet) keeps first-4…last-4 so a maintainer
-# can still tell rigs apart and spot the same-wallet-wrong-field misconfig.
 _redact_config() {
     jq 'def mask: if length > 12 then .[0:4] + "…" + .[-4:] else "<redacted>" end; (if (.ACCESS_TOKEN // "") != "" then .ACCESS_TOKEN = "<redacted>" else . end) | (if (.ACCESS_TOKENS // {}) != {} then .ACCESS_TOKENS = (.ACCESS_TOKENS | map_values("<redacted>")) else . end) | (if .http?."access-token" != null then .http."access-token" = "<redacted>" else . end) | (if .pools then .pools = (.pools | map((if (.pass // "") != "" then .pass = "<redacted>" else . end) | (if (.user // "") != "" then .user = (.user | mask) else . end))) else . end)'
 }

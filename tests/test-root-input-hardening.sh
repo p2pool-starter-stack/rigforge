@@ -113,7 +113,7 @@ run_restore() {
     local fr="$TEST_DIR/fr-$1"
     mkdir -p "$fr" "$TEST_DIR/tmp-$1"
     cp "$ROOT/VERSION" "$fr/"
-    [ -n "${NO_LIVE_CONFIG:-}" ] || printf '{ "DONATION": 3, "pools": [{"url": "keep.lan:3333"}] }\n' >"$fr/config.json"
+    [ -n "${NO_LIVE_CONFIG:-}" ] || jq -n --arg h "${LIVE_HOME:-DYNAMIC_HOME}" '{DONATION: 3, HOME_DIR: $h, pools: [{url: "keep.lan:3333"}]}' >"$fr/config.json"
     RC=0
     OUT=$(cd "$fr" && TMPDIR="$TEST_DIR/tmp-$1" PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" restore -y "$2" </dev/null 2>&1) || RC=$?
 }
@@ -188,6 +188,59 @@ expect_refused parent "$TEST_DIR/parent.tar.gz" "absolute or contains"
 new_archive absolute
 (cd "$SRC" && tar -czPf "$TEST_DIR/absolute.tar.gz" "$SRC/config.json" "$SRC/tune-overrides.json")
 expect_refused absolute "$TEST_DIR/absolute.tar.gz" "absolute or contains"
+
+new_archive home
+jq --arg h "$TEST_DIR/elsewhere" '. + {HOME_DIR: $h}' <<<"$CFG" >"$SRC/config.json"
+tar -czf "$TEST_DIR/home.tar.gz" -C "$SRC" config.json tune-overrides.json
+run_restore home "$TEST_DIR/home.tar.gz"
+[ "$RC" = 0 ] || bad "home: restore was refused: $OUT"
+[ "$(jq -r .cpu.rx "$TEST_DIR/fr-home/data/worker/tune-overrides.json")" = 4 ] || bad "home: the tuning was not restored under the running install"
+[ ! -e "$TEST_DIR/elsewhere" ] || bad "home: restore wrote under the archive's HOME_DIR"
+[ "$(jq -r .HOME_DIR "$TEST_DIR/fr-home/config.json")" = DYNAMIC_HOME ] || bad "home: the restored config.json does not name the running install's worker folder"
+[ "$(jq -r .DONATION "$TEST_DIR/fr-home/config.json")" = 7 ] || bad "home: the other restored settings changed"
+LIVE_HOME="$TEST_DIR/livehome" run_restore live "$TEST_DIR/home.tar.gz"
+[ "$RC" = 0 ] || bad "live: restore was refused: $OUT"
+[ "$(jq -r .cpu.rx "$TEST_DIR/livehome/worker/tune-overrides.json")" = 4 ] || bad "live: the tuning was not restored under the running install's HOME_DIR"
+[ ! -e "$TEST_DIR/fr-live/data/worker" ] || bad "live: the tuning went to the default worker folder"
+[ "$(jq -r .HOME_DIR "$TEST_DIR/fr-live/config.json")" = "$TEST_DIR/livehome" ] || bad "live: the restored config.json does not name the running install's HOME_DIR"
+LIVE_HOME=relative/path run_restore badlive "$TEST_DIR/home.tar.gz"
+[ "$RC" = 0 ] || bad "badlive: restore was refused when the running config has an unusable HOME_DIR: $OUT"
+[ "$(jq -r .cpu.rx "$TEST_DIR/fr-badlive/data/worker/tune-overrides.json")" = 4 ] || bad "badlive: the tuning was not restored under the default worker folder"
+[ "$(jq 'has("HOME_DIR")' "$TEST_DIR/fr-badlive/config.json")" = false ] || bad "badlive: the restored config.json kept a HOME_DIR the install cannot use"
+NO_LIVE_CONFIG=1 run_restore nolive "$TEST_DIR/home.tar.gz"
+[ "$RC" = 0 ] || bad "nolive: restore with no live config was refused: $OUT"
+[ "$(jq 'has("HOME_DIR")' "$TEST_DIR/fr-nolive/config.json")" = false ] || bad "nolive: the restored config.json kept the archive's HOME_DIR"
+[ ! -e "$TEST_DIR/elsewhere" ] || bad "nolive: restore wrote under the archive's HOME_DIR"
+
+reown_log() {
+    local fr="$TEST_DIR/fr-own-$1"
+    mkdir -p "$fr"
+    cp "$ROOT/VERSION" "$fr/"
+    printf '{ "DONATION": 3, "pools": [{"url": "keep.lan:3333"}] }\n' >"$fr/config.json"
+    if [ -n "${2:-}" ]; then
+        mkdir -p "$fr/data/worker"
+        : >"$fr/data/worker/other-file"
+    fi
+    : >"$fr/chown.log"
+    (
+        cd "$fr"
+        export RIGFORGE_HOME="$fr"
+        source "$SCRIPT"
+        OS_TYPE=Linux
+        REAL_USER=rfop
+        id() { printf '0\n'; }
+        sudo() { "$@"; }
+        chown() { printf '[chown] %s\n' "$*" >>"$fr/chown.log"; }
+        _rg_claim_worker() { return 1; }
+        _rg_worker_kept() { return 1; }
+        restore -y "$TEST_DIR/home.tar.gz"
+    ) >/dev/null 2>&1 || bad "own-$1: restore failed"
+    cat "$fr/chown.log"
+}
+w="$TEST_DIR/fr-own-new/data/worker"
+reown_log new | grep -Fxq "[chown] -R rfop:rfop $TEST_DIR/fr-own-new/config.json $w $w/tune-overrides.json" || bad "restore into a new worker folder did not re-own exactly what it wrote"
+w="$TEST_DIR/fr-own-old/data/worker"
+reown_log old keep | grep -Fxq "[chown] -R rfop:rfop $TEST_DIR/fr-own-old/config.json $w/tune-overrides.json" || bad "restore into an existing worker folder did not re-own exactly the restored files"
 
 BENCH_DIR="$TEST_DIR/bench"
 mkdir -p "$BENCH_DIR"
