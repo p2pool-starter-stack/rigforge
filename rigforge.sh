@@ -4143,10 +4143,8 @@ _control_commit() { # <staged.json> <backups-dir>
             return 1
         fi
     fi
-    # Build the candidate: current config with ONLY the allowlisted staged keys overlaid (pools and
-    # other arrays replace, scalars replace). Filter again so a stray key can never ride in.
     cand="$CONFIG_JSON.control.$$"
-    if ! (umask 077 && jq -n --slurpfile base "$CONFIG_JSON" --argjson chg "$change" --argjson a "$allow" '$base[0] * ($chg | with_entries(select(.key as $k | $a | index($k))))' >"$cand" 2>/dev/null); then
+    if ! (umask 077 && jq -n --slurpfile base "$CONFIG_JSON" --slurpfile chg /dev/fd/3 --argjson a "$allow" '$base[0] * ($chg[0] | with_entries(select(.key as $k | $a | index($k))))' >"$cand" 2>/dev/null 3<<<"$change"); then
         rm -f "$cand"
         echo "rejected merge-failed"
         return 1
