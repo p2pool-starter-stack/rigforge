@@ -111,3 +111,10 @@ for ch in "" apt; do
     esac
 done
 rm -f "$DR/.rigforge-package"
+PL="$(mktemp -d)"
+printf 'apt\n' >"$PL/apt"
+printf 'brew\n' >"$PL/brew"
+assert_eq "an apt-marked tree defaults to the package layout" "$(env -u RIGFORGE_STATE -u RIGFORGE_LIB -u RIGFORGE_HOME RIGFORGE_PACKAGE_MARKER="$PL/apt" bash -c 'source "$1"; printf "%s %s" "$CONFIG_JSON" "$RIGFORGE_LIB"' _ "$SCRIPT")" "/var/lib/rigforge/config.json $(cd -P "$(dirname "$SCRIPT")" && pwd)"
+assert_eq "an explicit RIGFORGE_STATE wins over the apt layout" "$(env -u RIGFORGE_LIB -u RIGFORGE_HOME RIGFORGE_STATE="$PL" RIGFORGE_PACKAGE_MARKER="$PL/apt" bash -c 'source "$1"; printf "%s" "$CONFIG_JSON"' _ "$SCRIPT")" "$PL/config.json"
+assert_eq "a brew-marked tree keeps state beside the script" "$(env -u RIGFORGE_STATE -u RIGFORGE_LIB -u RIGFORGE_HOME RIGFORGE_PACKAGE_MARKER="$PL/brew" bash -c 'source "$1"; printf "%s" "$CONFIG_JSON"' _ "$SCRIPT")" "$(cd -P "$(dirname "$SCRIPT")" && pwd)/config.json"
+rm -rf "$PL"

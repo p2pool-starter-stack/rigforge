@@ -242,6 +242,30 @@
       "needs": []
     },
     {
+      "name": "build-deb",
+      "file": "tests/test-build-deb.sh",
+      "phases": [],
+      "timeout_seconds": 300,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "deb-install",
+      "file": "tests/test-deb-install.sh",
+      "phases": [],
+      "timeout_seconds": 900,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "e2e-gate",
       "file": "tests/test-e2e-gate.sh",
       "phases": [],
