@@ -6,11 +6,16 @@ UNITS="xmrig.service rigforge-upgrade.service rigforge-autotune.timer rigforge-a
 
 case "$1" in
 purge)
-    for unit in $UNITS; do
+    for unit in $UNITS rigforge-api-firewall.nft; do
         f="$ROOT/etc/systemd/system/$unit"
-        if [ -f "$f" ] && grep -qs /usr/lib/rigforge "$f"; then rm -f "$f"; fi
+        case "$unit" in
+        xmrig.service) grep -qs 'RIGFORGE_STATE=/var/lib/rigforge$' "$f" && rm -f "$f" ;;
+        *) rm -f "$f" ;;
+        esac
     done
-    rm -rf "$ROOT/var/lib/rigforge"
+    if grep -qs /var/lib/rigforge "$ROOT/etc/logrotate.d/xmrig"; then rm -f "$ROOT/etc/logrotate.d/xmrig"; fi
+    if [ "$(cat "$ROOT/etc/rigforge-root-guard" 2>/dev/null)" = "allow /usr/lib/rigforge" ]; then rm -f "$ROOT/etc/rigforge-root-guard"; fi
+    rm -rf "$ROOT/var/lib/rigforge" "$ROOT/var/lib/rigforge-control" "$ROOT/var/lib/rigforge-control-upgrade"
     if [ -d "$ROOT/run/systemd/system" ]; then systemctl daemon-reload || true; fi
     ;;
 remove)

@@ -52,6 +52,11 @@ guest() {
         return 1
     fi
     echo "ok: rigforge reads its config from RIGFORGE_STATE"
+    if /usr/lib/rigforge/rigforge.sh doctor 2>&1 | grep -q "no config.json"; then
+        echo "FAIL: running /usr/lib/rigforge/rigforge.sh directly did not use /var/lib/rigforge"
+        return 1
+    fi
+    echo "ok: running /usr/lib/rigforge/rigforge.sh directly uses the package layout too"
     [ "$(find /usr/lib/rigforge -printf '%p %s %T@\n' | sort | sha256sum)" = "$lib_before" ] || {
         echo "FAIL: running rigforge wrote under /usr/lib/rigforge"
         return 1
@@ -59,7 +64,8 @@ guest() {
     echo "ok: nothing was written under /usr/lib/rigforge"
     echo kept >/var/lib/rigforge/state-probe
     mkdir -p /etc/systemd/system
-    printf '[Service]\nExecStart=/usr/lib/rigforge/rigforge.sh start\n' >/etc/systemd/system/xmrig.service
+    printf '[Service]\nEnvironment=RIGFORGE_STATE=/var/lib/rigforge\nExecStart=/var/lib/rigforge/data/worker/xmrig/build/xmrig\n' >/etc/systemd/system/xmrig.service
+    printf '[Timer]\nOnCalendar=monthly\n' >/etc/systemd/system/rigforge-autotune.timer
     apt-get install -y -qq "/debs/rigforge_${b}_all.deb" >/dev/null
     [ "$(rigforge --version)" = "RigForge $b" ] || {
         echo "FAIL: rigforge --version after upgrade"
@@ -85,7 +91,7 @@ guest() {
     }
     echo "ok: remove deletes the code and keeps config and state"
     apt-get purge -y -qq rigforge >/dev/null
-    [ ! -e /var/lib/rigforge ] && [ ! -e /etc/systemd/system/xmrig.service ] || {
+    [ ! -e /var/lib/rigforge ] && [ ! -e /etc/systemd/system/xmrig.service ] && [ ! -e /etc/systemd/system/rigforge-autotune.timer ] || {
         echo "FAIL: purge left residue"
         return 1
     }

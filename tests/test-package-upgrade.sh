@@ -78,10 +78,14 @@ maint() {
     local r="$D/$1" script=$2 arg=$3
     mkdir -p "$r/run/systemd/system" "$r/var/lib/rigforge"
     echo '{}' >"$r/var/lib/rigforge/config.json"
-    mkdir -p "$r/etc/systemd/system"
-    printf 'ExecStart=/usr/lib/rigforge/rigforge.sh watchdog\n' >"$r/etc/systemd/system/rigforge-watchdog.service"
-    printf 'ExecStart=/usr/lib/rigforge/xmrig/xmrig\n' >"$r/etc/systemd/system/xmrig.service"
-    printf 'ExecStart=/usr/lib/rigforge/rigforge.sh other\n' >"$r/etc/systemd/system/rigforge-other.service"
+    mkdir -p "$r/etc/systemd/system" "$r/etc/logrotate.d" "$r/var/lib/rigforge-control"
+    for t in "$ROOT"/systemd/rigforge-*.template; do
+        cp "$t" "$r/etc/systemd/system/$(basename "$t" .template)"
+    done
+    RIGFORGE_LIB=/usr/lib/rigforge RIGFORGE_STATE=/var/lib/rigforge bash -c 'source "$1/util/config-apply-state.sh"; _unit_split_env <"$1/systemd/xmrig.service.template"' _ "$ROOT" >"$r/etc/systemd/system/xmrig.service"
+    : >"$r/etc/systemd/system/rigforge-api-firewall.nft"
+    printf '/var/lib/rigforge/data/worker/xmrig.log {\n}\n' >"$r/etc/logrotate.d/xmrig"
+    printf '[Service]\nExecStart=/usr/lib/rigforge/rigforge.sh other\n' >"$r/etc/systemd/system/rigforge-other.service"
     : >"$CALLS"
     RIGFORGE_PKG_ROOT="$r" PATH="$STUBS:$PATH" sh "$ROOT/packaging/debian/$script" "$arg" >"$r/out" 2>&1
 }
@@ -104,7 +108,14 @@ maint postrm-remove postrm remove
 check "remove keeps config and state" "$([ -f "$D/postrm-remove/var/lib/rigforge/config.json" ] && echo 0 || echo 1)"
 maint postrm-purge postrm purge
 check "purge removes config and state" "$([ ! -e "$D/postrm-purge/var/lib/rigforge" ] && echo 0 || echo 1)"
-check "purge removes the units setup rendered for the package tree" "$([ ! -e "$D/postrm-purge/etc/systemd/system/xmrig.service" ] && [ ! -e "$D/postrm-purge/etc/systemd/system/rigforge-watchdog.service" ] && echo 0 || echo 1)"
+check "fixture miner unit carries the package state dir" "$(grep -qx 'Environment=RIGFORGE_STATE=/var/lib/rigforge' "$D/postrm-remove/etc/systemd/system/xmrig.service" && echo 0 || echo 1)"
+left=$(cd "$D/postrm-purge/etc/systemd/system" && ls)
+check "purge removes every rendered unit, timer and path and the firewall rules (left: $left)" "$([ "$left" = rigforge-other.service ] && echo 0 || echo 1)"
+check "purge removes the logrotate rule and the control state" "$([ ! -e "$D/postrm-purge/etc/logrotate.d/xmrig" ] && [ ! -e "$D/postrm-purge/var/lib/rigforge-control" ] && echo 0 || echo 1)"
+maint postrm-foreign postrm purge
+printf '[Service]\nExecStart=/opt/xmrig/xmrig\n' >"$D/postrm-foreign/etc/systemd/system/xmrig.service"
+RIGFORGE_PKG_ROOT="$D/postrm-foreign" PATH="$STUBS:$PATH" sh "$ROOT/packaging/debian/postrm" purge >/dev/null 2>&1
+check "purge keeps an xmrig.service that RigForge's package did not render" "$([ -f "$D/postrm-foreign/etc/systemd/system/xmrig.service" ] && echo 0 || echo 1)"
 check "purge keeps a unit it did not render" "$([ -f "$D/postrm-purge/etc/systemd/system/rigforge-other.service" ] && echo 0 || echo 1)"
 check "remove keeps the rendered units" "$([ -f "$D/postrm-remove/etc/systemd/system/xmrig.service" ] && echo 0 || echo 1)"
 set +e

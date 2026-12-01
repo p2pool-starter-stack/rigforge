@@ -64,8 +64,10 @@ that directory is root's, so run `backup` and `restore` with `sudo` too.
 
 `apt upgrade rigforge` on a configured host queues the
 [package upgrade](operations.md#upgrading-through-apt). `apt remove` stops and disables the units
-and keeps `/var/lib/rigforge`; `apt purge` also deletes it and the units `setup` rendered. Neither
-reverts system tuning; that is `rigforge uninstall`.
+and keeps `/var/lib/rigforge`. `apt purge` also deletes it, the control state under
+`/var/lib/rigforge-control*`, every unit, timer and path `setup` rendered, the API firewall rules
+file and the logrotate rule. Neither reverts system tuning (GRUB, HugePages, MSR, fstab, limits);
+that is `rigforge uninstall`, run before `apt purge`.
 
 ---
 
