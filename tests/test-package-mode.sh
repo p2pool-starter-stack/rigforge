@@ -128,4 +128,18 @@ TREE="$(cd -P "$(dirname "$SCRIPT")" && pwd)"
 assert_eq "an apt-marked tree defaults to the package layout" "$(layout apt)" "/var/lib/rigforge/config.json $TREE"
 assert_eq "an explicit RIGFORGE_STATE wins over the apt layout" "$(layout apt "$PL")" "$PL/config.json "
 assert_eq "a brew-marked tree keeps state beside the script" "$(layout brew)" "$TREE/config.json "
+mkdir -p "$PL/tree"
+cp -R "$TREE/rigforge.sh" "$TREE/VERSION" "$TREE/util" "$TREE/systemd" "$PL/tree/"
+printf 'apt\n' >"$PL/tree/.rigforge-package"
+ln -s "$PL/tree/rigforge.sh" "$PL/link.sh"
+PLT="$(cd -P "$PL/tree" && pwd)"
+for form in bare symlink; do
+    assert_eq "an apt-marked tree run by $form name uses the package layout" "$(
+        cd "$PL/tree" || exit
+        unset RIGFORGE_STATE RIGFORGE_LIB RIGFORGE_HOME RIGFORGE_PACKAGE_MARKER
+        id() { echo 1000; }
+        if [ "$form" = bare ]; then source rigforge.sh >/dev/null 2>&1; else source "$PL/link.sh" >/dev/null 2>&1; fi
+        printf '%s %s' "$CONFIG_JSON" "${RIGFORGE_LIB:-}"
+    )" "/var/lib/rigforge/config.json $PLT"
+done
 rm -rf "$PL"

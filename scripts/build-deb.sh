@@ -3,8 +3,6 @@ set -euo pipefail
 
 PROG=${0##*/}
 PKG_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../packaging/debian" && pwd)"
-CLEANUP=()
-trap '[[ ${#CLEANUP[@]} -eq 0 ]] || rm -rf -- "${CLEANUP[@]}"' EXIT
 
 die() {
     printf '%s: %s\n' "$PROG" "$1" >&2
@@ -12,7 +10,7 @@ die() {
 }
 
 [[ $# -eq 2 ]] || {
-    printf 'usage: %s <release-tarball.tar.gz|.zip> <tag-or-version>\n' "$PROG" >&2
+    printf 'usage: %s <release-tarball.tar.gz> <tag-or-version>\n' "$PROG" >&2
     exit 2
 }
 
@@ -23,12 +21,8 @@ VERSION=${2#v}
 
 umask 022
 STAGING=$(mktemp -d)
-CLEANUP+=("$STAGING")
-case "$ARCHIVE" in
-*.tar.gz) tar -xzf "$ARCHIVE" -C "$STAGING" ;;
-*.zip) unzip -q "$ARCHIVE" -d "$STAGING" ;;
-*) die "unsupported archive format (expect .tar.gz or .zip)" ;;
-esac
+trap 'rm -rf -- "$STAGING"' EXIT
+tar -xzf "$ARCHIVE" -C "$STAGING"
 
 SRC=""
 for d in "$STAGING"/*/; do

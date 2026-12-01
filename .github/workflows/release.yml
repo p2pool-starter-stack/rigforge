@@ -158,11 +158,6 @@ jobs:
           # Mark 0.x tags as pre-releases.
           pre=""
           case "${TAG#v}" in 0.*) pre="--prerelease" ;; esac
-          # Create the release as a DRAFT so a human reviews the generated notes + bundles and clicks
-          # "Publish" — a deliberate gate for a tool that installs a root miner. Drop --draft here to
-          # go back to publishing automatically on tag push.
-          # Checksums only, by decision (2026-07-11): release signing was removed — see
-          # SECURITY.md > Release integrity. SHA256SUMS proves the bundle matches what CI built.
           assets=("rigforge-$TAG.zip" "rigforge-$TAG.tar.gz" "rigforge_${TAG#v}_all.deb" SHA256SUMS rigforge.rb)
           for binary in relbin/rigforge-"$TAG"-*-unknown-linux-musl; do
             [ -e "$binary" ] && assets+=("$binary")

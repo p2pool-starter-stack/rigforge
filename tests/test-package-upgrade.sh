@@ -104,9 +104,16 @@ for arg in upgrade failed-upgrade abort-install abort-upgrade disappear remove p
     done
 done
 maint prerm-remove prerm remove
-for u in xmrig.service rigforge-upgrade.service rigforge-watchdog.timer rigforge-autotune.timer rigforge-control.service rigforge-api.service; do
+for u in xmrig.service rigforge-watchdog.timer rigforge-autotune.timer rigforge-api-refresh.timer rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-api.service; do
     check "prerm remove stops and disables $u" "$(grep -qx "systemctl disable --now $u" "$CALLS" && echo 0 || echo 1)"
 done
+for u in rigforge-upgrade.service rigforge-watchdog.service rigforge-autotune.service rigforge-api-refresh.service rigforge-control-apply.service rigforge-control-upgrade.service; do
+    check "prerm remove stops the static unit $u without disabling it" "$(grep -qx "systemctl stop $u" "$CALLS" && ! grep -q "disable --now $u" "$CALLS" && echo 0 || echo 1)"
+done
+LIB=/opt/rigforge STATE=/opt/rigforge maint prerm-foreign prerm remove
+check "prerm remove leaves a non-package install's units alone" "$([ "$(cat "$CALLS")" = 'systemctl stop rigforge-upgrade.service' ] && echo 0 || echo 1)"
+maint prerm-deconfigure prerm deconfigure
+check "prerm deconfigure leaves the miner running" "$([ ! -s "$CALLS" ] && echo 0 || echo 1)"
 maint prerm-upgrade prerm upgrade
 check "prerm upgrade leaves the miner running" "$([ ! -s "$CALLS" ] && echo 0 || echo 1)"
 maint postrm-remove postrm remove

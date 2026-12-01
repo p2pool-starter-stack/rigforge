@@ -9,7 +9,7 @@ RETRY='sudo rigforge upgrade'
 case "$1" in
 configure)
     old=$2
-    install -d -m 0755 "$STATE"
+    mkdir -p "$STATE" || true
     if [ -d "$ROOT/run/systemd/system" ]; then systemctl daemon-reload || true; fi
     if [ -z "$old" ]; then
         echo "rigforge: installed; nothing on this host changed. Provision with: sudo rigforge setup"

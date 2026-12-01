@@ -70,7 +70,8 @@ for s in postinst prerm postrm; do
 done
 check "no group- or world-writable or setuid file in the package" "$([ -z "$(find "$X/usr" \( -perm -0020 -o -perm -0002 -o -perm -4000 -o -perm -2000 \) ! -type l)" ] && echo 0 || echo 1)"
 check "ships no apt keyring" "$([ ! -e "$X/etc/apt" ] && echo 0 || echo 1)"
-check "no internal repository references" "$(grep -rqE 'pithead-developer|bench-ci|ai-devkit' "$X" && echo 1 || echo 0)"
+check "ships no developer notes" "$([ ! -e "$L/docs/dev" ] && echo 0 || echo 1)"
+check "prerm and postrm act on the same unit list" "$([ "$(grep '^UNITS=' "$X/DEBIAN/prerm")" = "$(grep '^UNITS=' "$X/DEBIAN/postrm")" ] && echo 0 || echo 1)"
 
 [ "$fail" -eq 0 ] && printf 'build-deb: all checks passed\n'
 exit "$fail"

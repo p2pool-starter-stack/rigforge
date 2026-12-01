@@ -60,7 +60,7 @@ _script_dir() {
     case "$src" in */*) d="${src%/*}" ;; *) d=. ;; esac
     cd -P "${d:-/}" &>/dev/null && pwd
 }
-_pkg_marker="${RIGFORGE_PACKAGE_MARKER:-${BASH_SOURCE[0]%/*}/.rigforge-package}"
+_pkg_marker="${RIGFORGE_PACKAGE_MARKER:-$(_script_dir)/.rigforge-package}"
 [ -n "${RIGFORGE_STATE:-}" ] || [ ! -f "$_pkg_marker" ] || {
     read -r _pkg_marker <"$_pkg_marker" || :
     [ "$_pkg_marker" != apt ] || export RIGFORGE_LIB="${RIGFORGE_LIB:-$(_script_dir)}" RIGFORGE_STATE=/var/lib/rigforge
