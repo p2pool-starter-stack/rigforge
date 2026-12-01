@@ -4351,20 +4351,20 @@ _with_control_lock() {
     flock -x 8 || error "Could not take the privileged control lock."
     "$@"
 }
+_control_spool_take() {
+    cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$3/${1##*/}" ] || exit 4
+    newest=$(ls -t -- "$2"-*.json 2>/dev/null | head -1) || true
+    [ -n "$newest" ] || exit 3
+    ls -t -- "$2"-*.json | tail -n +2 | while IFS= read -r f; do rm -f -- "$f"; done
+    cid=${newest%.json}
+    printf '%s\n' "${cid#"$2"-}"
+    _control_claim_staged "$newest" "${cid#"$2"-}" || exit 1
+}
 _control_spool_claim() {
     local base claimed="" rc=0
     cid="" staged=""
-    base=$(cd -P -- "$(dirname "$1")" 2>/dev/null && pwd -P) || rc=3
-    [ "$rc" -ne 0 ] || [ -e "$1" ] || [ -L "$1" ] || rc=3
-    [ "$rc" -ne 0 ] || claimed=$(
-        cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$base/${1##*/}" ] || exit 4
-        newest=$(ls -t -- "$2"-*.json 2>/dev/null | head -1) || true
-        [ -n "$newest" ] || exit 3
-        ls -t -- "$2"-*.json | tail -n +2 | while IFS= read -r f; do rm -f -- "$f"; done
-        cid=${newest%.json}
-        printf '%s\n' "${cid#"$2"-}"
-        _control_claim_staged "$newest" "${cid#"$2"-}" || exit 1
-    ) || rc=$?
+    base=$(cd -P -- "$(dirname "$1")" 2>/dev/null && pwd -P) && { [ -e "$1" ] || [ -L "$1" ]; } || rc=3
+    [ "$rc" -ne 0 ] || claimed=$(_control_spool_take "$1" "$2" "$base") || rc=$?
     cid=${claimed%%$'\n'*}
     case "$rc" in
     0) staged=${claimed#*$'\n'} ;;
