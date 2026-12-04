@@ -2,11 +2,15 @@
 import os
 import re
 import shlex
+import importlib.util
 import shutil
-import subprocess
 import sys
 import tempfile
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+_SPEC = importlib.util.spec_from_file_location("suite_counts", os.path.join(HERE, "suite_counts.py"))
+tally = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(tally)
 ROOT = os.environ.get("SUITE_INVENTORY_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INVENTORY = os.environ.get("SUITE_INVENTORY_FILE") or os.path.join(ROOT, "docs", "dev", "suite-inventory.tsv")
 SELFTEST = "tests/test-suite-inventory.sh"
@@ -21,18 +25,9 @@ REFERENCE = re.compile(
 SOURCE_WORD = r"(?:source|\.)\s+"
 PROFILE_PREFIX = "$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )"
 MAKE_COMMAND = re.compile(r"^\t(?:\w+=\S+\s+)*(?:bash|python3)\s+(?:\S+\s+)*?tests/([A-Za-z0-9_.-]+\.(?:sh|py))\s*$")
-PASS_SUMMARIES = (
-    re.compile(r"(\d+) passed"),
-    re.compile(r"passed=(\d+)"),
-    re.compile(r"Ran (\d+) tests?"),
-)
-PASS_LINE = re.compile(r"✓|\bPASS\b|^\s*ok[ :]", re.M)
-ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
-LOG_PREFIX = re.compile(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ")
-MESSAGE_CALL = re.compile(r"""\b(?:\w+_)?(?:assert\w*|ok)\s+(?:"((?:\\.|[^"\\])*)"|'([^']*)')""")
-EXPANSION = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_0-9@*#?]+")
 LOOP_ALIAS = {"_f": "_sh"}
-SCRIPT_ARGUMENT = set()
+ARGUMENTS = {}
+REDIRECTION = re.compile(r"\s\d*[<>]+&?\S*")
 
 
 def read(path):
@@ -44,6 +39,25 @@ def loop_values(items):
     out = []
     for item in shlex.split(items.replace("$PATH", "").replace("$STUBS", "")):
         out.append(item.split()[0] if item.split() else item)
+    return out
+
+
+def call_arguments(rest):
+    rest = REDIRECTION.sub(" ", rest[1:] if rest.startswith('"') else rest)
+    lexer = shlex.shlex(rest, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    out = []
+    try:
+        for token in lexer:
+            if token and set(token) <= set(";&|()<>"):
+                break
+            token = token.replace("${SCRIPT}", "$SCRIPT").replace("$SCRIPT", os.path.join(ROOT, "rigforge.sh"))
+            token = token.replace("${ROOT}", "$ROOT").replace("$ROOT", ROOT)
+            if "$" in token or "`" in token:
+                return None
+            out.append(token)
+    except ValueError:
+        return None
     return out
 
 
@@ -70,10 +84,12 @@ def run_sh_units():
                 names = ["test-%s.sh" % value for value in loops.get(LOOP_ALIAS.get(var, var), [])]
                 if not names:
                     raise SystemExit("suite-inventory: unresolved loop variable $%s in tests/run.sh" % var)
+            arguments = call_arguments(line[match.end():])
+            if re.search(r"\b\w+=\S*\$\S*\s+$", line[: match.start() + 1]):
+                arguments = None
             for name in names:
                 name = "tests/" + name
-                if '"$SCRIPT"' in line:
-                    SCRIPT_ARGUMENT.add(name)
+                ARGUMENTS[name] = arguments
                 if name == "tests/run.sh":
                     continue
                 sourced = re.search(SOURCE_WORD + ROOT_PREFIX + r"?" + re.escape(name), line)
@@ -106,160 +122,39 @@ def scan():
     return run_sh_units() + make_units()[0]
 
 
-def skeleton(text):
-    text = re.sub(r"\\(.)", r"\1", text)
-    parts = EXPANSION.split(text)
-    if len("".join(parts).strip()) < 4:
-        return None
-    return re.compile(".*?".join(re.escape(part) for part in parts), re.S)
-
-
-def file_headers(path):
-    return [m.group(1) for m in (HEADER.match(line) for line in read(path)) if m]
-
-
-def file_messages(path):
-    found = []
-    for line in read(path):
-        if line.lstrip().startswith("#"):
-            continue
-        for match in MESSAGE_CALL.finditer(line):
-            pattern = skeleton(match.group(1) if match.group(1) is not None else match.group(2))
-            if pattern is not None:
-                found.append(pattern)
-    return found
-
-
-class Matcher:
-    def __init__(self, units):
-        self.run_headers = [(skeleton(h) or re.compile(re.escape(h)), h) for h in file_headers("tests/run.sh")]
-        self.run_messages = file_messages("tests/run.sh")
-        self.sourced = {}
-        self.site_of = {}
-        for kind, name, _, site in units:
-            if kind == "sourced":
-                self.sourced[name] = {
-                    "headers": [skeleton(h) or re.compile(re.escape(h)) for h in file_headers(name)],
-                    "messages": file_messages(name),
-                }
-                self.site_of[name] = site
-
-    def run_header(self, text):
-        for pattern, literal in self.run_headers:
-            if pattern.fullmatch(text):
-                return literal
-        return None
-
-    def sourced_header(self, text):
-        for name, info in self.sourced.items():
-            if any(p.fullmatch(text) for p in info["headers"]):
-                return name
-        return None
-
-    def run_message(self, text):
-        return any(p.fullmatch(text) for p in self.run_messages)
-
-    def sourced_message(self, name, text):
-        return any(p.fullmatch(text) for p in self.sourced[name]["messages"])
-
-
-def attribute(units, stream_text):
-    matcher = Matcher(units)
-    totals = {}
-    section = "(preamble)"
-    active = None
-    for raw in stream_text.splitlines():
-        line = ANSI.sub("", LOG_PREFIX.sub("", raw)).strip()
-        if re.match(r"rigforge tests: \d+ passed", line):
-            break
-        header = re.fullmatch(r"== (.*) ==", line)
-        if header:
-            literal = matcher.run_header(header.group(1))
-            if literal is not None:
-                section, active = literal, None
-                continue
-            name = matcher.sourced_header(header.group(1))
-            if name is not None:
-                active = name
-            continue
-        if not line.startswith("✓ "):
-            continue
-        message = line[2:].strip()
-        if active is not None:
-            if matcher.sourced_message(active, message) or not matcher.run_message(message):
-                key = ("sourced", active)
-            else:
-                active = None
-                key = ("section", section)
-        else:
-            key = ("section", section)
-            if not matcher.run_message(message):
-                for name in matcher.sourced:
-                    if matcher.site_of[name] == section and matcher.sourced_message(name, message):
-                        active = name
-                        key = ("sourced", name)
-                        break
-        totals[key] = totals.get(key, 0) + 1
-    return totals
-
-
-def count_passes(text):
-    for pattern in PASS_SUMMARIES:
-        match = pattern.search(text)
-        if match:
-            return int(match.group(1))
-    return len(PASS_LINE.findall(text))
-
-
 def standalone_command(kind, name):
-    if name.endswith(".py"):
-        cmd = ["python3", "-B", name]
-        if name == "tests/test-control-spool-cap.py":
-            cmd.append("util/control-server.py")
-        return cmd
-    cmd = ["bash", name]
-    if kind == "chained" and name in SCRIPT_ARGUMENT:
-        cmd.append(os.path.join(ROOT, "rigforge.sh"))
-    return cmd
+    interpreter = ["python3", "-B"] if name.endswith(".py") else ["bash"]
+    if kind == "make":
+        return interpreter + [name]
+    arguments = ARGUMENTS.get(name)
+    if arguments is None:
+        return None
+    return interpreter + [name] + arguments
 
 
 def measure_standalone(units, candidate):
     counts = {}
     scratch = tempfile.mkdtemp(prefix="suite-inventory-")
     try:
-        return measure_in(units, candidate, scratch, counts)
+        for kind, name, _, _ in units:
+            if kind not in ("make", "chained") or name in counts or name == SELFTEST:
+                continue
+            cmd = standalone_command(kind, name)
+            if cmd is None:
+                sys.stderr.write("suite-inventory: %s takes run.sh fixtures as arguments; its standalone count stays '-'\n" % name)
+                continue
+            rc, text = tally.run_isolated(cmd, tally.child_environment(scratch, candidate, kind), scratch, ROOT)
+            if rc == 0:
+                counts[name] = tally.count_passes(text)
+                if counts[name] is None:
+                    del counts[name]
+                    sys.stderr.write("suite-inventory: %s prints no countable result records; its standalone count stays '-'\n" % name)
+            elif rc is None:
+                sys.stderr.write("suite-inventory: %s timed out after %ss standalone; its standalone count stays '-'\n" % (name, tally.TIMEOUT))
+            else:
+                sys.stderr.write("suite-inventory: %s exited %d standalone; its standalone count stays '-'\n" % (name, rc))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-
-
-def measure_in(units, candidate, scratch, counts):
-    for kind, name, _, _ in units:
-        if kind not in ("make", "chained") or name in counts or name == SELFTEST:
-            continue
-        env = dict(
-            os.environ,
-            RIGFORGE_TEST_OVERRIDES="1",
-            PYTHONDONTWRITEBYTECODE="1",
-            HOME=scratch,
-            TMPDIR=scratch,
-            SUITE_INVENTORY_FILE=candidate,
-        )
-        try:
-            result = subprocess.run(
-                standalone_command(kind, name),
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                stdin=subprocess.DEVNULL,
-            )
-        except subprocess.TimeoutExpired:
-            continue
-        if result.returncode == 0:
-            counts[name] = count_passes(result.stdout + result.stderr)
-        else:
-            sys.stderr.write("suite-inventory: %s exited %d standalone; its standalone count stays '-'\n" % (name, result.returncode))
     return counts
 
 
@@ -330,10 +225,8 @@ def generate(stream_path):
             stream_text = handle.read()
     except OSError as error:
         raise SystemExit("suite-inventory: cannot read the suite output: %s" % error)
-    if not re.search(r"^rigforge tests: \d+ passed", "\n".join(ANSI.sub("", LOG_PREFIX.sub("", row)) for row in stream_text.splitlines()), re.M):
-        raise SystemExit("suite-inventory: %s is not a finished tests/run.sh output" % stream_path)
     units = scan()
-    stream = attribute(units, stream_text)
+    stream = tally.attribute(units, stream_text, read, HEADER)
     directory = os.path.dirname(INVENTORY)
     handle, candidate = tempfile.mkstemp(prefix=".suite-inventory-", suffix=".tsv", dir=directory)
     os.close(handle)
@@ -345,17 +238,14 @@ def generate(stream_path):
                 out.write("\n".join(HEAD + render(units, stream, dict(standalone, **extra))) + "\n")
 
         write({})
-        selftest = subprocess.run(
-            ["bash", SELFTEST],
-            cwd=ROOT,
-            env=dict(os.environ, RIGFORGE_TEST_OVERRIDES="1", SUITE_INVENTORY_FILE=candidate),
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-        )
-        if selftest.returncode != 0:
-            raise SystemExit("suite-inventory: the selftest fails on the new inventory:\n%s%s" % (selftest.stdout, selftest.stderr))
-        write({SELFTEST: count_passes(selftest.stdout + selftest.stderr)})
+        scratch = tempfile.mkdtemp(prefix="suite-inventory-")
+        try:
+            rc, text = tally.run_isolated(["bash", SELFTEST], tally.child_environment(scratch, candidate, "make"), scratch, ROOT)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        if rc != 0:
+            raise SystemExit("suite-inventory: the selftest fails on the new inventory:\n%s" % text)
+        write({SELFTEST: tally.count_passes(text)})
         problems = check(candidate)
         if problems:
             raise SystemExit("suite-inventory: the new inventory does not pass --check:\n" + "\n".join(problems))

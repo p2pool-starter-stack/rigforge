@@ -23,7 +23,8 @@ is pinned by `docs/dev/file-budget.tsv`.
 `tests/test-suite-profile.sh` proves the output is byte-identical, the exit status
 is preserved and the report carries the elapsed seconds, both by calling the
 wrapper and by running the first recipe line that `make -n test-suite` prints with
-and without the variable. A bare `--` is a usage error (status 2).
+and without the variable, in the environment and on the command line, with any
+`MAKEFLAGS` inherited from an outer `make` cleared. A bare `--` is a usage error (status 2).
 
 The CI `Test suite` job sets the variable, so every CI run logs its own profile.
 `python3 tests/suite-profile.py --aggregate LOG...` reads such logs (timestamped
@@ -124,16 +125,37 @@ sourced suite that prints no header of its own is picked up at its first asserti
 (`tests/test-donation-tor.sh`); `tests/test-randomx-mode.sh` prints no tick at all and
 shows `-`. Chained and make rows show `-` in this column.
 
+A GitHub log masks secret-looking words as `***`; in the CI log the #125 header reads
+`sends a *** when ACCESS_TOKEN is set`. A masked header or tick is matched with
+`***` standing for any text, and a masked header that matches no unit or more than
+one stops the generation. The output must end in `rigforge tests: N passed, 0
+failed` with N above zero and must have printed every section header of
+`tests/run.sh`; a failed or partial run stops the generation before anything is
+written.
+
 Standalone passes belong to chained and make suites: the suite's own count when run
-alone, from its `N passed`, `passed=N` or `Ran N tests` line, or else its count of
-`PASS`, `ok` and tick lines. The generator runs them with `HOME` and `TMPDIR` in a
-scratch folder. It never runs a sourced suite on its own: those are fragments that
-rely on the variables and temporary folders `tests/run.sh` sets up, and one of them
-writes through an unset variable. `-` means a chained suite needs fixtures
-`tests/run.sh` builds, or a suite failed on the generating host
-(`tests/test-release-bundle.sh` needs `zip`). A chained suite gets the path of
-`rigforge.sh` as its argument only when `tests/run.sh` passes `"$SCRIPT"` to it. The standalone count of a chained suite is not added to the
-stream count of the section it runs in.
+alone, from its `N passed`, `passed=N`, `passed N` or `Ran N tests` line, or else its
+result records: lines that start with a tick, `PASS` or `ok`. A closing line such as
+`pool schema fields: PASS` is a footer, not a record, and counts only when the suite
+prints no leading records at all. A suite that prints neither shows `-`.
+
+A chained suite gets the arguments `tests/run.sh` passes it, with `$SCRIPT` and
+`$ROOT` resolved; one whose arguments or environment prefix need any other
+`tests/run.sh` variable (stubs, a fixture folder) is not run and shows `-`. The
+generator never runs a sourced suite on its own: those are fragments that rely on the
+variables and temporary folders `tests/run.sh` sets up, and one of them writes through
+an unset variable. `-` also means a suite failed on the generating host
+(`tests/test-release-bundle.sh` needs `zip`). The standalone count of a chained suite
+is not added to the stream count of the section it runs in.
+
+Each measured suite runs in its own process group with `HOME`, `TMPDIR` and the
+Python cache in a scratch folder, and with every inherited `RIGFORGE_*` setting
+removed except `RIGFORGE_TEST_OVERRIDES=1`, so a caller's `RIGFORGE_STATE` cannot be
+written. Chained suites also get the control lock and revision key paths in the
+scratch folder, as `tests/run.sh` gives them; make suites do not, as `make` does
+not. A suite gets 120 seconds (`SUITE_INVENTORY_TIMEOUT`); when it ends or times out,
+the whole process group is killed, so a background listener it started cannot
+outlive it.
 
 Disjoint means no suite file is called twice, which is the check; assertions are
 not compared one by one. `tests/suite-inventory.py --check` fails when a suite
@@ -151,16 +173,19 @@ those suites call in turn (for example `tests/test-donation.sh` running
 `tests/run.sh` or the Makefile gains or loses a section header or a suite call that
 `docs/dev/suite-inventory.tsv` does not list, and its cases show each of those
 mutations red. `tests/test-suite-inventory-generate.sh` covers regeneration on a
-fixture tree: a failed regeneration keeps the committed bytes, a sourced fragment is
-never launched, and each unit gets its own count.
+fixture tree: a missing, failed or partial output keeps the committed bytes, a
+sourced fragment is never launched, a measured suite writes neither the caller's
+state folder nor the checkout, a timed-out suite's background child is killed, and
+each unit gets its own count.
 
 After an intended change, take the output of a finished `tests/run.sh` (a CI log of
 the `Test suite` job works, or `bash tests/run.sh`, which takes about ten minutes) and regenerate:
 
 ```sh
 log=$(mktemp)
-bash tests/run.sh >"$log" 2>/dev/null
-python3 tests/suite-inventory.py --generate "$log"
+if bash tests/run.sh >"$log" 2>/dev/null; then
+    python3 tests/suite-inventory.py --generate "$log"
+fi
 rm -f "$log"
 ```
 

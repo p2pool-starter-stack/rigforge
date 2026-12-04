@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import re
+import statistics
 import subprocess
 import sys
 import time
@@ -50,12 +51,8 @@ def percentile(values, fraction):
     return ordered[min(len(ordered) - 1, max(0, int(rank) - 1))]
 
 
-def median(values):
-    ordered = sorted(values)
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[middle]
-    return (ordered[middle - 1] + ordered[middle]) / 2
+def printable(text):
+    return "".join(ch if ch.isprintable() else "\\x%02x" % ord(ch) for ch in text)
 
 
 def aggregate(paths):
@@ -85,7 +82,7 @@ def aggregate(paths):
     for rows, order in runs[1:]:
         if order != names:
             raise SystemExit("suite-profile: the runs do not have the same sections")
-    out = [(name, median([rows[name] for rows, _ in runs]), percentile([rows[name] for rows, _ in runs], 0.9)) for name in names]
+    out = [(name, statistics.median([rows[name] for rows, _ in runs]), percentile([rows[name] for rows, _ in runs], 0.9)) for name in names]
     return totals, sorted(out, key=lambda row: -row[1])
 
 
@@ -93,9 +90,9 @@ def main(argv):
     if len(argv) >= 3 and argv[1] == "--aggregate":
         totals, rows = aggregate(argv[2:])
         print("# Per-section median and p90 seconds over %d runs of tests/run.sh (see suite-profile.md). Columns: median, p90, section." % len(totals))
-        print("# whole-suite run.sh seconds per run: %s; median %.1f, p90 %.1f" % (", ".join("%.1f" % t for t in totals), median(totals), percentile(totals, 0.9)))
+        print("# whole-suite run.sh seconds per run: %s; median %.1f, p90 %.1f" % (", ".join("%.1f" % t for t in totals), statistics.median(totals), percentile(totals, 0.9)))
         for name, mid, high in rows:
-            print("%.1f\t%.1f\t%s" % (mid, high, name))
+            print("%.1f\t%.1f\t%s" % (mid, high, printable(name)))
         return 0
     if len(argv) < 3 or argv[1] != "--":
         sys.stderr.write("usage: suite-profile.py -- command [args...] | --aggregate report...\n")

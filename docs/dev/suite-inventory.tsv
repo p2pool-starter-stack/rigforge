@@ -3,7 +3,7 @@
 # stream passes: tick lines run.sh printed for the unit in one run (sections and sourced suites partition them; a sourced suite keeps the ticks of its own assertions only). standalone passes: a chained or make suite's own count when run alone; '-' = it needs run.sh's fixtures or failed on the generating host. See docs/dev/suite-profile.md.
 section	(preamble)	run.sh	(preamble)	58	-
 chained	tests/test-thread-profile.py	run.sh	(preamble)	-	18
-chained	tests/test-suite-liveness.sh	run.sh	(preamble)	-	8
+chained	tests/test-suite-liveness.sh	run.sh	(preamble)	-	7
 chained	tests/test-xmrig-overlay.sh	run.sh	(preamble)	-	81
 chained	tests/test-thread-placement.sh	run.sh	(preamble)	-	78
 chained	tests/test-xmrig-logging.sh	run.sh	(preamble)	-	11
@@ -16,25 +16,25 @@ chained	tests/test-config-apply-state.sh	run.sh	(preamble)	-	1
 chained	tests/test-hugepages-ceiling.sh	run.sh	(preamble)	-	19
 chained	tests/test-benchmark-verification.sh	run.sh	(preamble)	-	50
 chained	tests/test-benchmark-support.sh	run.sh	(preamble)	-	1
-chained	tests/test-stress.sh	run.sh	(preamble)	-	22
+chained	tests/test-stress.sh	run.sh	(preamble)	-	21
 chained	tests/test-perf-submission.sh	run.sh	(preamble)	-	1
 chained	tests/test-e2e-selftest.sh	run.sh	(preamble)	-	1
-chained	tests/test-root-guard.sh	run.sh	(preamble)	-	46
-chained	tests/test-control-hardening.sh	run.sh	(preamble)	-	0
+chained	tests/test-root-guard.sh	run.sh	(preamble)	-	38
+chained	tests/test-control-hardening.sh	run.sh	(preamble)	-	-
 chained	tests/test-upgrade-throttle-security.sh	run.sh	(preamble)	-	1
 chained	tests/test-appliance-pools.sh	run.sh	(preamble)	-	2
 section	unit: parse_config — pool url used verbatim (#15)	run.sh	unit: parse_config — pool url used verbatim (#15)	3	-
 section	unit: pool url validation (#8)	run.sh	unit: pool url validation (#8)	9	-
 section	unit: native pools array + defaults (#21, #42)	run.sh	unit: native pools array + defaults (#21, #42)	65	-
-chained	tests/test-pool-fields.sh	run.sh	unit: native pools array + defaults (#21, #42)	-	-
+chained	tests/test-pool-fields.sh	run.sh	unit: native pools array + defaults (#21, #42)	-	66
 section	unit: config field sanitization	run.sh	unit: config field sanitization	42	-
 chained	tests/test-host-port-message.sh	run.sh	unit: config field sanitization	-	30
 section	unit: parse_config — workspace + token	run.sh	unit: parse_config — workspace + token	4	-
 section	unit: rig label = pool user; API token off by default (#22)	run.sh	unit: rig label = pool user; API token off by default (#22)	4	-
 section	unit: parse_config — error paths	run.sh	unit: parse_config — error paths	2	-
 section	unit: ensure_config_exists interactive first-run	run.sh	unit: ensure_config_exists interactive first-run	19	-
-chained	tests/test-config-atomic.sh	run.sh	unit: ensure_config_exists interactive first-run	-	0
-chained	tests/test-shared-host.sh	run.sh	unit: ensure_config_exists interactive first-run	-	1
+chained	tests/test-config-atomic.sh	run.sh	unit: ensure_config_exists interactive first-run	-	-
+chained	tests/test-shared-host.sh	run.sh	unit: ensure_config_exists interactive first-run	-	-
 chained	tests/test-shared-host-lifecycle.sh	run.sh	unit: ensure_config_exists interactive first-run	-	-
 chained	tests/test-donation.sh	run.sh	unit: ensure_config_exists interactive first-run	-	8
 section	unit: DONATION validation (new)	run.sh	unit: DONATION validation (new)	9	-
@@ -71,7 +71,7 @@ section	unit: compute_build_jobs caps -j by RAM (#9)	run.sh	unit: compute_build_
 section	unit: on_err reports the failing step (#9)	run.sh	unit: on_err reports the failing step (#9)	2	-
 section	black-box: on_err names the running verb, not the stale setup default (#353)	run.sh	black-box: on_err names the running verb, not the stale setup default (#353)	2	-
 section	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	run.sh	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	6	-
-chained	tests/test-root-input-hardening.sh	run.sh	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	-	0
+chained	tests/test-root-input-hardening.sh	run.sh	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	-	-
 section	unit: xmrig_already_built detection (#4)	run.sh	unit: xmrig_already_built detection (#4)	6	-
 section	unit: compile_xmrig honours XMRIG_REBUILD (#4)	run.sh	unit: compile_xmrig honours XMRIG_REBUILD (#4)	3	-
 section	black-box: upgrade / help / unknown command (#4)	run.sh	black-box: upgrade / help / unknown command (#4)	13	-
@@ -102,9 +102,9 @@ section	unit: parse_config — autotune tri-state (#95)	run.sh	unit: parse_confi
 section	black-box: autotune ranks by target (#95)	run.sh	black-box: autotune ranks by target (#95)	10	-
 chained	tests/test-autotune-noise.sh	run.sh	black-box: autotune ranks by target (#95)	-	71
 section	black-box: upgrade re-tunes the new build (#95)	run.sh	black-box: upgrade re-tunes the new build (#95)	7	-
-section	unit: _wait_miner_live (#95)	run.sh	unit: _wait_miner_live (#95)	8	-
-section	unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)	run.sh	unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)	0	-
-chained	tests/test-config-mode-token-scope.sh	run.sh	unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)	-	0
+section	unit: _wait_miner_live (#95)	run.sh	unit: _wait_miner_live (#95)	2	-
+section	unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)	run.sh	unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)	6	-
+chained	tests/test-config-mode-token-scope.sh	run.sh	unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)	-	-
 section	black-box: support-bundle collects + redacts (#147)	run.sh	black-box: support-bundle collects + redacts (#147)	21	-
 section	black-box: setup --dry-run plan + no-mutation guard (#146)	run.sh	black-box: setup --dry-run plan + no-mutation guard (#146)	67	-
 section	black-box: completion script + verb-list drift guard (#145)	run.sh	black-box: completion script + verb-list drift guard (#145)	13	-
@@ -236,7 +236,7 @@ section	unit: e2e-real git calls survive a nested sudo (#401)	run.sh	unit: e2e-r
 section	unit: control writable-keys drift guard — bash vs python (#236)	run.sh	unit: control writable-keys drift guard — bash vs python (#236)	1	-
 section	black-box: the control server (#236)	run.sh	black-box: the control server (#236)	75	-
 chained	tests/test-control-revocation.sh	run.sh	black-box: the control server (#236)	-	1
-chained	tests/test-control-spool-cap.py	run.sh	black-box: the control server (#236)	-	0
+chained	tests/test-control-spool-cap.py	run.sh	black-box: the control server (#236)	-	-
 section	unit: e2e-real perf record gate (#214/#267)	run.sh	unit: e2e-real perf record gate (#214/#267)	14	-
 section	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	5	-
 sourced	tests/test-e2e-apt-prereqs.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	10	-
@@ -249,13 +249,13 @@ sourced	tests/test-randomx-mode.sh	run.sh	contract guard: wire-shape fixtures (#
 sourced	tests/daemon-pools.sh	run.sh	contract guard: wire-shape fixtures (#351)	141	-
 chained	tests/test-l3-units.sh	run.sh	contract guard: wire-shape fixtures (#351)	-	10
 section	tree hygiene: the suite writes nothing into the tracked tree (#418)	run.sh	tree hygiene: the suite writes nothing into the tracked tree (#418)	2	-
-chained	tests/docs-replay-commands.sh	run.sh	tree hygiene: the suite writes nothing into the tracked tree (#418)	-	0
+chained	tests/docs-replay-commands.sh	run.sh	tree hygiene: the suite writes nothing into the tracked tree (#418)	-	-
 make	tests/test-doctor-json.sh	Makefile	test-suite	-	51
 make	tests/test-contract-credentials.sh	Makefile	test-suite	-	1
 make	tests/test-access-token-readiness.sh	Makefile	test-suite	-	9
 make	tests/test-docs-clone-pin.sh	Makefile	test-suite	-	11
 make	tests/test-staged-rebuild.sh	Makefile	test-suite	-	1
-make	tests/test-package-upgrade.sh	Makefile	test-suite	-	0
+make	tests/test-package-upgrade.sh	Makefile	test-suite	-	-
 make	tests/test-dependabot-coverage.sh	Makefile	test-suite	-	1
 make	tests/test-security-backlog-expiry.sh	Makefile	test-suite	-	1
 make	tests/test-codeql-workflow.sh	Makefile	test-suite	-	1
@@ -265,7 +265,7 @@ make	tests/test-osv-file-issue.sh	Makefile	test-suite	-	5
 make	tests/test-file-security-issue.sh	Makefile	test-suite	-	3
 make	tests/test-workflow-contract.sh	Makefile	test-suite	-	2
 make	tests/test-docs-replay.py	Makefile	test-suite	-	18
-make	tests/test-api-allowlist-probe.sh	Makefile	test-suite	-	0
+make	tests/test-api-allowlist-probe.sh	Makefile	test-suite	-	-
 make	tests/test-e2e-docs-guest.sh	Makefile	test-suite	-	22
 make	tests/test-control-readiness.py	Makefile	test-suite	-	3
 make	tests/test-worker-proof.py	Makefile	test-suite	-	24
@@ -282,5 +282,5 @@ make	tests/test-env-override-gate.sh	Makefile	test-suite	-	14
 make	tests/test-server-deadline.py	Makefile	test-suite	-	13
 make	tests/test-build-deb.sh	Makefile	test-suite	-	36
 make	tests/test-suite-inventory.sh	Makefile	test-suite	-	18
-make	tests/test-suite-inventory-generate.sh	Makefile	test-suite	-	3
+make	tests/test-suite-inventory-generate.sh	Makefile	test-suite	-	5
 make	tests/test-suite-profile.sh	Makefile	test-suite	-	9
