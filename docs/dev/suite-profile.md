@@ -166,11 +166,21 @@ not compared one by one. `tests/suite-inventory.py --check` fails when a suite
 appears at two call sites (also two identical lines in one section), when it
 appears in both `tests/run.sh` and the Makefile `test-suite` recipe in any of the
 recognised forms (`bash`, `sh`, `python3`, `source` or `.`, a `$ROOT`, `${ROOT}` or
-repository-relative path, or direct execution), when the recipe does not run
-`tests/run.sh` exactly once, and when a recipe line is not recognised. Blank and
-comment lines inside the recipe are skipped, as `make` skips them. Suites that
-those suites call in turn (for example `tests/test-donation.sh` running
-`tests/test-e2e-donation.sh`) are not listed.
+a quoted or unquoted repository-relative path, or direct execution), when the recipe
+does not run `tests/run.sh` exactly once, and when a recipe line is not recognised.
+
+A recognised recipe line is one command: optional `NAME=value` settings with plain
+values, `bash` or `python3`, optional single-letter flags, and one `tests/` file,
+nothing after it. A second command on the same line (`&&`, `;`, a command
+substitution) and a make conditional (`ifdef`, `ifeq`, `else`, `endif` and the
+like) inside the recipe are refused as unrecognised. Blank and comment lines inside
+the recipe are skipped, as `make` skips them. The check then runs
+`make -n test-suite` with every inherited `MAKEFLAGS` setting and
+`RIGFORGE_SUITE_PROFILE` cleared and requires exactly the recipe lines it read, in
+order, so a prerequisite target or a second `test-suite` rule that overrides the
+recipe cannot add or replace a suite unseen. Suites that those suites call in turn
+(for example `tests/test-donation.sh` running `tests/test-e2e-donation.sh`) are not
+listed.
 
 ### Keeping it true
 

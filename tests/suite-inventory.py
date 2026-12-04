@@ -4,6 +4,7 @@ import re
 import shlex
 import importlib.util
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -25,7 +26,9 @@ REFERENCE = re.compile(
 )
 SOURCE_WORD = r"(?:source|\.)\s+"
 PROFILE_PREFIX = "$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )"
-MAKE_COMMAND = re.compile(r"^\t(?:\w+=\S+\s+)*(?:bash|python3)\s+(?:\S+\s+)*?tests/([A-Za-z0-9_.-]+\.(?:sh|py))\s*$")
+MAKE_COMMAND = re.compile(r"^\t(?:[A-Za-z_]\w*=[\w./:-]*\s+)*(?:bash|python3)\s+(?:-[A-Za-z]+\s+)*tests/([A-Za-z0-9_.-]+\.(?:sh|py))\s*$")
+CONDITIONAL = re.compile(r"^\s*(?:ifeq|ifneq|ifdef|ifndef|else|endif)\b")
+DRY_RUN_CLEARED = ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "RIGFORGE_SUITE_PROFILE")
 LOOP_ALIAS = {"_f": "_sh"}
 ARGUMENTS = {}
 REDIRECTION = re.compile(r"\s\d*[<>]+&?\S*")
@@ -101,6 +104,7 @@ def run_sh_units():
 def make_units():
     units = []
     runners = 0
+    commands = []
     in_target = False
     for line in read("Makefile"):
         if line.startswith("test-suite:"):
@@ -109,16 +113,39 @@ def make_units():
         if in_target:
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
+            if CONDITIONAL.match(line):
+                raise SystemExit("suite-inventory: unrecognised test-suite recipe line: %s" % line.strip())
             if not line.startswith("\t"):
                 break
-            match = MAKE_COMMAND.match(line.replace(PROFILE_PREFIX, ""))
+            if line.startswith("\t" + PROFILE_PREFIX):
+                line = "\t" + line[len(PROFILE_PREFIX) + 1 :]
+            match = MAKE_COMMAND.match(line)
             if match is None:
                 raise SystemExit("suite-inventory: unrecognised test-suite recipe line: %s" % line.strip())
+            commands.append(line.strip())
             if match.group(1) == "run.sh":
                 runners += 1
             else:
                 units.append(("make", "tests/" + match.group(1), "Makefile", "test-suite"))
-    return units, runners
+    return units, runners, commands
+
+
+def dry_run():
+    env = {k: v for k, v in os.environ.items() if k not in DRY_RUN_CLEARED}
+    try:
+        result = subprocess.run(
+            ["make", "--no-print-directory", "-n", "-C", ROOT, "test-suite"],
+            env=env,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return None, str(error)
+    if result.returncode != 0:
+        return None, result.stderr.strip()
+    return [line.strip() for line in result.stdout.splitlines() if line.strip() and not line.strip().startswith("#")], None
 
 
 def scan():
@@ -185,9 +212,18 @@ def committed(path=None):
 def check(path=None):
     units = scan()
     problems = []
-    runners = make_units()[1]
+    _, runners, commands = make_units()
     if runners != 1:
         problems.append("the test-suite recipe runs tests/run.sh %d times; it must run once" % runners)
+    ran, error = dry_run()
+    if ran is None:
+        problems.append("make -n test-suite failed: %s" % error)
+    elif ran != commands:
+        extra = [c for c in ran if c not in commands]
+        problems.append(
+            "make -n test-suite runs %d commands, the test-suite recipe lists %d%s"
+            % (len(ran), len(commands), "; not in the recipe: %s" % extra[0] if extra else "")
+        )
     run_files = {u[1] for u in units if u[0] in ("sourced", "chained")}
     make_files = {u[1] for u in units if u[0] == "make"}
     for name in sorted(run_files & make_files):

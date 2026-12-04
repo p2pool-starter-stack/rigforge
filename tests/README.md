@@ -17,8 +17,6 @@ GitHub Test suite job, including argument inspection, password rotation and EXIT
 
 The offline `test-coverage-cache.sh` regression also runs in `make test-suite`.
 Coverage caches only the pinned jq download, keyed by release, Linux architecture and SHA256.
-
-The suite inventory (`docs/dev/suite-inventory.tsv`) lists every `run.sh` section and every standalone suite `run.sh` or `make test-suite` runs. `test-suite-inventory.sh` fails when a section header or suite call is missing from it, and `test-suite-profile.sh` covers `RIGFORGE_SUITE_PROFILE=1 make test-suite`, which prints per-section seconds to stderr. See [docs/dev/suite-profile.md](../docs/dev/suite-profile.md).
 Every invocation copies it into private disposable storage and verifies the checksum before use;
 the container mounts that verified copy read-only. A corrupt entry fails before coverage runs;
 remove the invalid entry from `.coverage-cache` and retry. Downloads publish atomically only after
@@ -41,6 +39,12 @@ donation/release builds and hardware cold starts remain fresh at their current g
 miner, populated build tree, report or previous PASS as proof for another candidate. Before adoption,
 compare complete assertion/input/platform manifests and collect a week of setup/verification time,
 CI median/p90, failures and occupied hours; missing evidence leaves acceptance open.
+
+The suite inventory (`docs/dev/suite-inventory.tsv`) lists every `run.sh` section and every
+standalone suite `run.sh` or `make test-suite` runs. `test-suite-inventory.sh` fails when a section
+header or suite call is missing from it, and `test-suite-profile.sh` covers
+`RIGFORGE_SUITE_PROFILE=1 make test-suite`, which prints per-section seconds to stderr. See
+[docs/dev/suite-profile.md](../docs/dev/suite-profile.md).
 
 > The split exists so CI proves everything it can on a hosted CI machine, while the things it
 > physically can't do (compile XMRig, reserve HugePages, write MSRs, set the governor, hash) are

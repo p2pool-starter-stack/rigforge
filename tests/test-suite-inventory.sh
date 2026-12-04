@@ -21,6 +21,22 @@ fresh_tree() {
     cp "${SUITE_INVENTORY_FILE:-$ROOT/docs/dev/suite-inventory.tsv}" "$WORK/tree/docs/dev/suite-inventory.tsv"
 }
 
+PROFILE_LINE=$'\t$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )bash tests/run.sh'
+DOCTOR_LINE=$'\tbash tests/test-doctor-json.sh'
+LAST_LINE=$'\tbash tests/test-suite-profile.sh'
+
+insert_after() {
+    grep -qxF -- "$2" "$1" || fail "no line [$2] in $1"
+    A="$2" B="$3" awk '{ print } $0 == ENVIRON["A"] { print ENVIRON["B"] }' "$1" >"$1.new"
+    mv "$1.new" "$1"
+}
+
+replace_line() {
+    grep -qxF -- "$2" "$1" || fail "no line [$2] in $1"
+    A="$2" B="$3" awk '$0 == ENVIRON["A"] { print ENVIRON["B"]; next } { print }' "$1" >"$1.new"
+    mv "$1.new" "$1"
+}
+
 check_tree() { env -u SUITE_INVENTORY_FILE SUITE_INVENTORY_ROOT="$WORK/tree" python3 -I -B "$INV" --check 2>&1; }
 
 expect_red() {
@@ -63,8 +79,7 @@ cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
 expect_red 'a suite dropped from make test-suite is refused' 'stale in docs/dev/suite-inventory.tsv'
 
 fresh_tree
-sed 's|^\tbash tests/test-doctor-json.sh$|&\n\tbash tests/test-new-make-suite.sh|' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
-cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+insert_after "$WORK/tree/Makefile" "$DOCTOR_LINE" $'\tbash tests/test-new-make-suite.sh'
 expect_red 'a suite added to make test-suite is refused' 'test-new-make-suite.sh'
 
 fresh_tree
@@ -89,13 +104,11 @@ check_tree >/dev/null || fail "a commented-out call was counted"
 printf 'PASS: a commented-out call is ignored\n'
 
 fresh_tree
-sed 's|^\tbash tests/test-doctor-json.sh$|&\n\t$(MAKE) other-target|' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
-cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+insert_after "$WORK/tree/Makefile" "$DOCTOR_LINE" $'\t$(MAKE) other-target'
 expect_red 'an unrecognised test-suite recipe line is refused' 'unrecognised test-suite recipe line'
 
 fresh_tree
-sed 's|^\(source "$ROOT/tests/daemon-pools.sh"\)$|\1\n\1|' "$WORK/tree/tests/run.sh" >"$WORK/run.sh.new"
-cp "$WORK/run.sh.new" "$WORK/tree/tests/run.sh"
+insert_after "$WORK/tree/tests/run.sh" 'source "$ROOT/tests/daemon-pools.sh"' 'source "$ROOT/tests/daemon-pools.sh"'
 expect_red 'a repeated call in the same section is refused' 'daemon-pools.sh is called 2 times'
 
 fresh_tree
@@ -103,13 +116,13 @@ printf 'bash tests/test-doctor-json.sh\n' >>"$WORK/tree/tests/run.sh"
 expect_red 'a repository-relative call to a make suite is refused' 'test-doctor-json.sh runs from both'
 
 fresh_tree
-grep -vxF $'\tbash tests/run.sh' "$WORK/tree/Makefile" | sed '/^\t\$(if \$(RIGFORGE_SUITE_PROFILE)/d' >"$WORK/Makefile.new"
+grep -qxF -- "$PROFILE_LINE" "$WORK/tree/Makefile" || fail "no tests/run.sh line in the Makefile"
+grep -vxF -- "$PROFILE_LINE" "$WORK/tree/Makefile" >"$WORK/Makefile.new"
 cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
 expect_red 'a test-suite recipe without tests/run.sh is refused' 'runs tests/run.sh 0 times'
 
 fresh_tree
-sed 's|^\t\$(if \$(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )bash tests/run.sh$|&\n&|' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
-cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+insert_after "$WORK/tree/Makefile" "$PROFILE_LINE" "$PROFILE_LINE"
 expect_red 'a test-suite recipe that runs tests/run.sh twice is refused' 'runs tests/run.sh 2 times'
 
 fresh_tree
@@ -118,13 +131,34 @@ expect_red 'a quoted repository-relative call to a make suite is refused' 'test-
 
 for filler in '' '# a comment line' $'\t# a recipe comment'; do
     fresh_tree
-    awk -v f="$filler" '{ print } /^\t\$\(if \$\(RIGFORGE_SUITE_PROFILE\)/ { print f }' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
-    cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+    insert_after "$WORK/tree/Makefile" "$PROFILE_LINE" "$filler"
     check_tree >/dev/null || fail "a [$filler] line inside the recipe hid later calls: $(check_tree)"
     grep -vF 'bash tests/test-doctor-json.sh' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
     cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
     expect_red "a suite dropped after a [$filler] recipe line is refused" 'stale in docs/dev/suite-inventory.tsv'
 done
 printf 'PASS: blank and comment lines inside the recipe hide no call\n'
+
+for joined in $'\tbash tests/test-new.sh && bash tests/test-doctor-json.sh' \
+    $'\tbash tests/test-new.sh; bash tests/test-doctor-json.sh' \
+    $'\tbash tests/run.sh && bash tests/test-doctor-json.sh' \
+    $'\tX=$$(bash tests/test-new.sh) bash tests/test-doctor-json.sh'; do
+    fresh_tree
+    replace_line "$WORK/tree/Makefile" "$DOCTOR_LINE" "$joined"
+    expect_red "a recipe line with a second command [${joined#?}] is refused" 'unrecognised test-suite recipe line'
+done
+
+fresh_tree
+insert_after "$WORK/tree/Makefile" "$LAST_LINE" $'ifdef EXTRA\n\tbash tests/test-new.sh\nendif'
+expect_red 'a conditional at the end of the recipe is refused' 'unrecognised test-suite recipe line: ifdef EXTRA'
+
+fresh_tree
+replace_line "$WORK/tree/Makefile" "$(grep '^test-suite:' "$WORK/tree/Makefile")" 'test-suite: extra-suites'
+printf '\nextra-suites:\n\tbash tests/test-new.sh\n' >>"$WORK/tree/Makefile"
+expect_red 'a prerequisite that runs another suite is refused' 'not in the recipe: bash tests/test-new.sh'
+
+fresh_tree
+printf '\ntest-suite:\n\tbash tests/test-new.sh\n' >>"$WORK/tree/Makefile"
+expect_red 'a second test-suite rule that overrides the recipe is refused' 'not in the recipe: bash tests/test-new.sh'
 
 printf 'suite inventory selftest: all checks passed\n'

@@ -62,7 +62,7 @@ printf 'selftest: 5 passed\n'
 SUITE
 printf 'OLD\n' >"$TREE/docs/dev/suite-inventory.tsv"
 printf 'caller config\n' >"$WORK/external/config.json"
-tick=$'\033[1;32m\u2713\033[0m'
+tick=$'\033[1;32m✓\033[0m'
 stream() {
     printf '2026-01-01T00:00:00.1Z preamble line\n'
     printf '2026-01-01T00:00:00.2Z == first section ==\n'
