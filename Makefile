@@ -50,6 +50,7 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	python3 tests/test-server-deadline.py
 	bash tests/test-build-deb.sh
 	bash tests/test-suite-inventory.sh
+	bash tests/test-suite-inventory-generate.sh
 	bash tests/test-suite-profile.sh
 
 test-e2e: ## Full end-to-end run in disposable Linux containers (needs Docker)

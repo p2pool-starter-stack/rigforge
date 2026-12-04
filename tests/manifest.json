@@ -658,6 +658,18 @@
       "needs": []
     },
     {
+      "name": "suite-inventory-generate",
+      "file": "tests/test-suite-inventory-generate.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "suite-profile",
       "file": "tests/test-suite-profile.sh",
       "phases": [],

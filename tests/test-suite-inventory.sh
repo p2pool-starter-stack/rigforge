@@ -18,10 +18,10 @@ fresh_tree() {
     rm "$WORK/tree/tests/run.sh"
     cp "$ROOT/tests/run.sh" "$WORK/tree/tests/run.sh"
     cp "$ROOT/Makefile" "$WORK/tree/Makefile"
-    cp "$ROOT/docs/dev/suite-inventory.tsv" "$WORK/tree/docs/dev/suite-inventory.tsv"
+    cp "${SUITE_INVENTORY_FILE:-$ROOT/docs/dev/suite-inventory.tsv}" "$WORK/tree/docs/dev/suite-inventory.tsv"
 }
 
-check_tree() { SUITE_INVENTORY_ROOT="$WORK/tree" python3 -I "$INV" --check 2>&1; }
+check_tree() { env -u SUITE_INVENTORY_FILE SUITE_INVENTORY_ROOT="$WORK/tree" python3 -I -B "$INV" --check 2>&1; }
 
 expect_red() {
     local name="$1" want="$2" out rc=0
@@ -92,5 +92,24 @@ fresh_tree
 sed 's|^\tbash tests/test-doctor-json.sh$|&\n\t$(MAKE) other-target|' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
 cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
 expect_red 'an unrecognised test-suite recipe line is refused' 'unrecognised test-suite recipe line'
+
+fresh_tree
+sed 's|^\(source "$ROOT/tests/daemon-pools.sh"\)$|\1\n\1|' "$WORK/tree/tests/run.sh" >"$WORK/run.sh.new"
+cp "$WORK/run.sh.new" "$WORK/tree/tests/run.sh"
+expect_red 'a repeated call in the same section is refused' 'daemon-pools.sh is called 2 times'
+
+fresh_tree
+printf 'bash tests/test-doctor-json.sh\n' >>"$WORK/tree/tests/run.sh"
+expect_red 'a repository-relative call to a make suite is refused' 'test-doctor-json.sh runs from both'
+
+fresh_tree
+grep -vxF $'\tbash tests/run.sh' "$WORK/tree/Makefile" | sed '/^\t\$(if \$(RIGFORGE_SUITE_PROFILE)/d' >"$WORK/Makefile.new"
+cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+expect_red 'a test-suite recipe without tests/run.sh is refused' 'runs tests/run.sh 0 times'
+
+fresh_tree
+sed 's|^\t\$(if \$(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )bash tests/run.sh$|&\n&|' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
+cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+expect_red 'a test-suite recipe that runs tests/run.sh twice is refused' 'runs tests/run.sh 2 times'
 
 printf 'suite inventory selftest: all checks passed\n'

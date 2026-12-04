@@ -282,4 +282,5 @@ make	tests/test-env-override-gate.sh	Makefile	test-suite	-	0
 make	tests/test-server-deadline.py	Makefile	test-suite	-	0
 make	tests/test-build-deb.sh	Makefile	test-suite	-	0
 make	tests/test-suite-inventory.sh	Makefile	test-suite	-	-
+make	tests/test-suite-inventory-generate.sh	Makefile	test-suite	-	-
 make	tests/test-suite-profile.sh	Makefile	test-suite	-	5
