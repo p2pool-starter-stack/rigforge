@@ -51,6 +51,18 @@ if grep -nE 'git pull *&&' "$ROOT/README.md" "$ROOT/docs/operations.md" >&2; the
 else
     printf 'PASS: upgrade recipe does not rely on git pull\n'
 fi
+if grep -qx 'Version: @VERSION@' "$ROOT/packaging/debian/control"; then
+    printf 'PASS: the deb control file takes its version from VERSION\n'
+else
+    echo 'FAIL: packaging/debian/control hardcodes a package version instead of @VERSION@' >&2
+    fail=1
+fi
+for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUMS' 'rigforge setup' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.asc'; do
+    if grep -qF -- "$want" "$ROOT/docs/getting-started.md"; then printf 'PASS: getting-started documents %s\n' "$want"; else
+        printf 'FAIL: getting-started does not document %s\n' "$want" >&2
+        fail=1
+    fi
+done
 [ "$n" -gt 0 ] || {
     echo 'FAIL: no documented clone found; the lint would pass vacuously' >&2
     fail=1
