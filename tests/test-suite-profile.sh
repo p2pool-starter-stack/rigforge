@@ -90,4 +90,9 @@ grep -q '^# whole-suite run.sh seconds per run: 11.5, 22.5, 33.5; median 22.5, p
 grep -qxF $'0.1\t0.1\tbell\\x07name' "$WORK/aggregate.tsv" || fail "a control byte in a section label was not escaped"
 printf 'PASS: --aggregate reads timestamped CI logs and reports per-section and whole-suite median and p90\n'
 
+rc=0
+python3 -I "$ROOT/tests/suite-profile.py" -- bash -c 'kill -TERM $$' >/dev/null 2>&1 || rc=$?
+[ "$rc" = 143 ] || fail "a suite killed by SIGTERM exited $rc through the wrapper, expected 143 as without it"
+printf 'PASS: a signal death keeps the shell exit status 128 + signal\n'
+
 printf 'suite profile selftest: all checks passed\n'

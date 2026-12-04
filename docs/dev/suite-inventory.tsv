@@ -281,6 +281,6 @@ make	tests/test-release-bundle.sh	Makefile	test-suite	-	-
 make	tests/test-env-override-gate.sh	Makefile	test-suite	-	14
 make	tests/test-server-deadline.py	Makefile	test-suite	-	13
 make	tests/test-build-deb.sh	Makefile	test-suite	-	36
-make	tests/test-suite-inventory.sh	Makefile	test-suite	-	18
-make	tests/test-suite-inventory-generate.sh	Makefile	test-suite	-	5
-make	tests/test-suite-profile.sh	Makefile	test-suite	-	9
+make	tests/test-suite-inventory.sh	Makefile	test-suite	-	23
+make	tests/test-suite-inventory-generate.sh	Makefile	test-suite	-	7
+make	tests/test-suite-profile.sh	Makefile	test-suite	-	10

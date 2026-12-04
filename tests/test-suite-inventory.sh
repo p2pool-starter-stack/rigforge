@@ -112,4 +112,19 @@ sed 's|^\t\$(if \$(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )ba
 cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
 expect_red 'a test-suite recipe that runs tests/run.sh twice is refused' 'runs tests/run.sh 2 times'
 
+fresh_tree
+printf 'bash "tests/test-doctor-json.sh"\n' >>"$WORK/tree/tests/run.sh"
+expect_red 'a quoted repository-relative call to a make suite is refused' 'test-doctor-json.sh runs from both'
+
+for filler in '' '# a comment line' $'\t# a recipe comment'; do
+    fresh_tree
+    awk -v f="$filler" '{ print } /^\t\$\(if \$\(RIGFORGE_SUITE_PROFILE\)/ { print f }' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
+    cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+    check_tree >/dev/null || fail "a [$filler] line inside the recipe hid later calls: $(check_tree)"
+    grep -vF 'bash tests/test-doctor-json.sh' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
+    cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+    expect_red "a suite dropped after a [$filler] recipe line is refused" 'stale in docs/dev/suite-inventory.tsv'
+done
+printf 'PASS: blank and comment lines inside the recipe hide no call\n'
+
 printf 'suite inventory selftest: all checks passed\n'

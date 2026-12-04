@@ -18,9 +18,10 @@ HEADER = re.compile(r"""^\s*(?:echo|printf)\s+(?:-\w+\s+)?["']== (.*) ==(?:\\n)?
 FOR_LOOP = re.compile(r"^\s*for (\w+) in (.*?); do\b")
 COMMAND = r"(?:bash|sh|python3?|source|\.)(?:\s+-[\w-]+)*\s+"
 ROOT_PREFIX = r"(?:\"?\$\{?ROOT\}?\"?/|\./)"
+CALL_PREFIX = r"(?:\"?\$\{?ROOT\}?\"?/|\"?(?:\./)?)"
 NAME = r"(?:([A-Za-z0-9_.-]+\.(?:sh|py))|test-(\$\w+)\.sh)"
 REFERENCE = re.compile(
-    r"(?:(?:^|[;&|(]|\s)" + COMMAND + ROOT_PREFIX + r"?tests/|(?:^\s*|[;&|(]\s*)" + ROOT_PREFIX + r"tests/)" + NAME
+    r"(?:(?:^|[;&|(]|\s)" + COMMAND + CALL_PREFIX + r"tests/|(?:^\s*|[;&|(]\s*)" + ROOT_PREFIX + r"tests/)" + NAME
 )
 SOURCE_WORD = r"(?:source|\.)\s+"
 PROFILE_PREFIX = "$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )"
@@ -92,7 +93,7 @@ def run_sh_units():
                 ARGUMENTS[name] = arguments
                 if name == "tests/run.sh":
                     continue
-                sourced = re.search(SOURCE_WORD + ROOT_PREFIX + r"?" + re.escape(name), line)
+                sourced = re.search(SOURCE_WORD + CALL_PREFIX + re.escape(name), line)
                 units.append(("sourced" if sourced else "chained", name, "run.sh", site))
     return units
 
@@ -106,6 +107,8 @@ def make_units():
             in_target = True
             continue
         if in_target:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
             if not line.startswith("\t"):
                 break
             match = MAKE_COMMAND.match(line.replace(PROFILE_PREFIX, ""))

@@ -55,15 +55,16 @@ def run_isolated(cmd, env, scratch, cwd):
     out_path = os.path.join(scratch, "suite.out")
     with open(out_path, "w+b") as out:
         child = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        rc = None
         try:
             rc = child.wait(timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
-            rc = None
-        try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
             pass
-        if rc is None:
+        finally:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             child.wait()
         out.seek(0)
         text = out.read().decode("utf-8", "replace")
@@ -206,6 +207,8 @@ def attribute(units, stream_text, read, header):
         totals[key] = totals.get(key, 0) + 1
     if summary is None or int(summary.group(2)) != 0 or int(summary.group(1)) == 0:
         raise SystemExit("suite-inventory: the output does not end in a passing 'rigforge tests: N passed, 0 failed' summary")
+    if sum(totals.values()) < int(summary.group(1)):
+        raise SystemExit("suite-inventory: the output carries %d tick lines for %s passes" % (sum(totals.values()), summary.group(1)))
     missing = [u[1] for u in units if u[0] == "section" and u[1] != "(preamble)" and u[1] not in seen]
     if missing:
         raise SystemExit("suite-inventory: the output never reached %d section(s) of tests/run.sh, first [%s]" % (len(missing), missing[0]))

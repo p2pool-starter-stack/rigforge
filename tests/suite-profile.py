@@ -102,6 +102,8 @@ def main(argv):
         sys.stdout.buffer.write(raw)
         sys.stdout.buffer.flush()
     rc = child.wait()
+    if rc < 0:
+        rc = 128 - rc
     sys.stderr.write(report(*profile.result))
     return rc
 

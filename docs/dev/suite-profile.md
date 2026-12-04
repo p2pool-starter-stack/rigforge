@@ -24,7 +24,8 @@ is pinned by `docs/dev/file-budget.tsv`.
 is preserved and the report carries the elapsed seconds, both by calling the
 wrapper and by running the first recipe line that `make -n test-suite` prints with
 and without the variable, in the environment and on the command line, with any
-`MAKEFLAGS` inherited from an outer `make` cleared. A bare `--` is a usage error (status 2).
+`MAKEFLAGS` inherited from an outer `make` cleared. A suite killed by a signal exits
+with 128 plus the signal number through the wrapper, as it does without it. A bare `--` is a usage error (status 2).
 
 The CI `Test suite` job sets the variable, so every CI run logs its own profile.
 `python3 tests/suite-profile.py --aggregate LOG...` reads such logs (timestamped
@@ -129,9 +130,11 @@ A GitHub log masks secret-looking words as `***`; in the CI log the #125 header 
 `sends a *** when ACCESS_TOKEN is set`. A masked header or tick is matched with
 `***` standing for any text, and a masked header that matches no unit or more than
 one stops the generation. The output must end in `rigforge tests: N passed, 0
-failed` with N above zero and must have printed every section header of
-`tests/run.sh`; a failed or partial run stops the generation before anything is
-written.
+failed` with N above zero, must carry at least N tick lines and must have printed
+every section header of `tests/run.sh`; a failed, partial or short run stops the
+generation before anything is written. Colour codes are removed both as raw escape
+bytes (the suite's own output) and in the `^[` form that `gh run view --log`
+prints.
 
 Standalone passes belong to chained and make suites: the suite's own count when run
 alone, from its `N passed`, `passed=N`, `passed N` or `Ran N tests` line, or else its
@@ -154,8 +157,9 @@ removed except `RIGFORGE_TEST_OVERRIDES=1`, so a caller's `RIGFORGE_STATE` canno
 written. Chained suites also get the control lock and revision key paths in the
 scratch folder, as `tests/run.sh` gives them; make suites do not, as `make` does
 not. A suite gets 120 seconds (`SUITE_INVENTORY_TIMEOUT`); when it ends or times out,
-the whole process group is killed, so a background listener it started cannot
-outlive it.
+the whole process group is killed and reaped, also when the generator itself is
+interrupted, so a background listener it started cannot outlive it or its scratch
+folder.
 
 Disjoint means no suite file is called twice, which is the check; assertions are
 not compared one by one. `tests/suite-inventory.py --check` fails when a suite
@@ -163,7 +167,8 @@ appears at two call sites (also two identical lines in one section), when it
 appears in both `tests/run.sh` and the Makefile `test-suite` recipe in any of the
 recognised forms (`bash`, `sh`, `python3`, `source` or `.`, a `$ROOT`, `${ROOT}` or
 repository-relative path, or direct execution), when the recipe does not run
-`tests/run.sh` exactly once, and when a recipe line is not recognised. Suites that
+`tests/run.sh` exactly once, and when a recipe line is not recognised. Blank and
+comment lines inside the recipe are skipped, as `make` skips them. Suites that
 those suites call in turn (for example `tests/test-donation.sh` running
 `tests/test-e2e-donation.sh`) are not listed.
 
