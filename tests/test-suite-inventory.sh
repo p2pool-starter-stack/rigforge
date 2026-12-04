@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+INV="$ROOT/tests/suite-inventory.py"
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    exit 1
+}
+
+fresh_tree() {
+    rm -rf "$WORK/tree"
+    mkdir -p "$WORK/tree/tests" "$WORK/tree/docs/dev"
+    for f in "$ROOT"/tests/*; do
+        [ -f "$f" ] && ln -s "$f" "$WORK/tree/tests/$(basename "$f")"
+    done
+    rm "$WORK/tree/tests/run.sh"
+    cp "$ROOT/tests/run.sh" "$WORK/tree/tests/run.sh"
+    cp "$ROOT/Makefile" "$WORK/tree/Makefile"
+    cp "$ROOT/docs/dev/suite-inventory.tsv" "$WORK/tree/docs/dev/suite-inventory.tsv"
+}
+
+check_tree() { SUITE_INVENTORY_ROOT="$WORK/tree" python3 -I "$INV" --check 2>&1; }
+
+expect_red() {
+    local name="$1" want="$2" out rc=0
+    out=$(check_tree) || rc=$?
+    [ "$rc" -ne 0 ] || fail "$name: the check passed"
+    case "$out" in *"$want"*) ;; *) fail "$name: the output does not mention [$want]: $out" ;; esac
+    printf 'PASS: %s\n' "$name"
+}
+
+fresh_tree
+check_tree >/dev/null || fail "the committed inventory does not match run.sh and the Makefile: $(check_tree)"
+printf 'PASS: the committed inventory matches the run.sh and Makefile calls\n'
+
+fresh_tree
+printf 'echo "== unit: a section nobody inventoried =="\n' >>"$WORK/tree/tests/run.sh"
+expect_red 'a new run.sh section header is refused' 'a section nobody inventoried'
+
+fresh_tree
+header=$(grep -m1 '^echo "== unit: parse_config' "$WORK/tree/tests/run.sh")
+grep -vxF -- "$header" "$WORK/tree/tests/run.sh" >"$WORK/run.sh.new"
+cp "$WORK/run.sh.new" "$WORK/tree/tests/run.sh"
+expect_red 'a removed run.sh section header is refused' 'stale in docs/dev/suite-inventory.tsv'
+
+fresh_tree
+printf 'bash "$ROOT/tests/test-doctor-json.sh"\n' >>"$WORK/tree/tests/run.sh"
+expect_red 'a suite run by both run.sh and make test-suite is refused' 'test-doctor-json.sh runs from both'
+
+fresh_tree
+printf 'bash "$ROOT/tests/test-not-inventoried.sh"\n' >>"$WORK/tree/tests/run.sh"
+expect_red 'a new chained suite call is refused' 'test-not-inventoried.sh'
+
+fresh_tree
+printf 'source "$ROOT/tests/daemon-pools.sh"\n' >>"$WORK/tree/tests/run.sh"
+expect_red 'a suite called a second time is refused' 'daemon-pools.sh is called 2 times'
+
+fresh_tree
+grep -vF 'bash tests/test-doctor-json.sh' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
+cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+expect_red 'a suite dropped from make test-suite is refused' 'stale in docs/dev/suite-inventory.tsv'
+
+fresh_tree
+sed 's|^\tbash tests/test-doctor-json.sh$|&\n\tbash tests/test-new-make-suite.sh|' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
+cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+expect_red 'a suite added to make test-suite is refused' 'test-new-make-suite.sh'
+
+printf 'suite inventory selftest: all checks passed\n'

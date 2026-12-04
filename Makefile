@@ -16,8 +16,8 @@ help: ## List the available targets
 
 test: lint test-suite ## Lint + the dependency-free suite (runs on macOS or Linux, no Docker)
 
-test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simulated
-	bash tests/run.sh
+test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simulated (RIGFORGE_SUITE_PROFILE=1 prints per-section seconds to stderr)
+	$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )bash tests/run.sh
 	bash tests/test-doctor-json.sh
 	bash tests/test-contract-credentials.sh
 	bash tests/test-access-token-readiness.sh
@@ -49,6 +49,8 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-env-override-gate.sh
 	python3 tests/test-server-deadline.py
 	bash tests/test-build-deb.sh
+	bash tests/test-suite-inventory.sh
+	bash tests/test-suite-profile.sh
 
 test-e2e: ## Full end-to-end run in disposable Linux containers (needs Docker)
 	bash tests/e2e/linux.sh
