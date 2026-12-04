@@ -73,3 +73,10 @@ _unit_split_env() {
     [ -z "${RIGFORGE_LIB:-}" ] || e="${e:+$e$'\n'}Environment=RIGFORGE_LIB=$RIGFORGE_LIB"
     UNIT_ENV="$e" awk '{ print } /^\[Service\]$/ && ENVIRON["UNIT_ENV"] != "" { print ENVIRON["UNIT_ENV"] }'
 }
+
+_config_replace() {
+    local tmp="$CONFIG_JSON.new.$$"
+    (umask 077 && cp "$1" "$tmp") && chmod 600 "$tmp" && mv -f "$tmp" "$CONFIG_JSON" && return 0
+    rm -f "$tmp"
+    return 1
+}

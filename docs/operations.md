@@ -643,6 +643,8 @@ RigForge reads code from one directory and writes state to another. Both default
 | `RIGFORGE_LIB` | the directory of `rigforge.sh` | `rigforge.sh`, `util/` scripts, `systemd/` unit templates, `VERSION`, `RIGFORGE_REF`, the `.rigforge-package` marker. Never written by a worker command, so it can be root-owned and read-only. |
 | `RIGFORGE_STATE` | the same directory (`RIGFORGE_HOME` when set) | `config.json`, the `.rigforge-*` markers and sidecars (appliance marker, config provenance, revision key), `config-backups/`, `backups/`, support tarballs and the default worker root `data/worker`. |
 
+The apt package runs `rigforge.sh` with `RIGFORGE_LIB=/usr/lib/rigforge` and `RIGFORGE_STATE=/var/lib/rigforge`. A tree whose `.rigforge-package` marker reads `apt` uses those values whenever `RIGFORGE_STATE` is unset, so running `/usr/lib/rigforge/rigforge.sh` directly behaves like `rigforge`. There is no `/etc/rigforge`: `config.json` is state that `setup` creates, not a dpkg conffile, so the first-run wizard still runs on a fresh install and upgrades never prompt about it.
+
 `RIGFORGE_HOME` is the older sandbox override: it sets the state directory and the template, `VERSION` and `proposed-grub.sh` lookups, while the `util/` scripts still come from the directory of `rigforge.sh`. Set `RIGFORGE_LIB` and `RIGFORGE_STATE` instead; each wins over it. Rendered units take `ExecStart` and the server script from the lib directory and the `config.json` credential from the state directory. When either variable is set, the miner unit and the scheduled verb units (autotune, watchdog, api-refresh, control-apply, control-upgrade) and the shared-host runner carry it in their environment. Both values must be clean absolute paths (letters, digits, `.`, `_`, `-`, `/`), and as root `RIGFORGE_LIB` must be owned by root and not group- or world-writable; otherwise `rigforge.sh` refuses to start. The `upgrade` verb updates a git checkout in place, so it still needs a writable checkout.
 
 ## Backup & restore
@@ -674,14 +676,18 @@ kept. Restore therefore needs to be able to write next to `config.json`.
 ### Two reasons to use it
 
 - Recover from data loss. A wiped disk would otherwise mean re-doing setup and re-tuning. With a backup
-  it's `restore` + `setup`.
+  it's `restore` + `setup`. If the rig kept its worker folder under a custom `HOME_DIR`, run first-run
+  setup with that `HOME_DIR` before restoring, because restore keeps the running install's worker folder.
 - Roll a tune across a fleet. Tune one machine, `backup`, then `restore` on each identical machine; they
   all get the same config and the same tuning without re-running the slow search.
 
 > NOTE: Tuning is CPU-specific. Only reuse `tune-overrides.json` between identical CPUs. On different
 > hardware, restore the config but re-run `tune` (or `tune --clear` to drop the inherited tuning).
-> Backups made with the default `HOME_DIR` (`DYNAMIC_HOME`) are fully portable; an absolute `HOME_DIR`
-> carries that machine's path.
+> Restore never takes `HOME_DIR` from the archive. The restored `config.json` keeps the running
+> install's `HOME_DIR`, and the tuning files go to that install's worker folder. When there is no live
+> `config.json`, or its `HOME_DIR` is unusable, the key is dropped and the default worker folder is used.
+> When the archive names a `HOME_DIR` that maps to a different worker folder, restore prints a warning
+> naming it and the folder used.
 
 ---
 

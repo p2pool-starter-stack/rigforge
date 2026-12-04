@@ -22,7 +22,7 @@ STUB
 cat >"$STUBS/systemctl" <<'STUB'
 #!/usr/bin/env bash
 echo "systemctl $*" >>"$CALLS"
-[ -z "${SYSTEMCTL_FAIL:-}" ]
+[ -z "${SYSTEMCTL_FAIL:-}" ] || [ "$1" = cat ]
 STUB
 chmod +x "$STUBS"/*
 export CALLS
@@ -37,24 +37,27 @@ check() {
 
 postinst() {
     local r="$D/$1"
-    mkdir -p "$r/etc/rigforge"
-    [ "$4" != y ] || echo '{}' >"$r/etc/rigforge/config.json"
+    mkdir -p "$r/var/lib/rigforge"
+    [ "$4" != y ] || echo '{}' >"$r/var/lib/rigforge/config.json"
     [ "${5:-y}" != y ] || mkdir -p "$r/run/systemd/system"
     : >"$CALLS"
     NEW_VERSION="$3" RIGFORGE_PKG_ROOT="$r" PATH="$STUBS:$PATH" sh "$POSTINST" configure "$2" >"$r/out" 2>&1
 }
 
 postinst first "" 2.0.0 y
-check "first install is inert" "$([ ! -e "$D/first/var/lib/rigforge/upgrade-pending" ] && [ ! -s "$CALLS" ] && echo 0 || echo 1)"
+check "first install queues nothing" "$([ ! -e "$D/first/var/lib/rigforge/upgrade-pending" ] && echo 0 || echo 1)"
+check "first install creates the state dir" "$([ -d "$D/first/var/lib/rigforge" ] && echo 0 || echo 1)"
+check "first install reloads systemd only" "$([ "$(cat "$CALLS")" = 'systemctl daemon-reload' ] && echo 0 || echo 1)"
+check "first install prints the first-run step" "$(grep -q 'sudo rigforge setup' "$D/first/out" && echo 0 || echo 1)"
 
 postinst noconf 1.0.0 2.0.0 n
-check "upgrade without a configured miner is inert" "$([ ! -e "$D/noconf/var/lib/rigforge/upgrade-pending" ] && [ ! -s "$CALLS" ] && echo 0 || echo 1)"
+check "upgrade without a configured miner is inert" "$([ ! -e "$D/noconf/var/lib/rigforge/upgrade-pending" ] && [ "$(cat "$CALLS")" = 'systemctl daemon-reload' ] && ! grep -q 'sudo rigforge setup' "$D/noconf/out" && echo 0 || echo 1)"
 
 postinst same 2.0.0 2.0.0 y
-check "same version is inert" "$([ ! -e "$D/same/var/lib/rigforge/upgrade-pending" ] && [ ! -s "$CALLS" ] && echo 0 || echo 1)"
+check "same version is inert" "$([ ! -e "$D/same/var/lib/rigforge/upgrade-pending" ] && [ "$(cat "$CALLS")" = 'systemctl daemon-reload' ] && ! grep -q 'sudo rigforge setup' "$D/same/out" && echo 0 || echo 1)"
 
 postinst older 2.0.0 1.9.0 y
-check "downgrade is inert" "$([ ! -e "$D/older/var/lib/rigforge/upgrade-pending" ] && [ ! -s "$CALLS" ] && echo 0 || echo 1)"
+check "downgrade is inert" "$([ ! -e "$D/older/var/lib/rigforge/upgrade-pending" ] && [ "$(cat "$CALLS")" = 'systemctl daemon-reload' ] && ! grep -q 'sudo rigforge setup' "$D/older/out" && echo 0 || echo 1)"
 
 postinst queue 1.9.0 2.0.0 y
 check "upgrade writes the marker" "$([ "$(cat "$D/queue/var/lib/rigforge/upgrade-pending")" = 2.0.0 ] && echo 0 || echo 1)"
@@ -70,6 +73,73 @@ SYSTEMCTL_FAIL=1 postinst sysfail 1.9.0 2.0.0 y
 rc=$?
 set -e
 check "systemctl failure never fails dpkg" "$([ "$rc" -eq 0 ] && grep -q 'sudo rigforge upgrade' "$D/sysfail/out" && echo 0 || echo 1)"
+
+render() {
+    local r=$1 lib=$2 state=$3 t
+    mkdir -p "$r/etc/systemd/system" "$r/etc/logrotate.d" "$r/var/lib/rigforge-control"
+    for t in "$ROOT"/systemd/*.template; do
+        sed "s|\$SCRIPT_DIR|$lib|g; s|\$RIGFORGE_STATE|$state|g" "$t" |
+            RIGFORGE_LIB=$lib RIGFORGE_STATE=$state bash -c 'source "$1/util/config-apply-state.sh"; _unit_split_env' _ "$ROOT" >"$r/etc/systemd/system/$(basename "$t" .template)"
+    done
+    : >"$r/etc/systemd/system/rigforge-api-firewall.nft"
+    printf '%s/data/worker/xmrig.log {\n}\n' "$state" >"$r/etc/logrotate.d/xmrig"
+}
+
+maint() {
+    local r="$D/$1" script=$2 arg=$3
+    mkdir -p "$r/run/systemd/system" "$r/var/lib/rigforge"
+    echo '{}' >"$r/var/lib/rigforge/config.json"
+    render "$r" "${LIB:-/usr/lib/rigforge}" "${STATE:-/var/lib/rigforge}"
+    printf '[Service]\nExecStart=/usr/lib/rigforge/rigforge.sh other\n' >"$r/etc/systemd/system/rigforge-other.service"
+    : >"$CALLS"
+    RIGFORGE_PKG_ROOT="$r" PATH="$STUBS:$PATH" sh "$ROOT/packaging/debian/$script" "$arg" >"$r/out" 2>&1
+}
+for arg in upgrade failed-upgrade abort-install abort-upgrade disappear remove purge deconfigure; do
+    for script in prerm postrm; do
+        set +e
+        maint "m-$script-$arg" "$script" "$arg"
+        rc=$?
+        set -e
+        check "$script $arg exits 0" "$rc"
+    done
+done
+maint prerm-remove prerm remove
+for u in xmrig.service rigforge-watchdog.timer rigforge-autotune.timer rigforge-api-refresh.timer rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-api.service; do
+    check "prerm remove stops and disables $u" "$(grep -qx "systemctl disable --now $u" "$CALLS" && echo 0 || echo 1)"
+done
+for u in rigforge-upgrade.service rigforge-watchdog.service rigforge-autotune.service rigforge-api-refresh.service rigforge-control-apply.service rigforge-control-upgrade.service; do
+    check "prerm remove stops the static unit $u without disabling it" "$(grep -qx "systemctl stop $u" "$CALLS" && ! grep -q "disable --now $u" "$CALLS" && echo 0 || echo 1)"
+done
+LIB=/opt/rigforge STATE=/opt/rigforge maint prerm-foreign prerm remove
+check "prerm remove leaves a non-package install's units alone" "$([ "$(cat "$CALLS")" = 'systemctl stop rigforge-upgrade.service' ] && echo 0 || echo 1)"
+maint prerm-deconfigure prerm deconfigure
+check "prerm deconfigure leaves the miner running" "$([ ! -s "$CALLS" ] && echo 0 || echo 1)"
+maint prerm-upgrade prerm upgrade
+check "prerm upgrade leaves the miner running" "$([ ! -s "$CALLS" ] && echo 0 || echo 1)"
+maint postrm-remove postrm remove
+check "remove keeps config and state" "$([ -f "$D/postrm-remove/var/lib/rigforge/config.json" ] && echo 0 || echo 1)"
+maint postrm-purge postrm purge
+check "purge removes config and state" "$([ ! -e "$D/postrm-purge/var/lib/rigforge" ] && echo 0 || echo 1)"
+check "fixture miner unit carries the package state dir" "$(grep -qx 'Environment=RIGFORGE_STATE=/var/lib/rigforge' "$D/postrm-remove/etc/systemd/system/xmrig.service" && echo 0 || echo 1)"
+left=$(cd "$D/postrm-purge/etc/systemd/system" && ls)
+check "purge removes every rendered unit, timer and path and the firewall rules (left: $left)" "$([ "$left" = rigforge-other.service ] && echo 0 || echo 1)"
+check "purge removes the logrotate rule and the control state" "$([ ! -e "$D/postrm-purge/etc/logrotate.d/xmrig" ] && [ ! -e "$D/postrm-purge/var/lib/rigforge-control" ] && echo 0 || echo 1)"
+LIB=/opt/rigforge STATE=/opt/rigforge maint postrm-foreign postrm purge
+r="$D/postrm-minerfw"
+maint postrm-minerfw postrm remove
+rm -f "$r/etc/systemd/system/rigforge-api.service" "$r/etc/systemd/system/rigforge-control.service"
+RIGFORGE_PKG_ROOT="$r" PATH="$STUBS:$PATH" sh "$ROOT/packaging/debian/postrm" purge >/dev/null 2>&1
+check "purge removes the firewall rules the package miner unit loads" "$([ ! -e "$r/etc/systemd/system/rigforge-api-firewall.nft" ] && echo 0 || echo 1)"
+foreign=$(cd "$D/postrm-foreign/etc/systemd/system" && ls | wc -l | tr -d ' ')
+check "purge keeps every unit and the control state of a non-package install" "$([ "$foreign" -eq "$(($(ls "$ROOT"/systemd/*.template | wc -l) + 2))" ] && [ -d "$D/postrm-foreign/var/lib/rigforge-control" ] && [ -f "$D/postrm-foreign/etc/logrotate.d/xmrig" ] && echo 0 || echo 1)"
+check "purge keeps a unit it did not render" "$([ -f "$D/postrm-purge/etc/systemd/system/rigforge-other.service" ] && echo 0 || echo 1)"
+check "remove keeps the rendered units" "$([ -f "$D/postrm-remove/etc/systemd/system/xmrig.service" ] && echo 0 || echo 1)"
+set +e
+SYSTEMCTL_FAIL=1 maint prerm-fail prerm remove
+rc=$?
+set -e
+check "prerm remove fails when a unit cannot be stopped" "$([ "$rc" -ne 0 ] && echo 0 || echo 1)"
+check "purge never touches tuning" "$(! grep -rqE 'grub|sysctl|hugepages|wrmsr|modprobe' "$ROOT/packaging/debian/postrm" "$ROOT/packaging/debian/prerm" && echo 0 || echo 1)"
 
 STATE="$D/state"
 export RIGFORGE_PKG_STATE="$STATE"

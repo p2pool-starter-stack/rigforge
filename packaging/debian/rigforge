@@ -1,0 +1,3 @@
+#!/bin/sh
+export RIGFORGE_LIB=/usr/lib/rigforge RIGFORGE_STATE=/var/lib/rigforge
+exec /usr/lib/rigforge/rigforge.sh "$@"

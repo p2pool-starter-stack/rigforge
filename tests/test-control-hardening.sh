@@ -80,3 +80,53 @@ frozen=$(_control_claim_staged "$D/state/spool/pending-frozen.json" frozen)
 printf '{"DONATION":99}' >&7
 exec 7>&-
 [ "$(jq -r .DONATION "$frozen")" = 2 ]
+
+run_verb() {
+    OS_TYPE=Linux SCRIPT_DIR="$D" CONFIG_JSON="$D/config.json" RIGFORGE_CONTROL_STATE="$2" RIGFORGE_CONTROL_PROCESSING="$D/processing" "$1" 2>&1
+}
+count() { ls -A "$1" | wc -l | tr -d ' '; }
+held=$(count "$D/processing")
+mkdir -p "$D/lnk-state" "$D/spooltarget"
+printf '{"DONATION":2}' >"$D/spooltarget/pending-aaaaaaaaaaaaaaaa.json"
+printf '{"DONATION":3}' >"$D/spooltarget/pending-bbbbbbbbbbbbbbbb.json"
+printf '{"version":"v9.9.9"}' >"$D/spooltarget/upgrade-abc123def4567890.json"
+ln -s "$D/spooltarget" "$D/lnk-state/spool"
+for verb in control_apply control_upgrade; do
+    [[ "$(run_verb "$verb" "$D/lnk-state")" == *"not taken from the spool"* ]]
+    [ ! -e "$D/lnk-state/status.json" ]
+    [ "$(count "$D/spooltarget")" = 3 ]
+    [ "$(count "$D/processing")" = "$held" ]
+done
+mkdir -p "$D/file-state"
+printf 'plain' >"$D/file-state/spool"
+for verb in control_apply control_upgrade; do
+    [[ "$(run_verb "$verb" "$D/file-state")" == *"not taken from the spool"* ]]
+    [ "$(cat "$D/file-state/spool")" = plain ]
+    [ ! -e "$D/file-state/status.json" ]
+done
+mkdir -p "$D/dangling-state"
+ln -s "$D/nowhere" "$D/dangling-state/spool"
+for verb in control_apply control_upgrade; do
+    [[ "$(run_verb "$verb" "$D/dangling-state")" == *"not taken from the spool"* ]]
+done
+mkdir -p "$D/empty-state" "$D/bare-state/spool"
+printf '{"version":"v9.9.9"}' >"$D/bare-state/spool/upgrade-abc123def4567890.json"
+for st in empty-state bare-state; do
+    [[ "$(run_verb control_apply "$D/$st")" == *"nothing staged"* ]]
+    [ ! -e "$D/$st/status.json" ]
+done
+[[ "$(run_verb control_upgrade "$D/empty-state")" == *"nothing staged"* ]]
+[ ! -e "$D/empty-state/status.json" ]
+rm -f "$D/state/status.json"
+printf 'keep' >"$D/outside-keep"
+ln -s "$D/outside-keep" "$D/state/spool/pending-0000000000000001.json"
+touch -h -t 202001010000 "$D/state/spool/pending-0000000000000001.json"
+printf '{"DONATION":4}' >"$D/state/spool/pending-0000000000000002.json"
+touch -t 202001020000 "$D/state/spool/pending-0000000000000002.json"
+printf '{"version":"v9.9.9"}' >"$D/state/spool/upgrade-abc123def4567890.json"
+printf '{"DONATION":2}' >"$D/state/spool/pending-fedcba9876543210.json"
+ln -s "$D/state" "$D/state-link"
+run_verb control_apply "$D/state-link" >/dev/null
+[ "$(jq -r '.status + ":" + .change_id' "$D/state/status.json")" = applied:fedcba9876543210 ]
+[ "$(cat "$D/outside-keep")" = keep ]
+[ "$(ls "$D/state/spool")" = upgrade-abc123def4567890.json ]

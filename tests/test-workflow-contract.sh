@@ -133,7 +133,7 @@ for wf in sys.argv[1:]:
                 allowed_ifs = ("runner.os == 'Linux'",)
             elif sidv == "assert_categorize":
                 allowed_ifs = ("always()",)
-            elif job == "e2e" and sidv in ("assert_deploy", "assert_appliance", "assert_isolation", "setup_allowlist_image"):
+            elif job == "e2e" and sidv in ("assert_deploy", "assert_appliance", "assert_isolation", "assert_deb_install", "setup_allowlist_image"):
                 allowed_ifs = ("${{ !cancelled() }}",)
             elif job == "e2e" and sidv == "assert_allowlist":
                 allowed_ifs = ("${{ !cancelled() && steps.setup_allowlist_image.outcome == 'success' }}",)
@@ -236,7 +236,8 @@ for want in \
     'run: bash tests/e2e/linux.sh deploy' \
     'run: bash tests/e2e/linux.sh appliance' \
     'run: bash tests/e2e/linux.sh isolation' \
-    'run: bash scripts/require-success.sh "deploy=$DEPLOY" "appliance=$APPLIANCE" "isolation=$ISOLATION" "allowlist=$ALLOWLIST"' \
+    'run: bash tests/test-deb-install.sh' \
+    'run: bash scripts/require-success.sh "deploy=$DEPLOY" "appliance=$APPLIANCE" "isolation=$ISOLATION" "allowlist=$ALLOWLIST" "deb-install=$DEB_INSTALL"' \
     'run: make coverage' \
     'run: sudo bash tests/test-apt-feed.sh' \
     'run: timeout 1800 bash tests/test-stock-home.sh "$TEST_REVISION" "$TEST_EXPECTATION"' \
