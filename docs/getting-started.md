@@ -34,6 +34,72 @@ whole process, and most of it is automated.
 You don't need to install build dependencies yourself. RigForge installs the toolchain (`cmake`,
 `libuv`, `hwloc`, …) for you on first run. You only need `git` to clone the repo.
 
+### Choose an install route
+
+| Route | Pick it when | Who upgrades it | Tor |
+|---|---|---|---|
+| **apt** (Debian, Ubuntu) | A Linux rig that should track signed releases and stay current through the system's own updates | `apt upgrade rigforge`; the package owns the tree | [apt recipe](#running-the-install-routes-behind-tor) |
+| **brew** (macOS best effort, Linuxbrew CLI only) | A macOS machine. Brew cannot do the root tuning | `brew upgrade rigforge`; never restarts a miner | [brew recipe](#running-the-install-routes-behind-tor) |
+| **git or tarball** | You want the stronger trust anchor (the release tag, or `SHA256SUMS`), a pinned version, or the tree beside your config | You, by checking out the next tag, or the opt-in remote upgrade | `tor_socks5` |
+
+| Action | apt | brew | git or tarball |
+|---|---|---|---|
+| Install | key and source below, then `sudo apt install rigforge` | tap and install below | [section 2](#2-get-the-code) |
+| First run | `sudo rigforge setup` | `sudo "$(command -v rigforge)" setup` | `sudo ./rigforge.sh` |
+| Upgrade | `sudo apt update && sudo apt upgrade rigforge` | `brew update && brew upgrade rigforge` | `git fetch --tags && git checkout vX.Y.Z`, then `sudo ./rigforge.sh upgrade` |
+| Hold | `sudo apt-mark hold rigforge` (undo: `unhold`) | `brew pin rigforge` (undo: `unpin`) | stay on your tag |
+| Remove | `sudo apt remove rigforge` | `brew uninstall rigforge` | `sudo ./rigforge.sh uninstall`, then delete the directory |
+| Purge | `sudo apt purge rigforge` | `brew uninstall rigforge`, then `brew untap p2pool-starter-stack/rigforge` | the same as remove, plus delete `config.json` |
+
+What each remove keeps: `apt remove` stops and disables the units `setup` rendered for the package and
+keeps `/var/lib/rigforge` (config and state). `apt purge` deletes that directory too, including
+`config.json`. `brew uninstall` deletes the installed tree, and `config.json` lives in it, so run
+`rigforge backup` first. `rigforge uninstall` on a git or tarball tree keeps `config.json`.
+
+**Purge never reverts system tuning.** `apt purge` leaves GRUB, HugePages, MSR, fstab, limits and sysctl
+exactly as `setup` left them; only `sudo rigforge uninstall` undoes them, so run it before the purge.
+
+### Install with apt (Debian / Ubuntu on Linux)
+
+Install the signing key into `/etc/apt/keyrings` and print its fingerprint:
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://p2pool-starter-stack.github.io/rigforge/apt/rigforge.asc |
+  sudo tee /etc/apt/keyrings/rigforge.asc >/dev/null
+gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.asc | awk -F: '/^fpr/{print $10; exit}'
+```
+
+The printed 40-hex fingerprint must equal the pinned one in
+[`packaging/apt/fingerprint`](../packaging/apt/fingerprint) on `main`. Compare them with `gpg`, pasting
+the pinned value as `PINNED` (`1` means a match):
+
+```bash
+PINNED=<the 40-hex value from packaging/apt/fingerprint>
+gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.asc | grep -c "^fpr:::::::::${PINNED}:"
+```
+
+Do not use `apt-key`. Then add the Deb822 source, which pins the key with `Signed-By`, and install:
+
+```bash
+printf 'Types: deb\nURIs: https://p2pool-starter-stack.github.io/rigforge/apt/\nSuites: ./\nSigned-By: /etc/apt/keyrings/rigforge.asc\n' |
+  sudo tee /etc/apt/sources.list.d/rigforge.sources >/dev/null
+sudo apt update && sudo apt install rigforge
+```
+
+**A first install does nothing until you run `sudo rigforge setup`.** The package puts the release bundle
+(without the developer notes under `docs/dev`) in the root-owned `/usr/lib/rigforge`, adds the one-shot
+upgrade unit, and installs a `/usr/bin/rigforge` that runs it with `RIGFORGE_LIB=/usr/lib/rigforge` and
+`RIGFORGE_STATE=/var/lib/rigforge` ([where files live](operations.md#where-files-live)). `setup` creates
+`config.json`, the XMRig build and every other piece of state under `/var/lib/rigforge`; that directory
+is root's, so run `backup` and `restore` with `sudo` too.
+
+**Upgrades.** `apt upgrade rigforge` on a configured host queues the
+[package upgrade](operations.md#upgrading-through-apt), which restarts the miner automatically after it
+succeeds. On failure the previous build keeps running; `sudo rigforge status` and `sudo rigforge doctor`
+show it, `journalctl -u rigforge-upgrade` has the log, and `sudo rigforge upgrade` retries. Defer upgrades
+with `sudo apt-mark hold rigforge`.
+
 ### Install with Homebrew (macOS best effort, Linux extra)
 
 The repository is its own Homebrew tap, installed by URL:
@@ -43,31 +109,50 @@ brew tap p2pool-starter-stack/rigforge https://github.com/p2pool-starter-stack/r
 brew install p2pool-starter-stack/rigforge/rigforge
 ```
 
-Installing is inert: it puts a `rigforge` command on your `PATH` (with `bash`, `jq` and `flock`)
-and changes nothing else. Setup stays explicit: copy `config.minimal.json` to `config.json` in the
-installed tree, then run `sudo "$(command -v rigforge)" setup` (the full path, because sudo's `secure_path` may not include the Homebrew prefix). There is no service block, and `brew upgrade rigforge`
-never restarts a running miner. `config.json` lives in the installed tree, which an upgrade replaces,
-so run `rigforge backup` before and `rigforge restore` after. Brew cannot do the root tuning (GRUB,
-HugePages, MSR): on Linux, that is `rigforge setup`'s job, and Linuxbrew's user-owned prefix is not a
-safe place for code that root-run units execute, so prefer the git route below on a Linux rig.
+**Installing is inert, and a first install does nothing until you run `rigforge setup`.** It puts a
+`rigforge` command on your `PATH` (with `bash`, `jq` and `flock`) and changes nothing else. Setup stays
+explicit: copy `config.minimal.json` to `config.json` in the installed tree, then run
+`sudo "$(command -v rigforge)" setup` (the full path, because sudo's `secure_path` may not include the
+Homebrew prefix). There is no service block, and `brew upgrade rigforge` never restarts a running miner.
+`config.json` lives in the installed tree, which an upgrade replaces, so run `rigforge backup` before and
+`rigforge restore` after. Brew cannot do the root tuning (GRUB, HugePages, MSR): on Linux, that is
+`rigforge setup`'s job, and Linuxbrew's user-owned prefix is not a safe place for code that root-run units
+execute, so prefer the apt or git route on a Linux rig.
 
-### Install with apt (Debian / Ubuntu on Linux)
+### Running the install routes behind Tor
 
-The apt steps (signing key, source entry, `apt install rigforge`) are in the
-[README](../README.md), under **Prefer `apt`?**. Installing changes nothing on the host: the
-package puts the release bundle (without the developer notes under `docs/dev`) in the root-owned
-`/usr/lib/rigforge`, adds the one-shot upgrade unit, and installs a `/usr/bin/rigforge` that runs
-it with `RIGFORGE_LIB=/usr/lib/rigforge` and `RIGFORGE_STATE=/var/lib/rigforge`
-([where files live](operations.md#where-files-live)). Provision with `sudo rigforge setup`, which
-creates `config.json`, the XMRig build and every other piece of state under `/var/lib/rigforge`;
-that directory is root's, so run `backup` and `restore` with `sudo` too.
+RigForge does not install or run Tor. It guarantees only that its own fetches can use a SOCKS5 proxy,
+typically a local Tor client you run yourself, with no clearnet fallback. Package managers fetch on their
+own, so each route needs its proxy set by you, and `socks5h` makes the proxy resolve names:
 
-`apt upgrade rigforge` on a configured host queues the
-[package upgrade](operations.md#upgrading-through-apt). `apt remove` stops and disables the units `setup` rendered for the package (never those of a git install)
-and keeps `/var/lib/rigforge`. `apt purge` also deletes it, the control state under
-`/var/lib/rigforge-control*`, every unit, timer and path `setup` rendered, the API firewall rules
-file and the logrotate rule. Neither reverts system tuning (GRUB, HugePages, MSR, fstab, limits);
-that is `rigforge uninstall`, run before `apt purge`.
+- **apt.** Write `/etc/apt/apt.conf.d/90rigforge-tor` with the two lines
+  `Acquire::http::Proxy "socks5h://127.0.0.1:9050/";` and `Acquire::https::Proxy "socks5h://127.0.0.1:9050/";`,
+  then run the key `curl` above with `--proxy socks5h://127.0.0.1:9050`. apt fails when the proxy is down;
+  it does not go direct.
+- **brew.** Set `ALL_PROXY=socks5h://127.0.0.1:9050` for the `brew` commands, which covers the curl
+  downloads, and run `git config --global http.proxy socks5h://127.0.0.1:9050` before the `brew tap`,
+  because git ignores `ALL_PROXY`. Unset the git setting afterwards if it should not stay.
+- **git or tarball, and the rig's own fetches.** Set `"tor_socks5": "127.0.0.1:9050"` in `config.json`.
+  `upgrade --check`, the XMRig clone and the remote-upgrade fetch use it, and a package install's
+  `upgrade --check` too ([configuration](configuration.md#configuration-reference)). The first clone is
+  yours to route, for example `git -c http.proxy=socks5h://127.0.0.1:9050 clone ...`.
+- **Direct download fallback.** Where a package manager cannot be routed, fetch the release tarball and
+  `SHA256SUMS` from the [releases page](https://github.com/p2pool-starter-stack/rigforge/releases) through
+  the proxy (`curl --proxy socks5h://127.0.0.1:9050 -LO <url>`), then verify with
+  `sha256sum -c SHA256SUMS --ignore-missing` before unpacking.
+
+### Support matrix
+
+| Platform | Support |
+|---|---|
+| Ubuntu 24.04 (amd64) | Full: apt, git and tarball routes, every feature |
+| Ubuntu 26.04 | Full on the apt route when [#733](https://github.com/p2pool-starter-stack/rigforge/issues/733) ships |
+| Debian 12, Ubuntu 22.04, other Linux | Courtesy; the git route works |
+| macOS | Best effort, degraded: no root tuning (GRUB, HugePages, MSR), no systemd service; start the miner yourself |
+| Linuxbrew | CLI only |
+
+[Pithead](https://github.com/p2pool-starter-stack/pithead) is the companion product; RigForge works
+against any RandomX Stratum pool without it.
 
 ---
 
