@@ -63,7 +63,7 @@ tick=$'\033[1;32m✓\033[0m'
 } >"$WORK/stream.txt"
 
 generate() {
-    FRAG_SENTINEL="$WORK/sentinel" SUITE_INVENTORY_ROOT="$TREE" python3 -I -B "$INV" --generate "$1" 2>&1
+    env -u SUITE_INVENTORY_FILE FRAG_SENTINEL="$WORK/sentinel" SUITE_INVENTORY_ROOT="$TREE" python3 -I -B "$INV" --generate "$1" 2>&1
 }
 
 before=$(cksum <"$TREE/docs/dev/suite-inventory.tsv")

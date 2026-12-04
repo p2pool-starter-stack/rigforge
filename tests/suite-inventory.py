@@ -27,11 +27,12 @@ PASS_SUMMARIES = (
     re.compile(r"Ran (\d+) tests?"),
 )
 PASS_LINE = re.compile(r"✓|\bPASS\b|^\s*ok[ :]", re.M)
-ANSI = re.compile(r"\x1b\[[0-9;]*m")
+ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
 LOG_PREFIX = re.compile(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ")
 MESSAGE_CALL = re.compile(r"""\b\w*(?:assert\w*|ok)\s+(["'])((?:\\.|(?!\1).)*)\1""")
 EXPANSION = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_0-9@*#?]+")
 LOOP_ALIAS = {"_f": "_sh"}
+SCRIPT_ARGUMENT = set()
 
 
 def read(path):
@@ -71,6 +72,8 @@ def run_sh_units():
                     raise SystemExit("suite-inventory: unresolved loop variable $%s in tests/run.sh" % var)
             for name in names:
                 name = "tests/" + name
+                if '"$SCRIPT"' in line:
+                    SCRIPT_ARGUMENT.add(name)
                 if name == "tests/run.sh":
                     continue
                 sourced = re.search(SOURCE_WORD + ROOT_PREFIX + r"?" + re.escape(name), line)
@@ -191,7 +194,7 @@ def attribute(units, stream_text):
         else:
             key = ("section", section)
             if not matcher.run_message(message):
-                for name, info in matcher.sourced.items():
+                for name in matcher.sourced:
                     if matcher.site_of[name] == section and matcher.sourced_message(name, message):
                         active = name
                         key = ("sourced", name)
@@ -208,14 +211,14 @@ def count_passes(text):
     return len(PASS_LINE.findall(text))
 
 
-def standalone_command(kind, name, candidate):
+def standalone_command(kind, name):
     if name.endswith(".py"):
         cmd = ["python3", "-B", name]
         if name == "tests/test-control-spool-cap.py":
             cmd.append("util/control-server.py")
         return cmd
     cmd = ["bash", name]
-    if kind == "chained":
+    if kind == "chained" and name in SCRIPT_ARGUMENT:
         cmd.append(os.path.join(ROOT, "rigforge.sh"))
     return cmd
 
@@ -243,7 +246,7 @@ def measure_in(units, candidate, scratch, counts):
         )
         try:
             result = subprocess.run(
-                standalone_command(kind, name, candidate),
+                standalone_command(kind, name),
                 cwd=ROOT,
                 env=env,
                 capture_output=True,

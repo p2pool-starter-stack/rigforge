@@ -1,7 +1,7 @@
 # Suite profile and inventory
 
 `make test-suite` runs `tests/run.sh` (one process, thousands of assertions)
-followed by a list of standalone suites. Nothing records where the time goes or
+followed by a list of standalone suites. Nothing recorded where the time goes or
 which suites run from where, so an isolation or caching change (#624) could drop
 or double-run assertions without anyone noticing. This page is the measured
 "before" and the rule for keeping the suite inventory true.
@@ -12,14 +12,22 @@ or double-run assertions without anyone noticing. This page is the measured
 RIGFORGE_SUITE_PROFILE=1 make test-suite
 ```
 
-With the variable set to any non-empty value (leave it unset to turn it off), the Makefile runs `tests/run.sh` through
-`tests/suite-profile.py`. Without it, the recipe is the same `bash tests/run.sh`
-as before. The wrapper passes the suite's stdout through unchanged and writes one
-`suite-profile:` line per `== ... ==` section to stderr (seconds, tick lines
-printed under it, section name), then the whole-suite total. `tests/run.sh` is not
-touched; its line count is pinned by `docs/dev/file-budget.tsv`.
+With the variable set to any non-empty value (leave it unset to turn it off), the
+Makefile runs `tests/run.sh` through `tests/suite-profile.py`. Without it, the
+recipe is the same `bash tests/run.sh` as before. The wrapper passes the suite's
+stdout through unchanged and writes one `suite-profile:` line per `== ... ==`
+section to stderr (seconds, tick lines printed under it, section name), then the
+whole-suite total of `tests/run.sh`. `tests/run.sh` is not touched; its line count
+is pinned by `docs/dev/file-budget.tsv`.
+
 `tests/test-suite-profile.sh` proves the output is byte-identical, the exit status
-is preserved and the report carries the elapsed seconds.
+is preserved and the report carries the elapsed seconds, both by calling the
+wrapper and by running the first recipe line that `make -n test-suite` prints with
+and without the variable. A bare `--` is a usage error (status 2).
+
+The CI `Test suite` job sets the variable, so every CI run logs its own profile.
+`python3 tests/suite-profile.py --aggregate LOG...` reads such logs (timestamped
+or not) and prints per-section median and p90 seconds plus the whole-suite figures.
 
 A section's time is the time from its header line to the next header line, as seen
 on the pipe, so it includes the standalone suites that run inside it. Sections that
@@ -28,58 +36,66 @@ rows of their own.
 
 ## Baseline
 
-Three consecutive runs of `bash tests/run.sh` under the wrapper, with
-`RIGFORGE_TEST_OVERRIDES=1` as the Makefile sets it, on a Linux x86_64 host
-(Ubuntu 26.04, 8 cores). This is the same OS family as the `ubuntu-24.04` CI runner
-but not the runner itself; the operator's review on rigforge#624 reports a CI whole-job median of
-8.1 minutes (p90 18.7) on its own hardware. All three runs ended with `2858 passed, 0 failed` and the same
-239 runtime sections.
+Three runs of the CI `Test suite` job (`make test-suite` with
+`RIGFORGE_SUITE_PROFILE=1`) on the `ubuntu-24.04` runner, all on head f989d68 of
+the pull request that added this page: one run and two reruns of the same job.
+Job ids: 145338863771, 145347061181 and 145353783831. Each run ended with
+`rigforge tests: 2858 passed, 0 failed` and the same 239 sections. The same
+`tests/run.sh` run without the variable (job 145314443337, head 7d47f86) ended with
+the identical `2858 passed, 0 failed`.
 
-| Run | Whole-suite seconds |
-|---|---|
-| 1 | 568.2 |
-| 2 | 575.7 |
-| 3 | 589.6 |
+| Run | `tests/run.sh` seconds (profile total) | Whole `make test-suite` step seconds |
+|---|---|---|
+| 1 | 656.9 | 720 |
+| 2 | 577.5 | 631 |
+| 3 | 585.9 | 640 |
 
-Whole-suite median 575.7 s, p90 589.6 s (nearest rank over three runs). The standalone
-suites the Makefile runs after `run.sh` took about 4.5 minutes in sequence when
-measured one by one for the inventory; that figure includes starting each one cold
-and is not a CI number.
+| | Median s | p90 s (nearest rank over three runs) |
+|---|---|---|
+| `tests/run.sh` | 585.9 | 656.9 |
+| Whole `make test-suite` | 640 | 720 |
 
-Per-section median and p90 over the three runs, the 15 slowest of 239. 180 sections
-take under a second. The top five take 64.6% of the section time.
+The step seconds are the job's step start and end times, so they include the
+recipes that follow `tests/run.sh`: 54 to 63 s for the 33 standalone suites. The
+CI whole-job median of 8.1 minutes (p90 18.7) in the operator's review on
+rigforge#624 covers all CI runs of the repository, not these three.
+
+Per-section median and p90 over the three runs, the 15 slowest of 239. 173 sections
+take under a second. The top three take 60% of the section time and the top five 63%.
 
 | Section | Median s | p90 s |
 |---|---|---|
-| black-box: appliance mode (pithead#797 R1) | 264.4 | 264.7 |
-| black box: the msr-apply pre-start step still runs to the end as root | 52.9 | 53.3 |
-| unit: e2e-real watchdog cleanup restores prior service state (#462) | 34.3 | 41.0 |
-| unit: doctor's sister-feed check follows control's api implication (#507) | 9.9 | 10.4 |
-| pool schema fields (#527) | 7.3 | 7.4 |
-| unit: ensure_config_exists interactive first-run | 6.1 | 7.0 |
-| unit: _control_commit — validate, backup, merge, atomic (#236) | 5.9 | 6.0 |
-| unit: sister API config keys (#99) | 5.8 | 6.8 |
-| unit: staged rebuild swaps in and prunes old build archives (#4, #612) | 5.5 | 5.8 |
-| config ownership and setup service transitions (#529) | 4.8 | 4.8 |
-| black-box: tune (iterative hill-climb, multi-knob) (#54) | 4.7 | 5.1 |
-| (preamble) | 4.6 | 5.1 |
-| unit: root-guard refuses root-run units on a tree a non-root user can write (#783) | 4.5 | 4.9 |
-| black-box: tune variance-aware acceptance gate (#63) | 4.5 | 4.7 |
-| unit: _control_commit — masked pool secrets survive a pools edit (#415) | 4.4 | 4.5 |
+| black-box: appliance mode (pithead#797 R1) | 264.3 | 265.6 |
+| black box: the msr-apply pre-start step still runs to the end as root | 54.5 | 60.6 |
+| unit: e2e-real watchdog cleanup restores prior service state (#462) | 33.7 | 43.7 |
+| unit: doctor's sister-feed check follows control's api implication (#507) | 9.9 | 10.2 |
+| pool schema fields (#527) | 7.7 | 9.5 |
+| unit: sister API config keys (#99) | 6.9 | 8.8 |
+| unit: _control_commit — validate, backup, merge, atomic (#236) | 6.5 | 7.6 |
+| unit: ensure_config_exists interactive first-run | 6.4 | 9.4 |
+| black-box: tune variance-aware acceptance gate (#63) | 6.0 | 6.1 |
+| unit: staged rebuild swaps in and prunes old build archives (#4, #612) | 5.9 | 7.8 |
+| config ownership and setup service transitions (#529) | 5.0 | 8.0 |
+| unit: _control_commit — masked pool secrets survive a pools edit (#415) | 5.0 | 6.2 |
+| (preamble) | 4.9 | 6.0 |
+| contract guard: wire-shape fixtures (#351) | 4.8 | 6.0 |
+| unit: root-guard refuses root-run units on a tree a non-root user can write (#783) | 4.6 | 5.5 |
 
 All 239 rows are committed in
-[`suite-profile-baseline.tsv`](suite-profile-baseline.tsv).
+[`suite-profile-baseline.tsv`](suite-profile-baseline.tsv), produced by
+`python3 tests/suite-profile.py --aggregate` over the three job logs.
 
 ### The parse hotspot
 
 `parse_and_print` and `parse_rc` (`tests/run.sh`) run `source "$SCRIPT"` in a
 subshell for every fixture, so `rigforge.sh` is re-read and re-parsed each time.
 `tests/run.sh` has 223 `source "$SCRIPT"` sites. One bare `source rigforge.sh` in a
-fresh `bash` costs 25 ms here (20 starts in 0.50 s). The dynamic number of sources
-per run was not counted. The profile shows that the parse cost alone cannot explain
-the run time: the three slowest sections, none of them parse loops, are 61% of the
-total, and the rest of the unit sections are mostly under a second. Any parse-reuse
-change should be measured against the per-section rows above, not assumed.
+fresh `bash` cost 25 ms on a local Linux host (20 starts in 0.50 s). The dynamic
+number of sources per run was not counted. The profile shows that the parse cost
+alone cannot explain the run time: the three slowest sections, none of them parse
+loops, are 60% of the total, and the rest of the unit sections are mostly under a
+second. Any parse-reuse change should be measured against the per-section rows
+above, not assumed.
 
 ## Inventory
 
@@ -87,46 +103,68 @@ change should be measured against the per-section rows above, not assumed.
 order:
 
 - `section`: a `== ... ==` header in `tests/run.sh`, plus `(preamble)` for what runs
-  before the first header (190 rows).
+  before the first header (190 rows). A header that expands a variable is listed
+  as written, for example `linux $HOST_OS deployment`.
 - `sourced`: a suite sourced into `tests/run.sh`, sharing its pass counter (11).
 - `chained`: a suite `tests/run.sh` runs as a subprocess, including the ones run by
   loops and the Python ones (48).
-- `make`: a suite `make test-suite` runs after `tests/run.sh` (33).
+- `make`: a suite `make test-suite` runs after `tests/run.sh` (34).
 
 Columns: kind, unit, caller, call site (the run.sh section header above the call, or
 the make target), stream passes, standalone passes.
 
-Stream passes are the tick lines `tests/run.sh` printed under the unit in the profiled
-run. Sections and sourced suites partition the stream: the stream carries 2904 ticks,
-the 2858 of `tests/run.sh`'s own counter plus 46 printed by chained suites that use the
-same tick. A sourced suite that prints its own `== ... ==` header gets its own count;
-one that prints none (`tests/test-donation-tor.sh`, `tests/test-randomx-mode.sh`) is
-folded into the section above it and shows `-`. Chained and make rows show `-` in this
-column.
+Stream passes are the tick lines `tests/run.sh` printed for the unit in one run.
+Sections and sourced suites partition the stream: it carries 2904 ticks, the 2858 of
+`tests/run.sh`'s own counter plus 46 printed by chained suites that use the same
+tick. The attribution reads the saved output: a header starts a section or a sourced
+suite, and inside a sourced suite a tick whose text matches an assertion of
+`tests/run.sh` and not of the suite goes back to the section, so assertions that
+`tests/run.sh` makes after a `source` returns are not credited to the file. A
+sourced suite that prints no header of its own is picked up at its first assertion
+(`tests/test-donation-tor.sh`); `tests/test-randomx-mode.sh` prints no tick at all and
+shows `-`. Chained and make rows show `-` in this column.
 
-Standalone passes are the suite's own count when run alone, from its `N passed`,
-`passed=N` or `Ran N tests` line, or else its count of `PASS`, `ok` and tick lines. `-`
-means it needs fixtures `tests/run.sh` builds (PATH stubs, exported functions) or it
-failed on the host that generated the file; `tests/test-release-bundle.sh` needs `zip`.
-The standalone count of a chained suite is not added to the stream count of the section
-it runs in.
+Standalone passes belong to chained and make suites: the suite's own count when run
+alone, from its `N passed`, `passed=N` or `Ran N tests` line, or else its count of
+`PASS`, `ok` and tick lines. The generator runs them with `HOME` and `TMPDIR` in a
+scratch folder. It never runs a sourced suite on its own: those are fragments that
+rely on the variables and temporary folders `tests/run.sh` sets up, and one of them
+writes through an unset variable. `-` means a chained suite needs fixtures
+`tests/run.sh` builds, or a suite failed on the generating host
+(`tests/test-release-bundle.sh` needs `zip`). A chained suite gets the path of
+`rigforge.sh` as its argument only when `tests/run.sh` passes `"$SCRIPT"` to it. The standalone count of a chained suite is not added to the
+stream count of the section it runs in.
 
 Disjoint means no suite file is called twice, which is the check; assertions are
-not compared one by one. `tests/suite-inventory.py --check`
-fails when a suite appears at two call sites, or in both `tests/run.sh` and the
-Makefile `test-suite` recipe. Suites that those suites call in turn (for example
-`tests/test-donation.sh` running `tests/test-e2e-donation.sh`) are not listed.
+not compared one by one. `tests/suite-inventory.py --check` fails when a suite
+appears at two call sites (also two identical lines in one section), when it
+appears in both `tests/run.sh` and the Makefile `test-suite` recipe in any of the
+recognised forms (`bash`, `sh`, `python3`, `source` or `.`, a `$ROOT`, `${ROOT}` or
+repository-relative path, or direct execution), when the recipe does not run
+`tests/run.sh` exactly once, and when a recipe line is not recognised. Suites that
+those suites call in turn (for example `tests/test-donation.sh` running
+`tests/test-e2e-donation.sh`) are not listed.
 
 ### Keeping it true
 
 `tests/test-suite-inventory.sh` runs in `make test-suite`. It fails when
 `tests/run.sh` or the Makefile gains or loses a section header or a suite call that
 `docs/dev/suite-inventory.tsv` does not list, and its cases show each of those
-mutations red. After an intended change, regenerate with:
+mutations red. `tests/test-suite-inventory-generate.sh` covers regeneration on a
+fixture tree: a failed regeneration keeps the committed bytes, a sourced fragment is
+never launched, and each unit gets its own count.
+
+After an intended change, take the output of a finished `tests/run.sh` (a CI log of
+the `Test suite` job works, or `bash tests/run.sh`, which takes about ten minutes) and regenerate:
 
 ```sh
-RIGFORGE_SUITE_PROFILE=1 make test-suite 2>profile.err >/dev/null
-python3 tests/suite-inventory.py --generate profile.err
+log=$(mktemp)
+bash tests/run.sh >"$log" 2>/dev/null
+python3 tests/suite-inventory.py --generate "$log"
+rm -f "$log"
 ```
 
-The generator runs every standalone suite once, which takes a few minutes.
+The generator builds the new file next to the old one, runs the selftest against it,
+checks it with `--check`, records the selftest's own count and only then replaces
+the committed file; any failure leaves the old file as it was. It runs every
+chained and make suite once, which takes a few minutes.
