@@ -7,9 +7,13 @@ import sys
 
 ROOT = os.environ.get("SUITE_INVENTORY_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INVENTORY = os.path.join(ROOT, "docs", "dev", "suite-inventory.tsv")
-HEADER = re.compile(r'^\s*echo "== (.*) =="\s*$')
+HEADER = re.compile(r"""^\s*(?:echo|printf)\s+(?:-\w+\s+)?["']== (.*) ==(?:\\n)?["'](?:\s*>.*)?$""")
 FOR_LOOP = re.compile(r"^\s*for (\w+) in (.*?); do\b")
-REFERENCE = re.compile(r"(?:bash|python3|source)\s+\"?\$ROOT/tests/(?:([A-Za-z0-9_.-]+\.(?:sh|py))|test-(\$\w+)\.sh)")
+INVOKE = r"(?:(?:^|[;&|(]|\s)(?:bash|sh|python3?|source|\.)(?:\s+-[\w-]+)*\s+|(?:^\s*|[;&|(]\s*))"
+ROOT_DIR = r"\"?\$\{?ROOT\}?\"?/tests/"
+REFERENCE = re.compile(INVOKE + ROOT_DIR + r"(?:([A-Za-z0-9_.-]+\.(?:sh|py))|test-(\$\w+)\.sh)")
+PROFILE_PREFIX = "$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )"
+MAKE_COMMAND = re.compile(r"^\t(?:\w+=\S+\s+)*(?:bash|python3)\s+(?:\S+\s+)*?tests/([A-Za-z0-9_.-]+\.(?:sh|py))\s*$")
 PASS_SUMMARIES = (
     re.compile(r"(\d+) passed"),
     re.compile(r"passed=(\d+)"),
@@ -36,6 +40,8 @@ def run_sh_units():
     units = [("section", site, "run.sh", site)]
     loops = {}
     for line in read("tests/run.sh"):
+        if line.lstrip().startswith("#"):
+            continue
         header = HEADER.match(line)
         if header:
             site = header.group(1)
@@ -58,7 +64,7 @@ def run_sh_units():
                     name = "tests/" + name
                 if name == "tests/run.sh":
                     continue
-                kind = "sourced" if re.search(r"(?:source|\.)\s+\"?\$ROOT/" + re.escape(name), line) else "chained"
+                kind = "sourced" if re.search(r"(?:source|\.)\s+" + ROOT_DIR + re.escape(name[len("tests/"):]), line) else "chained"
                 row = (kind, name, "run.sh", site)
                 if row not in units:
                     units.append(row)
@@ -75,8 +81,10 @@ def make_units():
         if in_target:
             if not line.startswith("\t"):
                 break
-            match = re.search(r"tests/([A-Za-z0-9_.-]+\.(?:sh|py))", line)
-            if match and match.group(1) != "run.sh":
+            match = MAKE_COMMAND.match(line.replace(PROFILE_PREFIX, ""))
+            if match is None:
+                raise SystemExit("suite-inventory: unrecognised test-suite recipe line: %s" % line.strip())
+            if match.group(1) != "run.sh":
                 units.append(("make", "tests/" + match.group(1), "Makefile", "test-suite"))
     return units
 

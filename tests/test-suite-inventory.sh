@@ -67,4 +67,30 @@ sed 's|^\tbash tests/test-doctor-json.sh$|&\n\tbash tests/test-new-make-suite.sh
 cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
 expect_red 'a suite added to make test-suite is refused' 'test-new-make-suite.sh'
 
+fresh_tree
+printf '. "${ROOT}/tests/test-new-dot.sh"\n' >>"$WORK/tree/tests/run.sh"
+expect_red 'a dot-sourced suite with a braced ROOT is refused' 'test-new-dot.sh'
+
+fresh_tree
+printf 'bash -x "$ROOT"/tests/test-new-flag.sh\n' >>"$WORK/tree/tests/run.sh"
+expect_red 'a suite run with a shell flag is refused' 'test-new-flag.sh'
+
+fresh_tree
+printf '"$ROOT/tests/test-new-direct.sh"\n' >>"$WORK/tree/tests/run.sh"
+expect_red 'a suite executed directly is refused' 'test-new-direct.sh'
+
+fresh_tree
+printf "printf '== a printed header ==\\\\n' >&2\n" >>"$WORK/tree/tests/run.sh"
+expect_red 'a printf section header is refused' 'a printed header'
+
+fresh_tree
+printf '# bash "$ROOT/tests/test-commented.sh"\n' >>"$WORK/tree/tests/run.sh"
+check_tree >/dev/null || fail "a commented-out call was counted"
+printf 'PASS: a commented-out call is ignored\n'
+
+fresh_tree
+sed 's|^\tbash tests/test-doctor-json.sh$|&\n\t$(MAKE) other-target|' "$WORK/tree/Makefile" >"$WORK/Makefile.new"
+cp "$WORK/Makefile.new" "$WORK/tree/Makefile"
+expect_red 'an unrecognised test-suite recipe line is refused' 'unrecognised test-suite recipe line'
+
 printf 'suite inventory selftest: all checks passed\n'

@@ -12,7 +12,7 @@ or double-run assertions without anyone noticing. This page is the measured
 RIGFORGE_SUITE_PROFILE=1 make test-suite
 ```
 
-With the variable set, the Makefile runs `tests/run.sh` through
+With the variable set to any non-empty value (leave it unset to turn it off), the Makefile runs `tests/run.sh` through
 `tests/suite-profile.py`. Without it, the recipe is the same `bash tests/run.sh`
 as before. The wrapper passes the suite's stdout through unchanged and writes one
 `suite-profile:` line per `== ... ==` section to stderr (seconds, tick lines
@@ -31,8 +31,8 @@ rows of their own.
 Three consecutive runs of `bash tests/run.sh` under the wrapper, with
 `RIGFORGE_TEST_OVERRIDES=1` as the Makefile sets it, on a Linux x86_64 host
 (Ubuntu 26.04, 8 cores). This is the same OS family as the `ubuntu-24.04` CI runner
-but not the runner itself; CI reports a whole-job median of 8.1 minutes (p90 18.7)
-on its own hardware. All three runs ended with `2858 passed, 0 failed` and the same
+but not the runner itself; the operator's review on rigforge#624 reports a CI whole-job median of
+8.1 minutes (p90 18.7) on its own hardware. All three runs ended with `2858 passed, 0 failed` and the same
 239 runtime sections.
 
 | Run | Whole-suite seconds |
@@ -67,8 +67,8 @@ take under a second. The top five take 64.6% of the section time.
 | black-box: tune variance-aware acceptance gate (#63) | 4.5 | 4.7 |
 | unit: _control_commit — masked pool secrets survive a pools edit (#415) | 4.4 | 4.5 |
 
-The full per-section rows come from the same command; re-measure rather than copy
-this table when comparing.
+All 239 rows are committed in
+[`suite-profile-baseline.tsv`](suite-profile-baseline.tsv).
 
 ### The parse hotspot
 
@@ -91,7 +91,7 @@ order:
 - `sourced`: a suite sourced into `tests/run.sh`, sharing its pass counter (11).
 - `chained`: a suite `tests/run.sh` runs as a subprocess, including the ones run by
   loops and the Python ones (48).
-- `make`: a suite `make test-suite` runs after `tests/run.sh` (34).
+- `make`: a suite `make test-suite` runs after `tests/run.sh` (33).
 
 Columns: kind, unit, caller, call site (the run.sh section header above the call, or
 the make target), stream passes, standalone passes.
@@ -111,7 +111,8 @@ failed on the host that generated the file; `tests/test-release-bundle.sh` needs
 The standalone count of a chained suite is not added to the stream count of the section
 it runs in.
 
-Disjoint means no suite file is called twice. `tests/suite-inventory.py --check`
+Disjoint means no suite file is called twice, which is the check; assertions are
+not compared one by one. `tests/suite-inventory.py --check`
 fails when a suite appears at two call sites, or in both `tests/run.sh` and the
 Makefile `test-suite` recipe. Suites that those suites call in turn (for example
 `tests/test-donation.sh` running `tests/test-e2e-donation.sh`) are not listed.

@@ -250,7 +250,6 @@ sourced	tests/daemon-pools.sh	run.sh	contract guard: wire-shape fixtures (#351)	
 chained	tests/test-l3-units.sh	run.sh	contract guard: wire-shape fixtures (#351)	-	10
 section	tree hygiene: the suite writes nothing into the tracked tree (#418)	run.sh	tree hygiene: the suite writes nothing into the tracked tree (#418)	2	-
 chained	tests/docs-replay-commands.sh	run.sh	tree hygiene: the suite writes nothing into the tracked tree (#418)	-	-
-make	tests/suite-profile.py	Makefile	test-suite	-	-
 make	tests/test-doctor-json.sh	Makefile	test-suite	-	51
 make	tests/test-contract-credentials.sh	Makefile	test-suite	-	1
 make	tests/test-access-token-readiness.sh	Makefile	test-suite	-	9
