@@ -29,7 +29,7 @@ PASS_SUMMARIES = (
 PASS_LINE = re.compile(r"✓|\bPASS\b|^\s*ok[ :]", re.M)
 ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
 LOG_PREFIX = re.compile(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ")
-MESSAGE_CALL = re.compile(r"""\b\w*(?:assert\w*|ok)\s+(["'])((?:\\.|(?!\1).)*)\1""")
+MESSAGE_CALL = re.compile(r"""\b(?:\w+_)?(?:assert\w*|ok)\s+(?:"((?:\\.|[^"\\])*)"|'([^']*)')""")
 EXPANSION = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_0-9@*#?]+")
 LOOP_ALIAS = {"_f": "_sh"}
 SCRIPT_ARGUMENT = set()
@@ -124,7 +124,7 @@ def file_messages(path):
         if line.lstrip().startswith("#"):
             continue
         for match in MESSAGE_CALL.finditer(line):
-            pattern = skeleton(match.group(2))
+            pattern = skeleton(match.group(1) if match.group(1) is not None else match.group(2))
             if pattern is not None:
                 found.append(pattern)
     return found
