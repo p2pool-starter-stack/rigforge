@@ -48,13 +48,14 @@ You don't need to install build dependencies yourself. RigForge installs the too
 | First run | `sudo rigforge setup` | `sudo "$(command -v rigforge)" setup` | `sudo ./rigforge.sh` |
 | Upgrade | `sudo apt update && sudo apt upgrade rigforge` | `brew update && brew upgrade rigforge` | `git fetch --tags && git checkout vX.Y.Z`, then `sudo ./rigforge.sh upgrade` |
 | Hold | `sudo apt-mark hold rigforge` (undo: `unhold`) | `brew pin rigforge` (undo: `unpin`) | stay on your tag |
-| Remove | `sudo apt remove rigforge` | `brew uninstall rigforge` | `sudo ./rigforge.sh uninstall`, then delete the directory |
-| Purge | `sudo apt purge rigforge` | `brew uninstall rigforge`, then `brew untap p2pool-starter-stack/rigforge` | the same as remove, plus delete `config.json` |
+| Remove | `sudo apt remove rigforge` | `brew uninstall rigforge` | `sudo ./rigforge.sh uninstall` |
+| Purge | `sudo apt purge rigforge` | remove, then `brew untap p2pool-starter-stack/rigforge` and `rm -rf "$(brew --prefix)/var/rigforge"` | remove, then delete the directory, which takes `config.json` with it |
 
 What each remove keeps: `apt remove` stops and disables the units `setup` rendered for the package and
 keeps `/var/lib/rigforge` (config and state). `apt purge` deletes that directory too, including
-`config.json`. `brew uninstall` deletes the installed tree, and `config.json` lives in it, so run
-`rigforge backup` first. `rigforge uninstall` on a git or tarball tree keeps `config.json`.
+`config.json`. `brew uninstall` removes the code and keeps `config.json`, backups and data in
+`$(brew --prefix)/var/rigforge`. `rigforge uninstall` on a git or tarball tree removes the service and
+the system changes and keeps `config.json`.
 
 **Purge never reverts system tuning.** `apt purge` leaves GRUB, HugePages, MSR, fstab, limits and sysctl
 exactly as `setup` left them; only `sudo rigforge uninstall` undoes them, so run it before the purge.
@@ -111,11 +112,11 @@ brew install p2pool-starter-stack/rigforge/rigforge
 
 **Installing is inert, and a first install does nothing until you run `rigforge setup`.** It puts a
 `rigforge` command on your `PATH` (with `bash`, `jq` and `flock`) and changes nothing else. Setup stays
-explicit: copy `config.minimal.json` to `config.json` in the installed tree, then run
-`sudo "$(command -v rigforge)" setup` (the full path, because sudo's `secure_path` may not include the
-Homebrew prefix). There is no service block, and `brew upgrade rigforge` never restarts a running miner.
-`config.json` lives in the installed tree, which an upgrade replaces, so run `rigforge backup` before and
-`rigforge restore` after. Brew cannot do the root tuning (GRUB, HugePages, MSR): on Linux, that is
+explicit: copy `config.minimal.json` to `$(brew --prefix)/var/rigforge/config.json` (the formula's
+caveats print the exact commands), then run `sudo "$(command -v rigforge)" setup` (the full path, because
+sudo's `secure_path` may not include the Homebrew prefix). There is no service block, and
+`brew upgrade rigforge` never restarts a running miner. `config.json`, backups and data live in
+`$(brew --prefix)/var/rigforge` and survive an upgrade, which replaces only the code. Brew cannot do the root tuning (GRUB, HugePages, MSR): on Linux, that is
 `rigforge setup`'s job, and Linuxbrew's user-owned prefix is not a safe place for code that root-run units
 execute, so prefer the apt or git route on a Linux rig.
 

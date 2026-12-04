@@ -197,9 +197,10 @@ Pushing the tag triggers the release pipeline
   files are excluded),
 - generates `SHA256SUMS` for every release asset — both archives and each attached binary —
   (`scripts/build-release-bundle.sh`),
-- builds `rigforge_X.Y.Z_all.deb` from that tarball (`scripts/build-deb.sh`, whose package version must
-  equal `VERSION`, and fails otherwise), renders `rigforge.rb` for the Homebrew formula, and adds the
-  `.deb` line to `SHA256SUMS`,
+- renders `rigforge.rb` for the Homebrew formula (`scripts/build-homebrew-formula.sh`), builds
+  `rigforge_X.Y.Z_all.deb` from the tarball (`scripts/build-deb.sh`, which fails when its package version
+  differs from `VERSION`; `tests/test-build-deb.sh` checks the built control file), and adds the `.deb`
+  line to `SHA256SUMS`,
 - pulls that version's section from [`CHANGELOG.md`](./CHANGELOG.md) as the release notes,
 - creates the GitHub Release as a draft. Review the generated notes and bundles, then click
   Publish (pre-1.0 `0.x` tags are marked pre-release; `1.0.0`+ are full releases).
