@@ -644,6 +644,43 @@
         "1": "fail"
       },
       "needs": []
+    },
+    {
+      "name": "suite-inventory",
+      "file": "tests/test-suite-inventory.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-profile",
+      "file": "tests/test-suite-profile.sh",
+      "phases": [],
+      "timeout_seconds": 60,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-profile-wrapper",
+      "file": "tests/suite-profile.py",
+      "phases": [],
+      "timeout_seconds": 3600,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail",
+        "2": "usage"
+      },
+      "needs": []
     }
   ]
 }

@@ -276,7 +276,7 @@ make	tests/test-revision-key.sh	Makefile	test-suite	-	0
 make	tests/test-state-lib.sh	Makefile	test-suite	-	0
 make	tests/test-homebrew-formula.sh	Makefile	test-suite	-	6
 make	tests/test-e2e-gate.sh	Makefile	test-suite	-	44
-make	tests/manifest-selftest.sh	Makefile	test-suite	-	-
+make	tests/manifest-selftest.sh	Makefile	test-suite	-	8
 make	tests/test-release-bundle.sh	Makefile	test-suite	-	-
 make	tests/test-env-override-gate.sh	Makefile	test-suite	-	0
 make	tests/test-server-deadline.py	Makefile	test-suite	-	0
