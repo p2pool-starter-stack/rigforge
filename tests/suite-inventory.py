@@ -26,9 +26,9 @@ REFERENCE = re.compile(
 )
 SOURCE_WORD = r"(?:source|\.)\s+"
 PROFILE_PREFIX = "$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )"
-MAKE_COMMAND = re.compile(r"^\t(?:[A-Za-z_]\w*=[\w./:-]*\s+)*(?:bash|python3)\s+(?:-[A-Za-z]+\s+)*tests/([A-Za-z0-9_.-]+\.(?:sh|py))\s*$")
+MAKE_COMMAND = re.compile(r"^\t(?:(?:PYTHON[A-Z_]*|LC_[A-Z]+|LANG|TZ)=[\w./:-]*\s+)*(?:bash|python3)\s+(?:-[A-Za-z]+\s+)*tests/([A-Za-z0-9_.-]+\.(?:sh|py))\s*$")
 CONDITIONAL = re.compile(r"^\s*(?:ifeq|ifneq|ifdef|ifndef|else|endif)\b")
-DRY_RUN_CLEARED = ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "RIGFORGE_SUITE_PROFILE")
+DRY_RUN_CLEARED = ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "MAKEFILES", "RIGFORGE_SUITE_PROFILE")
 LOOP_ALIAS = {"_f": "_sh"}
 ARGUMENTS = {}
 REDIRECTION = re.compile(r"\s\d*[<>]+&?\S*")
@@ -105,7 +105,9 @@ def make_units():
     units = []
     runners = 0
     commands = []
+    profiled = []
     in_target = False
+    conditional = None
     for line in read("Makefile"):
         if line.startswith("test-suite:"):
             in_target = True
@@ -114,24 +116,32 @@ def make_units():
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
             if CONDITIONAL.match(line):
-                raise SystemExit("suite-inventory: unrecognised test-suite recipe line: %s" % line.strip())
+                conditional = conditional or line.strip()
+                continue
             if not line.startswith("\t"):
                 break
+            if conditional:
+                raise SystemExit("suite-inventory: unrecognised test-suite recipe line: %s" % conditional)
+            wrapper = ""
             if line.startswith("\t" + PROFILE_PREFIX):
                 line = "\t" + line[len(PROFILE_PREFIX) + 1 :]
+                wrapper = "python3 tests/suite-profile.py -- "
             match = MAKE_COMMAND.match(line)
             if match is None:
                 raise SystemExit("suite-inventory: unrecognised test-suite recipe line: %s" % line.strip())
             commands.append(line.strip())
+            profiled.append(wrapper + line.strip())
             if match.group(1) == "run.sh":
                 runners += 1
             else:
                 units.append(("make", "tests/" + match.group(1), "Makefile", "test-suite"))
-    return units, runners, commands
+    return units, runners, commands, profiled
 
 
-def dry_run():
+def dry_run(profile):
     env = {k: v for k, v in os.environ.items() if k not in DRY_RUN_CLEARED}
+    if profile:
+        env["RIGFORGE_SUITE_PROFILE"] = "1"
     try:
         result = subprocess.run(
             ["make", "--no-print-directory", "-n", "-C", ROOT, "test-suite"],
@@ -212,18 +222,20 @@ def committed(path=None):
 def check(path=None):
     units = scan()
     problems = []
-    _, runners, commands = make_units()
+    _, runners, commands, profiled = make_units()
     if runners != 1:
         problems.append("the test-suite recipe runs tests/run.sh %d times; it must run once" % runners)
-    ran, error = dry_run()
-    if ran is None:
-        problems.append("make -n test-suite failed: %s" % error)
-    elif ran != commands:
-        extra = [c for c in ran if c not in commands]
-        problems.append(
-            "make -n test-suite runs %d commands, the test-suite recipe lists %d%s"
-            % (len(ran), len(commands), "; not in the recipe: %s" % extra[0] if extra else "")
-        )
+    for profile, expected in ((False, commands), (True, profiled)):
+        ran, error = dry_run(profile)
+        label = "RIGFORGE_SUITE_PROFILE=1 make -n test-suite" if profile else "make -n test-suite"
+        if ran is None:
+            problems.append("%s failed: %s" % (label, error))
+        elif ran != expected:
+            extra = [c for c in ran if c not in expected]
+            problems.append(
+                "%s runs %d commands, the test-suite recipe lists %d%s"
+                % (label, len(ran), len(expected), "; not in the recipe: %s" % extra[0] if extra else "")
+            )
     run_files = {u[1] for u in units if u[0] in ("sourced", "chained")}
     make_files = {u[1] for u in units if u[0] == "make"}
     for name in sorted(run_files & make_files):

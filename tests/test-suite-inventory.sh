@@ -18,6 +18,9 @@ fresh_tree() {
     rm "$WORK/tree/tests/run.sh"
     cp "$ROOT/tests/run.sh" "$WORK/tree/tests/run.sh"
     cp "$ROOT/Makefile" "$WORK/tree/Makefile"
+    for entry in "$ROOT"/*; do
+        [ -e "$WORK/tree/$(basename "$entry")" ] || ln -s "$entry" "$WORK/tree/$(basename "$entry")"
+    done
     cp "${SUITE_INVENTORY_FILE:-$ROOT/docs/dev/suite-inventory.tsv}" "$WORK/tree/docs/dev/suite-inventory.tsv"
 }
 
@@ -47,9 +50,14 @@ expect_red() {
     printf 'PASS: %s\n' "$name"
 }
 
+env SUITE_INVENTORY_ROOT="$ROOT" python3 -I -B "$INV" --check >/dev/null 2>&1 ||
+    fail "the committed inventory does not match this checkout: $(env SUITE_INVENTORY_ROOT="$ROOT" python3 -I -B "$INV" --check 2>&1)"
+printf 'PASS: the committed inventory matches the run.sh and Makefile calls of this checkout\n'
+
 fresh_tree
-check_tree >/dev/null || fail "the committed inventory does not match run.sh and the Makefile: $(check_tree)"
-printf 'PASS: the committed inventory matches the run.sh and Makefile calls\n'
+MAKEFLAGS=' -j2 -- RIGFORGE_SUITE_PROFILE=1' MAKELEVEL=1 RIGFORGE_SUITE_PROFILE=1 check_tree >/dev/null ||
+    fail "settings inherited from an outer make broke the check: $(MAKEFLAGS=' -j2 -- RIGFORGE_SUITE_PROFILE=1' MAKELEVEL=1 check_tree)"
+printf 'PASS: settings inherited from an outer make do not change the check\n'
 
 fresh_tree
 printf 'echo "== unit: a section nobody inventoried =="\n' >>"$WORK/tree/tests/run.sh"
@@ -160,5 +168,24 @@ expect_red 'a prerequisite that runs another suite is refused' 'not in the recip
 fresh_tree
 printf '\ntest-suite:\n\tbash tests/test-new.sh\n' >>"$WORK/tree/Makefile"
 expect_red 'a second test-suite rule that overrides the recipe is refused' 'not in the recipe: bash tests/test-new.sh'
+
+fresh_tree
+replace_line "$WORK/tree/Makefile" "$(grep '^test-suite:' "$WORK/tree/Makefile")" 'test-suite: warm-up'
+printf '\nwarm-up:\n\tbash tests/run.sh\n' >>"$WORK/tree/Makefile"
+expect_red 'a prerequisite that runs tests/run.sh a second time is refused' 'suite-inventory: make -n test-suite runs 36 commands, the test-suite recipe lists 35'
+
+fresh_tree
+replace_line "$WORK/tree/Makefile" "$(grep '^test-suite:' "$WORK/tree/Makefile")" 'test-suite: $(if $(RIGFORGE_SUITE_PROFILE),profile-extra)'
+printf '\nprofile-extra:\n\tbash tests/test-new.sh\n' >>"$WORK/tree/Makefile"
+expect_red 'a prerequisite only the profiled run takes is refused' 'RIGFORGE_SUITE_PROFILE=1 make -n test-suite runs'
+
+fresh_tree
+replace_line "$WORK/tree/Makefile" "$DOCTOR_LINE" $'\tBASH_ENV=tests/test-new.sh bash tests/test-doctor-json.sh'
+expect_red 'a BASH_ENV setting on a recipe line is refused' 'unrecognised test-suite recipe line'
+
+fresh_tree
+insert_after "$WORK/tree/Makefile" "$LAST_LINE" $'\nifeq ($(OS),Darwin)\nmacos-note:\n\t@echo macOS\nendif'
+check_tree >/dev/null || fail "a conditional around another target after the recipe was refused: $(check_tree)"
+printf 'PASS: a conditional around another target after the recipe is accepted\n'
 
 printf 'suite inventory selftest: all checks passed\n'

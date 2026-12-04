@@ -169,16 +169,22 @@ recognised forms (`bash`, `sh`, `python3`, `source` or `.`, a `$ROOT`, `${ROOT}`
 a quoted or unquoted repository-relative path, or direct execution), when the recipe
 does not run `tests/run.sh` exactly once, and when a recipe line is not recognised.
 
-A recognised recipe line is one command: optional `NAME=value` settings with plain
-values, `bash` or `python3`, optional single-letter flags, and one `tests/` file,
-nothing after it. A second command on the same line (`&&`, `;`, a command
-substitution) and a make conditional (`ifdef`, `ifeq`, `else`, `endif` and the
-like) inside the recipe are refused as unrecognised. Blank and comment lines inside
-the recipe are skipped, as `make` skips them. The check then runs
-`make -n test-suite` with every inherited `MAKEFLAGS` setting and
-`RIGFORGE_SUITE_PROFILE` cleared and requires exactly the recipe lines it read, in
-order, so a prerequisite target or a second `test-suite` rule that overrides the
-recipe cannot add or replace a suite unseen. Suites that those suites call in turn
+A recognised recipe line is one command: optional `PYTHON*`, `LC_*`, `LANG` or `TZ`
+settings with plain values, `bash` or `python3`, optional single-letter flags, and one
+`tests/` file, nothing after it. A second command on the same line (`&&`, `;`, a
+command substitution), any other setting such as `BASH_ENV`, and a make conditional
+(`ifdef`, `ifeq`, `else`, `endif` and the like) that wraps a recipe line are refused
+as unrecognised; a conditional below the recipe that wraps another target is not.
+Blank and comment lines inside the recipe are skipped, as `make` skips them. The
+check then runs `make -n test-suite` on the checkout, once with
+`RIGFORGE_SUITE_PROFILE` unset and once set to 1 as CI runs it, with every
+`MAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` setting inherited from an outer `make`
+cleared, and requires exactly the recipe lines it read, in order (the profiled run
+with `tests/run.sh` behind the wrapper), so a prerequisite target, one taken only by
+the profiled run, or a second `test-suite` rule that overrides the recipe cannot add,
+repeat or replace a suite unseen. The selftest runs this check on the checkout
+itself and its mutations on a copy that links every other top-level file, so an
+included makefile is read in both. Suites that those suites call in turn
 (for example `tests/test-donation.sh` running `tests/test-e2e-donation.sh`) are not
 listed.
 
