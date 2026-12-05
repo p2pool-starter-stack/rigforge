@@ -28,6 +28,7 @@ SOURCE_WORD = r"(?:source|\.)\s+"
 PROFILE_PREFIX = "$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )"
 MAKE_COMMAND = re.compile(r"^\t(?:(?:PYTHON[A-Z_]*|LC_[A-Z]+|LANG|TZ)=[\w./:-]*\s+)*(?:bash|python3)\s+(?:-[A-Za-z]+\s+)*tests/([A-Za-z0-9_.-]+\.(?:sh|py))\s*$")
 CONDITIONAL = re.compile(r"^\s*(?:ifeq|ifneq|ifdef|ifndef|else|endif)\b")
+RULE = re.compile(r"^([^\t#:=][^:=#]*?)\s*::?(?!=)(.*)$")
 DRY_RUN_CLEARED = ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "MAKEFILES", "RIGFORGE_SUITE_PROFILE")
 LOOP_ALIAS = {"_f": "_sh"}
 ARGUMENTS = {}
@@ -138,6 +139,20 @@ def make_units():
     return units, runners, commands, profiled
 
 
+def rule_problems():
+    rules = []
+    for line in read("Makefile"):
+        match = RULE.match(line)
+        if match and "test-suite" in match.group(1).split():
+            rules.append((match.group(1).strip(), match.group(2).split("#", 1)[0].strip(), line.strip()))
+    if len(rules) != 1:
+        return ["the Makefile has %d rules for test-suite; it must have one" % len(rules)]
+    targets, prerequisites, line = rules[0]
+    if targets != "test-suite" or prerequisites:
+        return ["the test-suite rule [%s] has other targets or prerequisites; a suite must be a recipe line" % line]
+    return []
+
+
 def dry_run(profile):
     env = {k: v for k, v in os.environ.items() if k not in DRY_RUN_CLEARED}
     if profile:
@@ -222,6 +237,7 @@ def committed(path=None):
 def check(path=None):
     units = scan()
     problems = []
+    problems.extend(rule_problems())
     _, runners, commands, profiled = make_units()
     if runners != 1:
         problems.append("the test-suite recipe runs tests/run.sh %d times; it must run once" % runners)

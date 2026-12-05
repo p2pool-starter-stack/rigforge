@@ -176,15 +176,22 @@ command substitution), any other setting such as `BASH_ENV`, and a make conditio
 (`ifdef`, `ifeq`, `else`, `endif` and the like) that wraps a recipe line are refused
 as unrecognised; a conditional below the recipe that wraps another target is not.
 Blank and comment lines inside the recipe are skipped, as `make` skips them. The
-check then runs `make -n test-suite` on the checkout, once with
+Makefile must hold exactly one rule that names `test-suite` as a target, with no
+other target and no prerequisite on that line, so a prerequisite gated on a make
+variable (`ifdef EXTRA` around a second `test-suite:` line, or
+`test-suite: $(EXTRA_SUITES)`), which a dry run with that variable unset would not
+show, is refused. The check then runs `make -n test-suite` on the checkout, once with
 `RIGFORGE_SUITE_PROFILE` unset and once set to 1 as CI runs it, with every
 `MAKEFLAGS`, `MAKELEVEL` and `MAKEFILES` setting inherited from an outer `make`
 cleared, and requires exactly the recipe lines it read, in order (the profiled run
 with `tests/run.sh` behind the wrapper), so a prerequisite target, one taken only by
 the profiled run, or a second `test-suite` rule that overrides the recipe cannot add,
-repeat or replace a suite unseen. The selftest runs this check on the checkout
-itself and its mutations on a copy that links every other top-level file, so an
-included makefile is read in both. Suites that those suites call in turn
+repeat or replace a suite unseen. A rule in an included makefile, or under a target
+name built from a variable, is seen by that dry run only, and the dry run clears
+inherited settings: a prerequisite gated on a make variable there is outside the
+check. The selftest runs this check on the checkout itself and its mutations on a
+copy that links every other top-level file, so an included makefile is read in
+both. Suites that those suites call in turn
 (for example `tests/test-donation.sh` running `tests/test-e2e-donation.sh`) are not
 listed.
 
@@ -193,7 +200,10 @@ listed.
 `tests/test-suite-inventory.sh` runs in `make test-suite`. It fails when
 `tests/run.sh` or the Makefile gains or loses a section header or a suite call that
 `docs/dev/suite-inventory.tsv` does not list, and its cases show each of those
-mutations red. `tests/test-suite-inventory-generate.sh` covers regeneration on a
+mutations red. It takes the recipe lines, the `tests/run.sh` line, a sourced suite
+and a section header it mutates from the checkout rather than from constants, so
+adding or removing a suite together with its inventory row keeps it green; one case
+appends a suite with its row and expects a pass. `tests/test-suite-inventory-generate.sh` covers regeneration on a
 fixture tree: a missing, failed or partial output keeps the committed bytes, a
 sourced fragment is never launched, a measured suite writes neither the caller's
 state folder nor the checkout, a timed-out suite's background child is killed, and
