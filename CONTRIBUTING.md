@@ -91,6 +91,8 @@ to stdout, and a contributor deliberately redirects and reviews it.
 
 `tests/manifest.json` lists every suite the Makefile or a workflow runs, with its `file`, `phases`, `all_runs`, `timeout_seconds`, `inputs`, `exit_codes` and `needs`. Phases exist only for harnesses that dispatch on their first argument (`tests/e2e-real.sh`, `tests/e2e-pithead.sh`, `tests/e2e/linux.sh`); every other suite runs whole and has an empty list. `all_runs` is the subset the `all` phase runs. `needs` draws on `needs_vm`, `needs_hardware`, `needs_docker`, `needs_root` and `needs_macos`. The manifest names no CI system, host or status context. `tests/manifest-selftest.sh` runs in `make test-suite` and fails when the phases, `all_runs` or documented inputs drift from the harnesses, or when the Makefile or a workflow runs a `tests/` script that has no suite, so update the manifest in the same change that adds a suite, phase or input. A documented input is any `E2E_*` name in a harness's leading comment block, or any `NAME=` there that the harness does not set itself.
 
+The borrowing `tier4-e2e` run reaches public GitHub over port 443 outside Tor from the rig: the upgrade phase's `git fetch --tags origin` and the xmrig source clone that `rigforge upgrade` performs. The bench-ci egress recorder classes that as `github-fetch`. The head commit that bench-ci collects on carries `Bench-CI-Egress: tier4-e2e github-fetch <reason>` so the run reports no egress row; keep that trailer on the tested head, because bench-ci reads only the commit message of the head it tests.
+
 ### Config & docs linting
 
 The YAML, workflow, Markdown, and link checks gate in CI and have matching Make targets for local runs:
