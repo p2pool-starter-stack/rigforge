@@ -222,7 +222,7 @@ line byte-identical to the fresh baseline, hugetlbfs mounted at runtime and mini
 at donation zero. A stopped or unreachable guest after reboot is a platform failure
 (exit 2), never an autostart failure. Other failed assertions exit 1. The
 controller emits only fixed progress messages; raw guest output stays out of public
-evidence. A failed guest step adds only the last three `e2e-docs-guest: ` lines
+evidence. A failed guest step adds only the last three lines starting `e2e-docs-guest:`
 the verifier printed (its assertion messages, or the line of a failing command),
 cut to 200 characters each with everything but letters, digits, spaces and
 `._:'()/=,-` replaced by `?`, so a red row names the failing assertion without
