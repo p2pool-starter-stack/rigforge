@@ -83,6 +83,10 @@ chmod +x rigforge.sh
 
 <!-- docs-replay:clone:end -->
 
+Clone into a normal directory such as your home. The miner's unit sets `PrivateTmp=true`, which
+hides `/tmp` and `/var/tmp` from the service, so a checkout under either path leaves
+`xmrig.service` unable to start (systemd reports `226/NAMESPACE`).
+
 Want to see exactly what setup would do to this machine before handing it root? The dry run
 prints a numbered plan (missing packages, the GRUB diff, HugePages count, units) and changes
 nothing — it doesn't even need sudo:

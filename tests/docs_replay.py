@@ -142,8 +142,8 @@ def replay(root, guest, config):
         raise PlatformError("disposable guest is not running")
     if ElementTree.fromstring(guest.virsh("dumpxml", guest.domain)).get("type") != "kvm":
         raise PlatformError("docs replay requires a KVM guest")
-    work = guest.run("umask 022; mktemp -d /var/tmp/rigforge-docs.XXXXXX\n").strip()
-    if not re.fullmatch(r"/var/tmp/rigforge-docs\.[A-Za-z0-9]+", work):
+    work = guest.run("umask 022; mktemp -d /opt/rigforge-docs.XXXXXX\n").strip()
+    if not re.fullmatch(r"/opt/rigforge-docs\.[A-Za-z0-9]+", work):
         raise ReplayError("invalid guest scratch directory")
     quoted = shlex.quote(work)
     clone = f"{quoted}/rigforge"
