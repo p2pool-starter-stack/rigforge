@@ -55,7 +55,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1" = -p ]; then echo systemd; fi' >"
 printf '%s\n' '#!/usr/bin/env bash' \
     'case "$1" in' \
     'is-system-running) exit 0 ;;' \
-    'list-unit-files|list-units) [ "${FAKE_SYSTEMCTL_FAIL:-0}" = 1 ] && exit 2; [ "${FAKE_UNITS:-}" = present ] && echo "xmrig.service enabled"; exit 0 ;;' \
+    'list-unit-files|list-units) [ "${FAKE_SYSTEMCTL_FAIL:-0}" = 1 ] && exit 2; [ -n "${FAKE_UNITS_LIST:-}" ] && printf "%b" "$FAKE_UNITS_LIST"; [ "${FAKE_UNITS:-}" = present ] && echo "xmrig.service enabled"; exit 0 ;;' \
     'is-enabled) [ "${FAKE_INSTALLED:-0}" = 1 ] ;;' \
     'is-active) [ "${FAKE_INSTALLED:-0}" = 1 ] && [ "${FAKE_INACTIVE:-0}" != 1 ] ;;' \
     'show) [ "${FAKE_SHOW_FAIL:-0}" = 1 ] && exit 1; if [ -n "${FAKE_XMRIG_SHOW:-}" ]; then printf "%b" "$FAKE_XMRIG_SHOW"; else printf "%s\n" "${FAKE_FRAGMENT:-/etc/systemd/system/xmrig.service}"; fi ;;' \
@@ -220,6 +220,13 @@ removed_rc=$?
 assert_rc "guest verifier fails when uninstall leaves the nft table" "$removed_rc" 1
 assert_contains "leftover nft negative control names the residue" "$removed_err" "inet rigforge nft table remains"
 rm "$T586/nft-present"
+units_out="$(CASE_PHASE=removed guest586 FAKE_UNITS_LIST='rigforge-api@.service enabled enabled\nrigforge-control.service loaded inactive dead RigForge secret description\nrigforge-$(touch-x).service loaded active running\nxmrig-very-long-name-that-is-not-a-real-unit-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.service static -\n' FAKE_XMRIG_SHOW='/etc/systemd/system/rigforge-x.service\n' 2>/dev/null)"
+assert_eq_586 "a surviving unit prints exactly one validated marker per unit" "$(grep '^e2e-docs-guest: remaining unit' <<<"$units_out")" "e2e-docs-guest: remaining unit ? loaded active path=none
+e2e-docs-guest: remaining unit rigforge-api@.service enabled enabled path=/etc/systemd/system/rigforge-x.service
+e2e-docs-guest: remaining unit rigforge-control.service loaded inactive path=/etc/systemd/system/rigforge-x.service
+e2e-docs-guest: remaining unit ? static - path=none"
+assert_contains "surviving units still name the failed assertion" "$units_out" "e2e-docs-guest: RigForge systemd units remain"
+case "$units_out" in *secret* | *touch-x*) bad "remaining unit markers never echo descriptions or odd names" "leaked" ;; *) ok "remaining unit markers never echo descriptions or odd names" ;; esac
 for failure in "FAKE_NFT_MODE=fail:nft" "FAKE_SS_FAIL=1:socket" "FAKE_SYSTEMCTL_FAIL=1:unit"; do
     setting="${failure%%:*}"
     label="${failure##*:}"

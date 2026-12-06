@@ -644,12 +644,33 @@ phase_appliance() {
     [ "$(jq -r '."donate-level"' "$GENERATED_CONFIG")" = 0 ] || fail "donate-level is not zero"
 }
 
+_remaining_units_marker() {
+    local line name state_a state_b value path shown=0
+    while IFS= read -r line && [ "$shown" -lt 5 ]; do
+        read -r name state_a state_b _ <<<"$line"
+        [[ "$name" =~ ^(xmrig|rigforge-)[A-Za-z0-9@._-]{0,60}$ ]] || name='?'
+        for value in state_a state_b; do
+            [[ "${!value:-}" =~ ^[A-Za-z0-9_-]{1,24}$ ]] || printf -v "$value" '%s' '?'
+        done
+        path=none
+        if [ "$name" != '?' ]; then
+            path="$(systemctl show "$name" -p FragmentPath --value 2>/dev/null || true)"
+            [[ "$path" =~ ^/[A-Za-z0-9/@._-]{1,80}$ ]] || path=none
+        fi
+        echo "e2e-docs-guest: remaining unit $name $state_a $state_b path=$path" >&2
+        shown=$((shown + 1))
+    done <<<"$1"
+}
+
 phase_removed() {
     local peer port address remaining
     [ -f "$STATE_DIR/installed-boot-id" ] || fail "installed state is missing"
     [ "$(cat "$BOOT_ID_FILE")" != "$(cat "$STATE_DIR/installed-boot-id")" ] || fail "guest did not reboot after uninstall"
     remaining="$(product_units)"
-    [ -z "$remaining" ] || fail "RigForge systemd units remain"
+    [ -z "$remaining" ] || {
+        _remaining_units_marker "$remaining"
+        fail "RigForge systemd units remain"
+    }
     remaining="$(product_processes)"
     [ -z "$remaining" ] || fail "RigForge processes remain"
     [ "$(nft_table)" = '[]' ] || fail "inet rigforge nft table remains"
