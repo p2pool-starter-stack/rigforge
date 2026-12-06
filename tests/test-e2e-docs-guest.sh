@@ -225,8 +225,14 @@ assert_eq_586 "a GRUB config difference reports counts and masked line shapes on
 e2e-docs-guest: grub config line < _
 e2e-docs-guest: grub config line > linux _ root=UUID ro console hugepagesz=N hugepages=N default_hugepagesz=N _
 e2e-docs-guest: grub config line > menuentry _"
-assert_contains "a GRUB config difference still names the failed assertion" "$grub_out" "e2e-docs-guest: generated GRUB config was not restored"
+assert_contains "a managed kernel flag in the generated GRUB config names the failed assertion" "$grub_out" "e2e-docs-guest: generated GRUB config still has managed kernel flags"
 case "$grub_out" in *hunter2* | *abc-123* | *secret-title*) bad "GRUB diff markers never echo values or titles" "leaked" ;; *) ok "GRUB diff markers never echo values or titles" ;; esac
+printf '%s\n' "linux /boot/vmlinuz-6.8 root=UUID=abc-123 ro console=tty1 quiet" "menuentry 'Ubuntu regenerated' {" >"$T586/grub.cfg"
+CASE_PHASE=removed guest586 >/dev/null 2>&1
+assert_rc "a regenerated GRUB config without managed flags passes the removed check" "$?" 0
+printf 'generated grub fixture\n' >"$T586/grub.cfg"
+CASE_PHASE=removed guest586 >/dev/null 2>&1
+assert_rc "the removed check passes again with the original config and snapshots it" "$?" 0
 : >"$T586/nft-present"
 removed_err="$(CASE_PHASE=removed guest586 2>&1)"
 removed_rc=$?
@@ -338,6 +344,17 @@ assert_contains "missing hugetlbfs is explicit" "$mount_err" "hugetlbfs is not m
 planted="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service E2E_SYSTEMD_SYSTEM_DIR="$T586/units-persistent" 2>&1)"
 assert_rc "appliance verifier fails when a persistent unit exists" "$?" 1
 assert_contains "planted persistent unit is explicit" "$planted" "wrote persistent units"
+printf 'changed after uninstall\n' >"$T586/grub.cfg"
+grub_app="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service 2>&1)"
+assert_rc "appliance verifier fails when the generated GRUB config changes" "$?" 1
+assert_contains "a changed GRUB config under appliance mode is explicit" "$grub_app" "appliance mode changed the generated GRUB config"
+printf 'generated grub fixture\n' >"$T586/grub.cfg"
+cp "$T586/cmdline" "$T586/cmdline.saved"
+printf 'root=fixture quiet changed\n' >"$T586/cmdline"
+cmd_app="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service 2>&1)"
+assert_rc "appliance verifier fails when the kernel command line changes" "$?" 1
+assert_contains "a changed kernel command line under appliance mode is explicit" "$cmd_app" "appliance mode changed the kernel command line"
+mv "$T586/cmdline.saved" "$T586/cmdline"
 CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service
 assert_rc "appliance verifier proves runtime-only units with the baseline files intact" "$?" 0
 

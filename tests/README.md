@@ -245,8 +245,11 @@ state line ends with `pool=tcp-ok`, `tcp-timeout`, `tcp-refused` or `tcp-none`, 
 `remaining unit` lines give each unit's name (only `xmrig*` and `rigforge-*` names, else `?`), its
 two state words and its unit-file path, never a description, and up to three `remaining path`
 lines give the type (`ff` file, `lN` dangling symlink, ...) and path of matching entries under
-`/etc/systemd/system` and `/run/systemd/system`. When the generated GRUB config differs from the
-baseline, a `grub config diff` line gives the removed and added line counts and up to four
+`/etc/systemd/system` and `/run/systemd/system`. The generated GRUB config cannot be compared with the pre-setup file once `update-grub` has regenerated
+it (the image's baked config and the regenerated one differ in root device spelling and entries),
+so uninstall is checked for byte-identical `/etc/default/grub` and drop-ins, no
+managed kernel flag in the generated config or the live command line, and the appliance leg compares against
+the post-uninstall snapshot. When a managed flag remains in the generated GRUB config, a `grub config diff` line gives the removed and added line counts and up to four
 `grub config line` shapes (kernel-parameter names, `root=LABEL`, `root=UUID` and the like, every
 other word `_`), never values or menu titles. Always discard the
 fixture after success, failure or timeout; the driver

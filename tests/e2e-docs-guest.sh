@@ -635,12 +635,10 @@ phase_appliance() {
     cmp -s "$BASELINE/modules" <(read_file "$MODULES_FILE") || fail "appliance mode changed modules"
     cmp -s "$BASELINE/msr-load" <(read_file "$MSR_LOAD_FILE") || fail "appliance mode changed the MSR module config"
     cmp -s "$BASELINE/grub-default" <(read_file "$GRUB_DEFAULT_FILE") || fail "appliance mode changed GRUB defaults"
-    cmp -s "$BASELINE/grub-config" <(read_file "$(grub_config)") || {
-        _grub_config_marker
-        fail "appliance mode changed the generated GRUB config"
-    }
+    [ -f "$STATE_DIR/grub-config-removed" ] && [ -f "$STATE_DIR/cmdline-removed" ] || fail "the post-uninstall snapshot is missing"
+    cmp -s "$STATE_DIR/grub-config-removed" <(read_file "$(grub_config)") || fail "appliance mode changed the generated GRUB config"
     cmp -s "$BASELINE/grub-dropins" <(directory_state "$GRUB_DROPIN_DIR") || fail "appliance mode changed GRUB drop-ins"
-    cmp -s "$BASELINE/cmdline" <(read_file "$CMDLINE_FILE") || fail "appliance mode changed the kernel command line"
+    cmp -s "$STATE_DIR/cmdline-removed" <(read_file "$CMDLINE_FILE") || fail "appliance mode changed the kernel command line"
     mount 2>/dev/null | grep -q hugetlbfs || fail "hugetlbfs is not mounted at runtime"
     systemctl is-enabled --quiet --runtime xmrig.service || fail "xmrig is not enabled at runtime"
     systemctl is-active --quiet xmrig.service || fail "xmrig is not active under appliance mode"
@@ -738,10 +736,10 @@ phase_removed() {
     [ -z "$remaining" ] || fail "base API listener remains after uninstall"
     [ "$(hugepages_total)" = 0 ] || fail "2 MiB HugePages remain after uninstall reboot"
     cmp -s "$BASELINE/grub-default" <(read_file "$GRUB_DEFAULT_FILE") || fail "GRUB defaults were not restored"
-    cmp -s "$BASELINE/grub-config" <(read_file "$(grub_config)") || {
+    if grep -Eq '(^| )(default_)?hugepagesz=|(^| )hugepages=|(^| )msr\.allow_writes=' <<<"$(read_file "$(grub_config)")"; then
         _grub_config_marker
-        fail "generated GRUB config was not restored"
-    }
+        fail "generated GRUB config still has managed kernel flags"
+    fi
     cmp -s "$BASELINE/grub-dropins" <(directory_state "$GRUB_DROPIN_DIR") || fail "GRUB drop-ins were not restored"
     cmp -s "$BASELINE/fstab" <(read_file "$FSTAB_FILE") || fail "fstab was not restored"
     cmp -s "$BASELINE/limits" <(read_file "$LIMITS_FILE") || fail "limits were not restored"
@@ -749,6 +747,8 @@ phase_removed() {
     cmp -s "$BASELINE/msr-load" <(read_file "$MSR_LOAD_FILE") || fail "MSR module config was not restored"
     ! grep -Eq '(^| )(default_)?hugepagesz=|(^| )hugepages=|(^| )msr\.allow_writes=' "$CMDLINE_FILE" ||
         fail "managed kernel flags remain after uninstall reboot"
+    read_file "$(grub_config)" >"$STATE_DIR/grub-config-removed"
+    read_file "$CMDLINE_FILE" >"$STATE_DIR/cmdline-removed"
 }
 
 case "$PHASE" in
