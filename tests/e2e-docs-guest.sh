@@ -52,6 +52,7 @@ ALLOW_REFUSED_SOURCE="${E2E_ALLOWLIST_REFUSED_SOURCE:-169.254.241.2}"
 ALLOW_ALLOWED_SOURCE="${E2E_ALLOWLIST_ALLOWED_SOURCE:-169.254.241.3}"
 ALLOW_NET="${E2E_ALLOWLIST_NET:-169.254.241.0/29}"
 SYSTEMD_SYSTEM_DIR="${E2E_SYSTEMD_SYSTEM_DIR:-/etc/systemd/system}"
+SYSTEMD_RUNTIME_DIR="${E2E_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}"
 
 read_file() {
     [ -f "$1" ] && cat "$1" || printf '<absent>\n'
@@ -646,7 +647,7 @@ phase_appliance() {
 
 _remaining_units_marker() {
     local line name state_a state_b value path shown=0
-    while IFS= read -r line && [ "$shown" -lt 5 ]; do
+    while IFS= read -r line && [ "$shown" -lt 3 ]; do
         read -r name state_a state_b _ <<<"$line"
         [[ "$name" =~ ^(xmrig|rigforge-)[A-Za-z0-9@._-]{0,60}$ ]] || name='?'
         for value in state_a state_b; do
@@ -660,6 +661,13 @@ _remaining_units_marker() {
         echo "e2e-docs-guest: remaining unit $name $state_a $state_b path=$path" >&2
         shown=$((shown + 1))
     done <<<"$1"
+    shown=0
+    while IFS= read -r line && [ "$shown" -lt 3 ]; do
+        [[ "$line" =~ ^[a-zA-Z]{2}\ /[A-Za-z0-9/@._-]{1,120}$ ]] || line='?? ?'
+        echo "e2e-docs-guest: remaining path $line" >&2
+        shown=$((shown + 1))
+    done < <({ find "$SYSTEMD_SYSTEM_DIR" "$SYSTEMD_RUNTIME_DIR" -maxdepth 3 \( -name 'xmrig*' -o -name 'rigforge-*' \) \
+        -printf '%y%Y %p\n' 2>/dev/null || true; } | sort | head -3)
 }
 
 phase_removed() {

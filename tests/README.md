@@ -241,9 +241,11 @@ connection `uptime`, `failures` and classified `error_log` counts (`refused`, `t
 xmrig's own words (every other token becomes `_`, each line cut to 36 characters), so no address, user
 or value can appear, never journal or error-log text. When xmrig has no established pool peer, the same
 state line ends with `pool=tcp-ok`, `tcp-timeout`, `tcp-refused` or `tcp-none`, the result of a
-3-second TCP connect from the guest to the resolved pool address, which is never printed. When RigForge units remain after the uninstall reboot, up to five
+3-second TCP connect from the guest to the resolved pool address, which is never printed. When RigForge units remain after the uninstall reboot, up to three
 `remaining unit` lines give each unit's name (only `xmrig*` and `rigforge-*` names, else `?`), its
-two state words and its unit-file path, never a description. Always discard the
+two state words and its unit-file path, never a description, and up to three `remaining path`
+lines give the type (`ff` file, `lN` dangling symlink, ...) and path of matching entries under
+`/etc/systemd/system` and `/run/systemd/system`. Always discard the
 fixture after success, failure or timeout; the driver
 never deletes a caller-owned VM.
 

@@ -110,7 +110,7 @@ guest586() {
         FAKE_POOL_ADDRESS="$POOL_ADDRESS" FAKE_RESOLVED_ADDRESS="$POOL_ADDRESS" FAKE_POOL_PORT="$POOL_PORT" FAKE_API_PORT="$API_PORT" \
         FAKE_LOOPBACK_ADDRESS="$LOOPBACK_ADDRESS" FAKE_CURL_COUNT="$T586/curl-count" \
         FAKE_DROP_FILE="$T586/drop-count" FAKE_NFT_CHAIN_TEMPLATE="$T586/nft-chain.json" E2E_CONTROL_STATE_DIR="$T586/ctrlstate" \
-        E2E_SYSTEMD_SYSTEM_DIR="$T586/units" "$@" \
+        E2E_SYSTEMD_SYSTEM_DIR="$T586/units" E2E_SYSTEMD_RUNTIME_DIR="$T586/no-runtime-units" "$@" \
         bash "$ROOT/tests/e2e-docs-guest.sh" "${CASE_PHASE:?}" "$T586/clone" "$T586/state"
 }
 
@@ -221,10 +221,18 @@ assert_rc "guest verifier fails when uninstall leaves the nft table" "$removed_r
 assert_contains "leftover nft negative control names the residue" "$removed_err" "inet rigforge nft table remains"
 rm "$T586/nft-present"
 units_out="$(CASE_PHASE=removed guest586 FAKE_UNITS_LIST='rigforge-api@.service enabled enabled\nrigforge-control.service loaded inactive dead RigForge secret description\nrigforge-$(touch-x).service loaded active running\nxmrig-very-long-name-that-is-not-a-real-unit-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.service static -\n' FAKE_XMRIG_SHOW='/etc/systemd/system/rigforge-x.service\n' 2>/dev/null)"
-assert_eq_586 "a surviving unit prints exactly one validated marker per unit" "$(grep '^e2e-docs-guest: remaining unit' <<<"$units_out")" "e2e-docs-guest: remaining unit ? loaded active path=none
+assert_eq_586 "a surviving unit prints at most three validated markers" "$(grep '^e2e-docs-guest: remaining unit' <<<"$units_out")" "e2e-docs-guest: remaining unit ? loaded active path=none
 e2e-docs-guest: remaining unit rigforge-api@.service enabled enabled path=/etc/systemd/system/rigforge-x.service
-e2e-docs-guest: remaining unit rigforge-control.service loaded inactive path=/etc/systemd/system/rigforge-x.service
-e2e-docs-guest: remaining unit ? static - path=none"
+e2e-docs-guest: remaining unit rigforge-control.service loaded inactive path=/etc/systemd/system/rigforge-x.service"
+assert_eq_586 "no surviving paths prints no path markers" "$(grep -c '^e2e-docs-guest: remaining path' <<<"$units_out" || true)" 0
+mkdir -p "$T586/units/multi-user.target.wants" "$T586/units/odd dir"
+ln -s /nonexistent/rigforge-api.service "$T586/units/multi-user.target.wants/rigforge-api.service"
+: >"$T586/units/rigforge-leftover.timer"
+paths_out="$(CASE_PHASE=removed guest586 FAKE_UNITS_LIST='rigforge-api.service not-found inactive\n' 2>/dev/null)"
+assert_eq_586 "surviving paths are reported with their type and dangling state" "$(grep '^e2e-docs-guest: remaining path' <<<"$paths_out" | sed "s|$T586|T|")" "e2e-docs-guest: remaining path ff T/units/rigforge-leftover.timer
+e2e-docs-guest: remaining path lN T/units/multi-user.target.wants/rigforge-api.service"
+assert_eq_586 "the surviving-path scan raises no stray trap line" "$(grep -c 'command failed at line' <<<"$paths_out" || true)" 0
+rm -rf "$T586/units"
 assert_contains "surviving units still name the failed assertion" "$units_out" "e2e-docs-guest: RigForge systemd units remain"
 case "$units_out" in *secret* | *touch-x*) bad "remaining unit markers never echo descriptions or odd names" "leaked" ;; *) ok "remaining unit markers never echo descriptions or odd names" ;; esac
 for failure in "FAKE_NFT_MODE=fail:nft" "FAKE_SS_FAIL=1:socket" "FAKE_SYSTEMCTL_FAIL=1:unit"; do
