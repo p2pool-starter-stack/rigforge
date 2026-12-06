@@ -226,7 +226,11 @@ evidence. A failed guest step adds only the last three lines starting `e2e-docs-
 the verifier printed (its assertion messages, or the line of a failing command),
 cut to 200 characters each with everything but letters, digits, spaces and
 `._:'()/=,-` replaced by `?`, so a red row names the failing assertion without
-exposing any other guest output or passing markup through. Always discard the
+exposing any other guest output or passing markup through. When xmrig is not
+active after a reboot, the verifier first prints the unit's `ActiveState`, `SubState`,
+`Result`, `ExecMainCode`, `ExecMainStatus` and `NRestarts` (values restricted to
+`[A-Za-z0-9_-]`) and per-class counts of its journal lines (`mem`, `sig`, `conn`,
+`cfg`, `huge`, `msr`, `exit`), never journal text. Always discard the
 fixture after success, failure or timeout; the driver
 never deletes a caller-owned VM.
 

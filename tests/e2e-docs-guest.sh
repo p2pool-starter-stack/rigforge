@@ -238,6 +238,29 @@ phase_dry_run_check() {
     done
 }
 
+_xmrig_failure_marker() {
+    local raw journal key value state="" line_count n classes="" entry
+    raw="$(systemctl show xmrig.service -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus -p NRestarts 2>/dev/null || true)"
+    while IFS='=' read -r key value; do
+        [[ "$value" =~ ^[A-Za-z0-9_-]{1,32}$ ]] || value='?'
+        case "$key" in
+        ActiveState | SubState | Result | ExecMainCode | ExecMainStatus | NRestarts) state+=" $key=$value" ;;
+        esac
+    done <<<"$raw"
+    echo "e2e-docs-guest: xmrig state${state:- unavailable}" >&2
+    journal="$(journalctl -u xmrig.service -b --no-pager -o cat 2>/dev/null || true)"
+    line_count="$(grep -c '' <<<"$journal" || true)"
+    for entry in 'mem:alloc|out of memory|no memory' 'sig:signal|killed|segfault|illegal|core dump' \
+        'conn:connect error|refused|unreachable|no active pools' 'cfg:config|json|parse|unknown option|invalid' \
+        'huge:huge ?pages?' 'msr:msr' 'exit:exited|exit code|status=|failed with result'; do
+        n="$(grep -Eic "${entry#*:}" <<<"$journal" || true)"
+        [[ "$n" =~ ^[0-9]{1,6}$ ]] || n='?'
+        classes+=" ${entry%%:*}=$n"
+    done
+    [[ "$line_count" =~ ^[0-9]{1,6}$ ]] || line_count='?'
+    echo "e2e-docs-guest: xmrig journal lines=$line_count$classes" >&2
+}
+
 _assert_enabled_active() {
     local waited=0 active=0
     systemctl is-enabled --quiet xmrig.service || fail "xmrig is not enabled"
@@ -249,7 +272,10 @@ _assert_enabled_active() {
         sleep "$SHARE_INTERVAL"
         waited=$((waited + SHARE_INTERVAL))
     done
-    [ "$active" = 1 ] || fail "xmrig did not autostart within ${ACTIVE_TIMEOUT}s"
+    [ "$active" = 1 ] || {
+        _xmrig_failure_marker
+        fail "xmrig did not autostart within ${ACTIVE_TIMEOUT}s"
+    }
 }
 
 _assert_donation_zero_config() {

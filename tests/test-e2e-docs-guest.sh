@@ -56,10 +56,12 @@ printf '%s\n' '#!/usr/bin/env bash' \
     'case "$1" in' \
     'is-system-running) exit 0 ;;' \
     'list-unit-files|list-units) [ "${FAKE_SYSTEMCTL_FAIL:-0}" = 1 ] && exit 2; [ "${FAKE_UNITS:-}" = present ] && echo "xmrig.service enabled"; exit 0 ;;' \
-    'is-enabled|is-active) [ "${FAKE_INSTALLED:-0}" = 1 ] ;;' \
-    'show) printf "%s\n" "${FAKE_FRAGMENT:-/etc/systemd/system/xmrig.service}" ;;' \
+    'is-enabled) [ "${FAKE_INSTALLED:-0}" = 1 ] ;;' \
+    'is-active) [ "${FAKE_INSTALLED:-0}" = 1 ] && [ "${FAKE_INACTIVE:-0}" != 1 ] ;;' \
+    'show) if [ -n "${FAKE_XMRIG_SHOW:-}" ]; then printf "%b" "$FAKE_XMRIG_SHOW"; else printf "%s\n" "${FAKE_FRAGMENT:-/etc/systemd/system/xmrig.service}"; fi ;;' \
     'esac' >"$T586/bin/systemctl"
 printf '%s\n' '#!/usr/bin/env bash' '[ "${FAKE_PROCESSES:-}" = present ] && echo "123 xmrig"; exit 0' >"$T586/bin/pgrep"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%b" "${FAKE_JOURNAL:-}"' >"$T586/bin/journalctl"
 printf '%s\n' '#!/usr/bin/env bash' 'case "$*" in *rev-parse*) printf "%s\n" "${FAKE_HEAD:-$(printf a%.0s {1..40})}" ;; *) exit 0 ;; esac' >"$T586/bin/git"
 printf '%s\n' '#!/usr/bin/env bash' \
     '[ "${FAKE_SS_FAIL:-0}" = 1 ] && exit 2' \
@@ -147,6 +149,15 @@ done
 stdout_only="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present FAKE_NFT_MODE=fail 2>/dev/null)"
 assert_contains "check failures reach stdout so the guest agent returns them" "$stdout_only" "e2e-docs-guest: nft inventory failed"
 rm -f "$T586/state/installed-boot-id"
+inactive_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_INACTIVE=1 FAKE_PEER=present \
+    FAKE_XMRIG_SHOW='ActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainCode=1\nExecMainStatus=3\nNRestarts=0\nFragmentPath=/secret/path\nEnvironment=TOKEN=hunter2\n' \
+    FAKE_JOURNAL='xmrig: unable to allocate memory\nxmrig: connect error: refused\nmain process exited, code=exited, status=3\ntoken=hunter2\n' 2>/dev/null)"
+inactive_rc=$?
+assert_rc "an inactive xmrig after reboot fails the installed check" "$inactive_rc" 1
+assert_contains "autostart failure reports the fixed-schema unit state" "$inactive_out" "e2e-docs-guest: xmrig state ActiveState=failed SubState=failed Result=exit-code ExecMainCode=1 ExecMainStatus=3 NRestarts=0"
+assert_contains "autostart failure reports classified journal counts" "$inactive_out" "e2e-docs-guest: xmrig journal lines=4 mem=1 sig=0 conn=1 cfg=0 huge=0 msr=0 exit=1"
+case "$inactive_out" in *hunter2* | */secret/path*) bad "autostart diagnostics never echo journal text or unlisted properties" "leaked" ;; *) ok "autostart diagnostics never echo journal text or unlisted properties" ;; esac
+assert_contains "autostart failure still names the failed assertion" "$inactive_out" "e2e-docs-guest: xmrig did not autostart within 1s"
 mkdir "$T586/state/installed-boot-id"
 abort_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present 2>/dev/null)"
 abort_rc=$?
