@@ -16,7 +16,7 @@ out="$( (
 assert_contains "dash_curl follows redirects + accepts the stack cert (#390)" "$(cat "$DDIR/args.with")" "-kLfsS"
 assert_contains "dash_curl presents basic-auth creds when E2E_DASH_AUTH is set (#390)" "$(cat "$DDIR/args.with")" "probe:pw"
 assert_absent "dash_curl sends no -u when E2E_DASH_AUTH is empty (#390)" "$(cat "$DDIR/args.without")" "probe:pw"
-pd_run() { # <dash_curl-body> -> phase_dashboard transcript with stubbed collaborators
+pd_run() {
     (
         source "$DASH_SRC"
         eval "dash_curl() { $1; }"

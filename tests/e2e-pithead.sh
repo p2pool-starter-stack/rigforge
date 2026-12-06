@@ -3,7 +3,6 @@
 #   E2E_DASH_URL                 opt-in: dashboard /api/state URL (self-signed HTTPS accepted)
 #   E2E_DASH_AUTH                user:pass for the dashboard's basic auth
 #   E2E_SHARE_TIMEOUT            seconds to wait for an accepted share (default 180)
-#   E2E_DROPOFF_TIMEOUT          seconds for the dashboard to drop a stopped worker (default 600)
 #   E2E_API_IMPACT_TOLERANCE_PCT max hashrate loss under sister-API load (default 3)
 #   E2E_API_LATENCY_S            responsiveness budget for /health under full load (default 15)
 
@@ -12,7 +11,7 @@ set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RIGFORGE="$HERE/rigforge.sh"
 CFG="$HERE/config.json"
-source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-control.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-tokens.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-allowlist.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-xmrig.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-dashboard.sh" # phase_control (#509), phase_access_tokens (#516), phase_api_allowlist (#617)
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-control.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-tokens.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-allowlist.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-xmrig.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-dashboard.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-control-replay.sh" && source "$HERE/tests/e2e-summary-diagnostics.sh" && source "$HERE/tests/e2e-doctor-json.sh" && source "$HERE/tests/e2e-worker-proof.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-hammer.sh" && source "$HERE/tests/e2e-thread-profile.sh"
 # bench-ci-fixture: pithead-control control-replay-thermal control-replay-pools
 PASS=0 FAIL=0 E2E_EXIT_RC=0
