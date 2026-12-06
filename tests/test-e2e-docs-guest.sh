@@ -93,7 +93,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
     '*--interface*169.254.241.2*) if [ "${FAKE_REFUSE_MODE:-drop}" = pass ]; then printf 200; exit 0; fi; if [ "${FAKE_REFUSE_MODE:-drop}" = drop ]; then n=0; [ -s "$FAKE_DROP_FILE" ] && n=$(cat "$FAKE_DROP_FILE"); n=$((n + 1)); printf "%s" "$n" >"$FAKE_DROP_FILE"; fi; exit 7 ;;' \
     '*--interface*169.254.241.3*) printf "%s" "${FAKE_ACCEPT_CODE:-200}"; exit 0 ;;' \
     '*-X?PUT*) [ "${FAKE_CURL_MODE:-}" = transport ] && exit 7; [ "${FAKE_CURL_MODE:-}" = write200 ] && { printf 200; exit 0; }; case "$*" in *Bearer*) printf 403 ;; *) [ "${FAKE_TOKEN_SET:-0}" = 1 ] && printf 401 || printf 403 ;; esac ;;' \
-    '*) n=0; [ -f "$FAKE_CURL_COUNT" ] && n=$(cat "$FAKE_CURL_COUNT"); n=$((n + 1)); printf "%s" "$n" >"$FAKE_CURL_COUNT"; printf "{\"donate_level\":%s,\"hashrate\":{\"total\":[1]},\"connection\":{\"accepted\":%s,\"rejected\":0}}\n" "${FAKE_DONATE_LEVEL:-0}" "$n" ;;' \
+    '*) [ -n "${FAKE_API_JSON:-}" ] && { printf "%s" "$FAKE_API_JSON"; exit 0; }; n=0; [ -f "$FAKE_CURL_COUNT" ] && n=$(cat "$FAKE_CURL_COUNT"); n=$((n + 1)); printf "%s" "$n" >"$FAKE_CURL_COUNT"; printf "{\"donate_level\":%s,\"hashrate\":{\"total\":[1]},\"connection\":{\"accepted\":%s,\"rejected\":0}}\n" "${FAKE_DONATE_LEVEL:-0}" "$n" ;;' \
     'esac' >"$T586/bin/curl"
 printf '%s\n' '#!/usr/bin/env bash' ':' >"$T586/bin/sleep"
 printf '%s\n' '#!/usr/bin/env bash' 'exit "${FAKE_TIMEOUT_RC:-0}"' >"$T586/bin/timeout"
@@ -156,7 +156,8 @@ inactive_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_INACTIVE=1 F
 inactive_rc=$?
 assert_rc "an inactive xmrig after reboot fails the installed check" "$inactive_rc" 1
 assert_eq_586() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$3], got [$2]"; fi; }
-assert_eq_586 "autostart failure prints exactly the four diagnostic lines" "$(grep -c '^e2e-docs-guest: ' <<<"$inactive_out")" 4
+assert_eq_586 "autostart failure prints exactly the five diagnostic lines" "$(grep -c '^e2e-docs-guest: ' <<<"$inactive_out")" 5
+assert_eq_586 "autostart failure reports the API as unavailable before the live config is read" "$(grep '^e2e-docs-guest: xmrig api' <<<"$inactive_out")" "e2e-docs-guest: xmrig api unavailable"
 assert_eq_586 "autostart failure reports the classified progress counts" "$(grep '^e2e-docs-guest: xmrig progress' <<<"$inactive_out")" "e2e-docs-guest: xmrig progress dns=0 tmo=0 route=0 auth=0 tls=0 pool=1 job=2 acc=0"
 assert_eq_586 "autostart failure reports exactly the fixed-schema unit state" "$(grep '^e2e-docs-guest: xmrig state' <<<"$inactive_out")" "e2e-docs-guest: xmrig state ActiveState=failed SubState=failed Result=exit-code ExecMainCode=1 ExecMainStatus=3 NRestarts=0"
 assert_eq_586 "autostart failure reports exactly the classified journal counts" "$(grep '^e2e-docs-guest: xmrig journal' <<<"$inactive_out")" "e2e-docs-guest: xmrig journal lines=10 st=3/FAILURE:2 st=203/EXEC:1 mem=1 sig=0 conn=1 cfg=0 huge=0 msr=0 exit=3 perm=1 bind=0 nofile=0 rx=0 err=1 fail=0"
@@ -178,8 +179,14 @@ for probe in "0 tcp-ok" "124 tcp-timeout" "1 tcp-refused"; do
     assert_eq_586 "a missing pool peer reports the guest TCP probe ${probe#* }" "$(grep '^e2e-docs-guest: xmrig state' <<<"$peer_state")" "e2e-docs-guest: xmrig state ActiveState=active SubState=running pool=${probe#* }"
     assert_contains "a missing pool peer still names the failed assertion (${probe#* })" "$peer_state" "e2e-docs-guest: xmrig has no established pool peer within 1s"
 done
+api_state="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_RESOLVED_ADDRESS=10.0.0.9 \
+    FAKE_API_JSON='{"connection":{"uptime":5,"failures":3,"error_log":["connect error: connection refused","read error: Connection reset","socket timed out","bad token x.y.z.w"]}}' 2>/dev/null)"
+assert_eq_586 "the API connection counters are classified without echoing log text" "$(grep '^e2e-docs-guest: xmrig api' <<<"$api_state")" "e2e-docs-guest: xmrig api uptime=5 failures=3 elog=4 refused=1 tmo=1 unreach=0 dns=0 tls=0 auth=0 closed=1"
+case "$api_state" in *"x.y.z.w"*) bad "API error text is never echoed" "leaked" ;; *) ok "API error text is never echoed" ;; esac
+api_state="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_RESOLVED_ADDRESS=10.0.0.9 FAKE_API_JSON='not json' 2>/dev/null)"
+assert_eq_586 "an unreadable API summary is reported as unavailable" "$(grep '^e2e-docs-guest: xmrig api' <<<"$api_state")" "e2e-docs-guest: xmrig api unavailable"
 peer_state="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_XMRIG_SHOW='ActiveState=active\n' 2>/dev/null)"
-assert_eq_586 "a missing pool peer prints exactly state, journal, progress and the assertion" "$(grep -c '^e2e-docs-guest: ' <<<"$peer_state")" 4
+assert_eq_586 "a missing pool peer prints exactly state, journal, api, progress and the assertion" "$(grep -c '^e2e-docs-guest: ' <<<"$peer_state")" 5
 assert_eq_586 "an unresolvable pool address is never probed" "$(grep '^e2e-docs-guest: xmrig state' <<<"$peer_state")" "e2e-docs-guest: xmrig state ActiveState=active pool=tcp-none"
 case "$peer_state" in *"$POOL_ADDRESS"*) bad "pool probe never echoes the address" "leaked" ;; *) ok "pool probe never echoes the address" ;; esac
 mkdir "$T586/state/installed-boot-id"

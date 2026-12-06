@@ -222,7 +222,7 @@ line byte-identical to the fresh baseline, hugetlbfs mounted at runtime and mini
 at donation zero. A stopped or unreachable guest after reboot is a platform failure
 (exit 2), never an autostart failure. Other failed assertions exit 1. The
 controller emits only fixed progress messages; raw guest output stays out of public
-evidence. A failed guest step adds only the last four lines starting `e2e-docs-guest:`
+evidence. A failed guest step adds only the last five lines starting `e2e-docs-guest:`
 the verifier printed (its assertion messages, or the line of a failing command),
 cut to 200 characters each with everything but letters, digits, spaces and
 `._:'()/=,-` replaced by `?`, so a red row names the failing assertion without
@@ -234,7 +234,10 @@ and `NRestarts` (values of 1 to 32 characters from `[A-Za-z0-9_-]`, otherwise `?
 line count, up to three distinct `status=N/WORD` exit tokens with their counts (`st=`) and
 per-class counts (`mem`, `sig`, `conn`, `cfg`, `huge`, `msr`, `exit`, `perm`, `bind`,
 `nofile`, `rx`, `err`, `fail`), then a second line of network and progress counts (`dns`, `tmo`,
-`route`, `auth`, `tls`, and xmrig's `use pool`, `new job` and `accepted` markers), never journal text. When xmrig has no established pool peer, the same
+`route`, `auth`, `tls`, and xmrig's `use pool`, `new job` and `accepted` markers; the journal is read
+with `-a` and terminal colour codes stripped) and, once the live config is known, the base API's
+connection `uptime`, `failures` and classified `error_log` counts (`refused`, `tmo`, `unreach`,
+`dns`, `tls`, `auth`, `closed`), never journal or error-log text. When xmrig has no established pool peer, the same
 state line ends with `pool=tcp-ok`, `tcp-timeout`, `tcp-refused` or `tcp-none`, the result of a
 3-second TCP connect from the guest to the resolved pool address, which is never printed. Always discard the
 fixture after success, failure or timeout; the driver

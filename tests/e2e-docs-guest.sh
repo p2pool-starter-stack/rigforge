@@ -246,7 +246,7 @@ _pool_tcp_probe() {
         timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$address" "$POOL_PORT" >/dev/null 2>&1 || rc=$?
         case "$rc" in
         0) result=ok ;;
-        124) result=timeout ;;
+        124) result="timeout" ;;
         *) result=refused ;;
         esac
         [ "$result" != ok ] || break
@@ -265,6 +265,32 @@ _journal_counts() {
     printf '%s' "$out"
 }
 
+_api_connection_counts() {
+    local summary fields key value out="api" parts=() index=0
+    summary=""
+    if [ -n "${API_URL:-}" ] && [ -n "${ACCESS_TOKEN+x}" ]; then
+        summary="$(api_summary 2>/dev/null || true)"
+    fi
+    fields="$(jq -r '(.connection.error_log // []) as $e | [
+        (.connection.uptime // -1), (.connection.failures // -1), ($e | length),
+        ([$e[] | select(test("refused"; "i"))] | length), ([$e[] | select(test("timed out|timeout"; "i"))] | length),
+        ([$e[] | select(test("unreachable|no route"; "i"))] | length), ([$e[] | select(test("dns|resolve|unknown host"; "i"))] | length),
+        ([$e[] | select(test("tls|ssl|certificate"; "i"))] | length), ([$e[] | select(test("unauthorized|login"; "i"))] | length),
+        ([$e[] | select(test("closed|reset|eof|broken"; "i"))] | length)] | map(floor | tostring) | join(" ")' <<<"$summary" 2>/dev/null || true)"
+    if [ -z "$fields" ]; then
+        printf 'api unavailable'
+        return 0
+    fi
+    read -r -a parts <<<"$fields"
+    for key in uptime failures elog refused tmo unreach dns tls auth closed; do
+        value="${parts[$index]:-?}"
+        [[ "$value" =~ ^-?[0-9]{1,9}$ ]] || value='?'
+        out+=" $key=$value"
+        index=$((index + 1))
+    done
+    printf '%s' "$out"
+}
+
 _xmrig_failure_marker() {
     local raw journal key value state="" line_count n statuses="" token
     raw="$(systemctl show xmrig.service -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus -p NRestarts 2>/dev/null || true)"
@@ -278,7 +304,7 @@ _xmrig_failure_marker() {
         state+=" $1"
     fi
     echo "e2e-docs-guest: xmrig state${state:- unavailable}" >&2
-    journal="$(journalctl -u xmrig.service -b --no-pager -o cat 2>/dev/null || true)"
+    journal="$(journalctl -a -u xmrig.service -b --no-pager -o cat 2>/dev/null | sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' || true)"
     line_count="$(printf '%s' "$journal" | grep -c '' || true)"
     while read -r n token; do
         if [[ "$n" =~ ^[0-9]{1,4}$ && "$token" =~ ^status=[0-9]{1,3}/[A-Z]{2,12}$ ]]; then
@@ -292,6 +318,7 @@ _xmrig_failure_marker() {
         'huge:huge ?pages?' 'msr:msr' 'exit:exited|exit code|status=|failed with result' \
         'perm:permission|denied|not permitted' 'bind:bind|address already' \
         'nofile:no such file|not found|no valid|no pool' 'rx:randomx' 'err:error' 'fail:failed')" >&2
+    echo "e2e-docs-guest: xmrig $(_api_connection_counts)" >&2
     echo "e2e-docs-guest: xmrig progress$(_journal_counts "$journal" \
         'dns:dns|resolve|unknown host|bad address|getaddrinfo' 'tmo:timed out|timeout' \
         'route:no route|network is unreachable|host is unreachable' 'auth:unauthorized|login|auth' \
