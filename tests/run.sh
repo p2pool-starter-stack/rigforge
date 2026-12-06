@@ -5296,7 +5296,7 @@ assert_eq "worker build/logs removed" "$([ -d "$UN/home/worker" ] && echo y || e
 for _u in $UN_OPT_UNITS; do
     assert_eq "$_u removed" "$([ -f "$UN/etc/systemd/system/$_u" ] && echo y || echo n)" "n"
 done
-for _u in rigforge-api.service rigforge-api-refresh.timer rigforge-control.service rigforge-control-apply.path rigforge-autotune.timer rigforge-watchdog.timer xmrig; do assert_contains "uninstall disables $_u even when a sibling unit has no file (#273)" "$(cat "$UN/calls.log" 2>/dev/null)" "[disabled] $_u"; done
+for _u in rigforge-api.service rigforge-api-refresh.timer rigforge-control.service rigforge-control-apply.path rigforge-autotune.timer rigforge-watchdog.timer xmrig; do assert_contains "uninstall disables $_u even when a sibling unit has no file (#273)" "$(cat "$UN/calls.log" 2>/dev/null)" "[disabled] $_u"; done; for _u in rigforge-api.service rigforge-api-refresh.timer rigforge-control.service rigforge-control-apply.path rigforge-autotune.timer rigforge-watchdog.timer; do assert_contains "uninstall stops $_u with --now (#273)" "$(cat "$UN/calls.log" 2>/dev/null)" "[stopped] $_u"; done
 assert_eq "fstab hugepage lines gone" "$(grep -c 'hugetlbfs' "$UN/etc/fstab")" "0"
 assert_contains "fstab unrelated line kept" "$(cat "$UN/etc/fstab")" "proc /proc proc"
 assert_eq "the mining user's memlock lines gone, a wildcard line left alone (#825)" "$(grep 'memlock unlimited' "$UN/etc/security/limits.conf")" "* soft memlock unlimited"
