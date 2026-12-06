@@ -635,7 +635,10 @@ phase_appliance() {
     cmp -s "$BASELINE/modules" <(read_file "$MODULES_FILE") || fail "appliance mode changed modules"
     cmp -s "$BASELINE/msr-load" <(read_file "$MSR_LOAD_FILE") || fail "appliance mode changed the MSR module config"
     cmp -s "$BASELINE/grub-default" <(read_file "$GRUB_DEFAULT_FILE") || fail "appliance mode changed GRUB defaults"
-    cmp -s "$BASELINE/grub-config" <(read_file "$(grub_config)") || fail "appliance mode changed the generated GRUB config"
+    cmp -s "$BASELINE/grub-config" <(read_file "$(grub_config)") || {
+        _grub_config_marker
+        fail "appliance mode changed the generated GRUB config"
+    }
     cmp -s "$BASELINE/grub-dropins" <(directory_state "$GRUB_DROPIN_DIR") || fail "appliance mode changed GRUB drop-ins"
     cmp -s "$BASELINE/cmdline" <(read_file "$CMDLINE_FILE") || fail "appliance mode changed the kernel command line"
     mount 2>/dev/null | grep -q hugetlbfs || fail "hugetlbfs is not mounted at runtime"
@@ -643,6 +646,44 @@ phase_appliance() {
     systemctl is-active --quiet xmrig.service || fail "xmrig is not active under appliance mode"
     read_live_config
     [ "$(jq -r '."donate-level"' "$GENERATED_CONFIG")" = 0 ] || fail "donate-level is not zero"
+}
+
+_grub_config_marker() {
+    local diff_text counts shapes
+    diff_text="$(diff "$BASELINE/grub-config" <(read_file "$(grub_config)") || true)"
+    counts="$(awk '/^< / {a++} /^> / {b++} END {printf "removed=%d added=%d", a, b}' <<<"$diff_text")"
+    echo "e2e-docs-guest: grub config diff $counts" >&2
+    shapes="$({ grep -E '^[<>] ' <<<"$diff_text" || true; } | head -4 | awk '
+        BEGIN {
+            n = split("linux initrd menuentry set search root ro rw console quiet splash hugepages hugepagesz default_hugepagesz msr.allow_writes nomodeset net.ifnames biosdevname vt.handoff recordfail timeout default savedefault load_video insmod gfxmode", words, " ")
+            for (i = 1; i <= n; i++) known[words[i]] = 1
+        }
+        {
+            mark = substr($0, 1, 1)
+            out = ""
+            for (i = 2; i <= NF; i++) {
+                token = $i
+                key = index(token, "=")
+                name = key > 0 ? substr(token, 1, key - 1) : token
+                value = key > 0 ? substr(token, key + 1) : ""
+                if (!(name in known)) {
+                    shape = "_"
+                } else if (name == "root") {
+                    shape = "root=" (value ~ /^LABEL=/ ? "LABEL" : value ~ /^UUID=/ ? "UUID" : value ~ /^PARTUUID=/ ? "PARTUUID" : value ~ /^\/dev\// ? "dev" : "_")
+                } else if (key > 0 && name ~ /hugepages$|hugepagesz$/) {
+                    shape = name "=" (value ~ /^[0-9]+[KMG]?$/ ? "N" : "_")
+                } else {
+                    shape = name
+                }
+                if (shape == "_" && out ~ /(^| )_$/) continue
+                out = out (out == "" ? "" : " ") shape
+            }
+            printf "%s %s\n", mark, substr(out, 1, 100)
+        }')"
+    while IFS= read -r line; do
+        [[ "$line" =~ ^[\<\>]\ [A-Za-z0-9_=.\ -]{0,100}$ ]] || line='? ?'
+        echo "e2e-docs-guest: grub config line $line" >&2
+    done <<<"$shapes"
 }
 
 _remaining_units_marker() {
@@ -697,7 +738,10 @@ phase_removed() {
     [ -z "$remaining" ] || fail "base API listener remains after uninstall"
     [ "$(hugepages_total)" = 0 ] || fail "2 MiB HugePages remain after uninstall reboot"
     cmp -s "$BASELINE/grub-default" <(read_file "$GRUB_DEFAULT_FILE") || fail "GRUB defaults were not restored"
-    cmp -s "$BASELINE/grub-config" <(read_file "$(grub_config)") || fail "generated GRUB config was not restored"
+    cmp -s "$BASELINE/grub-config" <(read_file "$(grub_config)") || {
+        _grub_config_marker
+        fail "generated GRUB config was not restored"
+    }
     cmp -s "$BASELINE/grub-dropins" <(directory_state "$GRUB_DROPIN_DIR") || fail "GRUB drop-ins were not restored"
     cmp -s "$BASELINE/fstab" <(read_file "$FSTAB_FILE") || fail "fstab was not restored"
     cmp -s "$BASELINE/limits" <(read_file "$LIMITS_FILE") || fail "limits were not restored"

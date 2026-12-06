@@ -99,6 +99,8 @@ printf '%s\n' '#!/usr/bin/env bash' ':' >"$T586/bin/sleep"
 printf '%s\n' '#!/usr/bin/env bash' 'exit "${FAKE_TIMEOUT_RC:-0}"' >"$T586/bin/timeout"
 chmod +x "$T586/bin"/*
 
+assert_eq_586() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$3], got [$2]"; fi; }
+
 guest586() {
     env PATH="$T586/bin:$PATH" \
         E2E_BOOT_ID_FILE="$T586/boot-id" E2E_CMDLINE_FILE="$T586/cmdline" \
@@ -155,7 +157,6 @@ inactive_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_INACTIVE=1 F
     FAKE_JOURNAL='xmrig: unable to allocate memory\nxmrig: connect error: refused\nmain process exited, code=exited, status=3/FAILURE\ntoken=hunter2\nmain process exited, code=exited, status=3/FAILURE\nxmrig: permission denied\nControl process exited, status=203/EXEC\nnet use pool\nnew job\nnew job\n' 2>/dev/null)"
 inactive_rc=$?
 assert_rc "an inactive xmrig after reboot fails the installed check" "$inactive_rc" 1
-assert_eq_586() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$3], got [$2]"; fi; }
 assert_eq_586 "autostart failure prints exactly the seven diagnostic lines" "$(grep -c '^e2e-docs-guest: ' <<<"$inactive_out")" 7
 assert_eq_586 "autostart failure reports the API as unavailable before the live config is read" "$(grep '^e2e-docs-guest: xmrig api' <<<"$inactive_out")" "e2e-docs-guest: xmrig api unavailable"
 assert_eq_586 "autostart failure reports the classified progress counts" "$(grep '^e2e-docs-guest: xmrig progress' <<<"$inactive_out")" "e2e-docs-guest: xmrig progress dns=0 tmo=0 route=0 auth=0 tls=0 pool=1 job=2 acc=0 tnet=1 tcpu=0 trx=0 tmin=0"
@@ -214,6 +215,18 @@ printf 'boot-removed\n' >"$T586/boot-id"
 rm "$T586/nft-present"
 CASE_PHASE=removed guest586
 assert_rc "guest verifier proves rebooted uninstall cleanup" "$?" 0
+cp "$T586/grub.cfg" "$T586/grub.cfg.saved"
+printf '%s\n' "linux /boot/vmlinuz-6.8 root=UUID=abc-123 ro console=tty1 hugepagesz=2M hugepages=1168 default_hugepagesz=2M secret=hunter2" "menuentry 'Ubuntu secret-title' {" >"$T586/grub.cfg"
+grub_out="$(CASE_PHASE=removed guest586 2>/dev/null)"
+grub_rc=$?
+mv "$T586/grub.cfg.saved" "$T586/grub.cfg"
+assert_rc "a changed generated GRUB config fails the removed check" "$grub_rc" 1
+assert_eq_586 "a GRUB config difference reports counts and masked line shapes only" "$(grep '^e2e-docs-guest: grub config' <<<"$grub_out")" "e2e-docs-guest: grub config diff removed=1 added=2
+e2e-docs-guest: grub config line < _
+e2e-docs-guest: grub config line > linux _ root=UUID ro console hugepagesz=N hugepages=N default_hugepagesz=N _
+e2e-docs-guest: grub config line > menuentry _"
+assert_contains "a GRUB config difference still names the failed assertion" "$grub_out" "e2e-docs-guest: generated GRUB config was not restored"
+case "$grub_out" in *hunter2* | *abc-123* | *secret-title*) bad "GRUB diff markers never echo values or titles" "leaked" ;; *) ok "GRUB diff markers never echo values or titles" ;; esac
 : >"$T586/nft-present"
 removed_err="$(CASE_PHASE=removed guest586 2>&1)"
 removed_rc=$?

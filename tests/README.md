@@ -245,7 +245,10 @@ state line ends with `pool=tcp-ok`, `tcp-timeout`, `tcp-refused` or `tcp-none`, 
 `remaining unit` lines give each unit's name (only `xmrig*` and `rigforge-*` names, else `?`), its
 two state words and its unit-file path, never a description, and up to three `remaining path`
 lines give the type (`ff` file, `lN` dangling symlink, ...) and path of matching entries under
-`/etc/systemd/system` and `/run/systemd/system`. Always discard the
+`/etc/systemd/system` and `/run/systemd/system`. When the generated GRUB config differs from the
+baseline, a `grub config diff` line gives the removed and added line counts and up to four
+`grub config line` shapes (kernel-parameter names, `root=LABEL`, `root=UUID` and the like, every
+other word `_`), never values or menu titles. Always discard the
 fixture after success, failure or timeout; the driver
 never deletes a caller-owned VM.
 
