@@ -144,6 +144,16 @@ for curl_mode in transport write200; do
     assert_contains "API write failure mode $curl_mode is explicit" "$api_err" "base API write probe"
 done
 : >"$T586/curl-count"
+stdout_only="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present FAKE_NFT_MODE=fail 2>/dev/null)"
+assert_contains "check failures reach stdout so the guest agent returns them" "$stdout_only" "e2e-docs-guest: nft inventory failed"
+rm -f "$T586/state/installed-boot-id"
+mkdir "$T586/state/installed-boot-id"
+abort_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present 2>/dev/null)"
+abort_rc=$?
+rmdir "$T586/state/installed-boot-id"
+assert_rc "an unexpected command failure aborts the verifier" "$abort_rc" 1
+assert_contains "an unexpected abort names its line on stdout" "$abort_out" "e2e-docs-guest: command failed at line "
+: >"$T586/curl-count"
 CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present
 assert_rc "guest verifier proves reboot autostart, pool, shares, API and nft state" "$?" 0
 printf 'boot-removed\n' >"$T586/boot-id"

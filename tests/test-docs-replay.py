@@ -106,6 +106,33 @@ class Agent(unittest.TestCase):
                 with self.assertRaises(ReplayError):
                     self.guest.run("true\n")
 
+    def test_exec_failure_reports_only_bounded_check_messages(self):
+        noise = b"token=secret-value\nunrelated output\n"
+        marked = b"".join(f"e2e-docs-guest: step {i}\n".encode() for i in range(5))
+        long_line = b"e2e-docs-guest: " + b"x" * 400 + b"\x1b[31m\n"
+        status = {"exited": True, "exitcode": 1,
+                  "out-data": base64.b64encode(noise + marked + long_line).decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as caught:
+                self.guest.run("true\n")
+        message = str(caught.exception)
+        self.assertTrue(message.startswith("guest check or documented command failed: "))
+        self.assertNotIn("secret-value", message)
+        self.assertNotIn("unrelated", message)
+        self.assertNotIn("step 0", message)
+        self.assertIn("step 4", message)
+        self.assertNotIn("\x1b", message)
+        self.assertEqual(message.count(" | "), 2)
+        self.assertLessEqual(len(message), 700)
+
+    def test_exec_failure_without_check_messages_stays_generic(self):
+        status = {"exited": True, "exitcode": 1,
+                  "out-data": base64.b64encode(b"token=secret-value\n").decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as caught:
+                self.guest.run("true\n")
+        self.assertEqual(str(caught.exception), "guest check or documented command failed")
+
     def test_exec_preserves_script_and_decodes_output(self):
         status = {"exited": True, "exitcode": 0,
                   "out-data": base64.b64encode(b"done\n").decode()}

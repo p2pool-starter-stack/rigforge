@@ -6,6 +6,10 @@ usage() {
     exit 2
 }
 
+exec 2>&1
+
+trap 'echo "e2e-docs-guest: command failed at line $LINENO" >&2' ERR
+
 fail() {
     echo "e2e-docs-guest: $*" >&2
     exit 1

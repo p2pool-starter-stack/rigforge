@@ -14,6 +14,7 @@ from xml.etree import ElementTree
 
 PROBE_TAG = "v99.99.99"
 ALLOWED_SECOND_SOURCE = "169.254.241.3"
+FAILURE_PREFIX = "e2e-docs-guest: "
 
 
 class ReplayError(Exception):
@@ -41,6 +42,16 @@ def recipes(root):
     if quick != commands["clone"] + commands["setup"]:
         raise ReplayError("README quick start and walkthrough commands differ")
     return commands
+
+
+def failure_detail(status):
+    try:
+        text = base64.b64decode(status.get("out-data", "")).decode("utf-8", "replace")
+    except ValueError:
+        return ""
+    lines = [re.sub(r"[^\x20-\x7e]", "?", line)[:200] for line in text.splitlines()
+             if line.startswith(FAILURE_PREFIX)]
+    return ": " + " | ".join(lines[-3:]) if lines else ""
 
 
 class Guest:
@@ -76,7 +87,7 @@ class Guest:
             status = self.agent("guest-exec-status", pid=pid)
             if status["exited"]:
                 if status.get("exitcode") != 0:
-                    raise ReplayError("guest check or documented command failed")
+                    raise ReplayError("guest check or documented command failed" + failure_detail(status))
                 if status.get("out-truncated"):
                     raise ReplayError("guest command output was truncated")
                 return base64.b64decode(status.get("out-data", "")).decode()

@@ -222,7 +222,10 @@ line byte-identical to the fresh baseline, hugetlbfs mounted at runtime and mini
 at donation zero. A stopped or unreachable guest after reboot is a platform failure
 (exit 2), never an autostart failure. Other failed assertions exit 1. The
 controller emits only fixed progress messages; raw guest output stays out of public
-evidence. Always discard the fixture after success, failure or timeout; the driver
+evidence. A failed guest step adds only the last three `e2e-docs-guest: ` lines
+the verifier printed (its fixed assertion messages, or the line of an unexpected
+abort), cut to 200 printable ASCII characters each, so a red row names the failing
+assertion without exposing any other guest output. Always discard the fixture after success, failure or timeout; the driver
 never deletes a caller-owned VM.
 
 The existing worker-to-stack `network` phase also makes a bounded request from a
