@@ -2,12 +2,48 @@
 # shellcheck shell=bash
 
 dash_curl() {
-    curl -kLfsS --max-time 10 ${E2E_DASH_AUTH:+-u "$E2E_DASH_AUTH"} "$E2E_DASH_URL" 2>/dev/null || true
+    local raw rc=0 meta="" body=""
+    raw=$(curl -kLfsS --max-time 10 ${E2E_DASH_AUTH:+-u "$E2E_DASH_AUTH"} -w '\n%{http_code} %{content_type} %{size_download}' "$E2E_DASH_URL" 2>/dev/null) || rc=$?
+    case "$raw" in
+    *$'\n'*)
+        meta=${raw##*$'\n'}
+        body=${raw%$'\n'*}
+        ;;
+    esac
+    [ -z "${DASH_META_FILE:-}" ] || printf 'curl_rc=%s read=%s\n' "$rc" "$meta" >"$DASH_META_FILE"
+    printf '%s' "$body"
+}
+
+dash_diag() {
+    local meta="curl_rc=n/a read=n/a"
+    [ -z "${DASH_META_FILE:-}" ] || [ ! -s "$DASH_META_FILE" ] || meta=$(tr -cd '[:print:]' <"$DASH_META_FILE" | cut -c1-160)
+    printf '  diag: last dashboard read: %s (read = http_code content_type bytes)\n' "$meta"
+    if [ -z "${DASH_BODY_FILE:-}" ] || [ ! -s "$DASH_BODY_FILE" ]; then
+        printf '  diag: shape: empty body\n'
+        return 0
+    fi
+    jq -r '
+        def nm: if type == "string" then (.[0:64] | tojson) else "<" + type + ">" end;
+        def st: if . == "online" or . == "offline" then . else "<" + type + ">" end;
+        "  diag: shape: top=" + type
+        + (if type == "object" then " workers_type=" + (.workers | type) else "" end)
+        + (if type == "object" and (.workers | type) == "array" then " workers_count=" + (.workers | length | tostring) else "" end),
+        (if type == "object" and (.workers | type) == "array"
+            then (.workers[0:20][] | "  diag: worker name=" + (if type == "object" then (.name | nm) else "<" + type + ">" end)
+                + " status=" + (if type == "object" then (.status | st) else "<n/a>" end))
+            else empty end)' "$DASH_BODY_FILE" 2>/dev/null || printf '  diag: shape: not JSON\n'
+}
+
+dash_report() {
+    dash_diag
+    rm -f "$DASH_META_FILE" "$DASH_BODY_FILE"
 }
 
 dash_worker_state() {
-    local state
-    state=$(dash_curl | jq -r --arg me "$1" '
+    local state body
+    body=$(dash_curl)
+    [ -z "${DASH_BODY_FILE:-}" ] || printf '%s' "$body" >"$DASH_BODY_FILE"
+    state=$(printf '%s' "$body" | jq -r --arg me "$1" '
         if type == "object" and (.workers | type) == "array"
             and all(.workers[]; type == "object" and (.name | type) == "string" and ((.status == "online") or (.status == "offline")))
         then (if any(.workers[]; .name == $me and .status == "online") then "online"
@@ -23,6 +59,8 @@ phase_dashboard() {
         return 0
     fi
     [ -n "${PITHEAD_URL:-}" ] || die "dashboard phase needs PITHEAD_URL to point the miner at the stack"
+    DASH_META_FILE=$(mktemp) && DASH_BODY_FILE=$(mktemp) || die "dashboard phase: cannot create diagnostics files"
+    export DASH_META_FILE DASH_BODY_FILE
     set_cfg ".pools[0].url = \"$PITHEAD_URL\""
     local me state waited=0 on_to="${E2E_DASH_ONLINE_TIMEOUT:-120}" to="${E2E_DROPOFF_TIMEOUT:-600}"
     me=$(hostname)
@@ -35,10 +73,12 @@ phase_dashboard() {
     case "$state" in
     online) ok "worker '$me' online in the dashboard payload after ${waited}s" ;;
     invalid)
+        dash_report
         bad "dashboard returned no valid workers array"
         return 0
         ;;
     *)
+        dash_report
         bad "worker '$me' not online in the dashboard payload within ${on_to}s"
         skip "offline check skipped: the worker was never online, so its later state proves nothing"
         return 0
@@ -52,8 +92,10 @@ phase_dashboard() {
         waited=$((waited + 15))
     done
     if [ "$waited" -lt "$to" ]; then
+        rm -f "$DASH_META_FILE" "$DASH_BODY_FILE"
         ok "stopped worker became offline within ${waited}s"
     else
+        dash_report
         bad "worker did not become offline in a valid workers array during the ${to}s window"
     fi
     "$RIGFORGE" start >/dev/null 2>&1

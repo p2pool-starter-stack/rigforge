@@ -78,7 +78,7 @@ not read by `parse_config` today, so it isn't in the table below.)
 | `xmrig` | `{"randomx":{"mode":"fast","init":-1,"init-avx2":-1}}` | Optional XMRig config overlay for keys RigForge does not model. It must be an object and is deep-merged after tuned overrides but before the `threads` cap. The root keys `pools`, `http`, `donate-level`, `donate-over-proxy`, `opencl`, and `cuda` are protected and refused even when their value is `null`, `false`, or empty. `randomx`, when present, must be an object, and three of its keys are validated: `mode` accepts `"auto"`, `"fast"` (the default), or `"light"`; `init` accepts `-1` (automatic, the default) or an integer from 1 through 2147483647; `init-avx2` accepts `-1` (automatic, the default), `0` (off), or `1` (on, when the CPU supports AVX2). A smaller `init`, such as `2`, reduces dataset-initialization contention on a co-located stack and after thermal resume. Wrong types and out-of-range values for these three stop setup. `cpu.rx` may also be an array or object that pins threads: an array entry is `-1` (any core), a core index below the host's logical CPU count, or an `[intensity, affinity]` pair (`"cpu":{"rx":[0,2,4,6]}` runs four threads on cores 0, 2, 4 and 6), and an object takes `threads` and an `affinity` core mask. A wrong type or a core beyond the host's logical CPUs stops setup with a message naming `xmrig.cpu.rx`. A pinned `cpu.rx` is excluded from `tune`, and an array longer than the `threads` cap, or than XMRig's auto-detected thread count, is cut to its leading entries (an array at or under both is kept as written). See [RandomX mode and initialization](#randomx-mode-and-initialization) and [XMRig's config reference](https://xmrig.com/docs/miner/config). |
 | `shared_host` | `false` | Opt-in bounded coexistence profile. Set an object with `cpu_quota_percent` (1–10000, percentage of one CPU), `memory_max_mb` (3072–1048576 MiB), and optional `existing_host_tuning: "preserve"` for an explicit dedicated-to-shared transition. Requires Linux systemd with unified cgroup v2; it disables global tuning and uses ordinary pages. See [Shared-host profile](shared-host.md). |
 | `tor_socks5` | `null` *(direct)* on a plain host; `127.0.0.1:9050` on an appliance rig | RigForge's **own** fetches go through one SOCKS5 proxy at `host:port`, e.g. `"127.0.0.1:9050"` for a local Tor client: `upgrade --check` (the GitHub releases API), the pinned XMRig source clone in `setup` and `upgrade`, and the `git fetch` of the remote-upgrade oneshot (`control_upgrade`) — and, when set, `setup`'s package-manager installs (`apt`, `dnf`, `pacman`, `brew`). Same address rules as a pool's `socks5` (host:port, not a URL; an empty string, a non-string or a bad port is refused by `parse_config`). Names resolve at the proxy (`socks5h` for git, curl's `--proxy socks5h://`, apt's `Acquire::http::Proxy`/`Acquire::https::Proxy`, dnf's `--setopt=proxy`, `ALL_PROXY` for pacman and brew), and with the key set these fetches and installs fail closed: an unreachable proxy is an error, never a direct connection. They ignore `NO_PROXY`, `~/.curlrc`, and git's system and global config, git speaks only https (a non-https `origin` is refused by `control-upgrade`), and a `config.json` that cannot be read is refused rather than read as "no proxy". The oneshot reads the key from `config.json` itself, so nothing is exported to the unit and an edit takes effect on its next run. **Appliance rigs are Tor-only:** when the key is absent, `setup` writes the local Tor client's `127.0.0.1:9050` into `config.json`, so the default is carried by the file and survives re-runs; an explicit `null` is the deliberate opt-out to direct. An appliance never runs a package manager at all — the toolchain is baked into the image and `setup` refuses installs rather than reaching `apt`. **While the key is set, `DONATION` must be `0`:** a non-zero donation makes XMRig dial its donation pool directly, and `setup`, `upgrade`, `apply` and remote `DONATION` writes refuse it (see the `DONATION` and `control` rows). This is separate from a pool's `socks5`, which only carries stratum for the miner. The `jq` bootstrap in `setup` runs before `config.json` can be read and stays the operator's to route. `doctor` reports the key (or the appliance default) and whether its port answers. RigForge does not install or run Tor. |
-| `add_to_path` | `false` | When `true`, setup installs a `rigforge` command on your PATH (a symlink in `/usr/local/bin`) so you can run `sudo rigforge <cmd>` from any directory. Off by default. `uninstall` removes it. |
+| `add_to_path` | `false` | When `true`, setup installs a `rigforge` command on your PATH (a symlink in `/usr/local/bin`) so you can run `sudo rigforge <cmd>` from any directory. Off by default. `uninstall` removes it. Ignored on a package install (a `.rigforge-package` marker), where the package owns the command. |
 
 ---
 
@@ -153,9 +153,17 @@ revision and provenance remain separate.
 
 `fast` remains the default and uses the full dataset for maximum hashrate. `light` uses one shared
 256 MiB cache and is intended for hosts that cannot spare the dataset memory; it is substantially
-slower. `auto` lets XMRig fall back to light if it cannot allocate the fast dataset, but RigForge still
-reserves HugePages for fast mode because allocation fallback does not make a safe smaller reservation.
-Choose `light` explicitly when the smaller reservation is required.
+slower. `auto` starts with fast, but when RigForge detects that available memory is below the ~2080 MiB
+threshold it automatically picks light mode, turns 1 GB pages off, and logs an info message — there is
+no hard floor or refusal. The rendered miner config then carries `mode: light`. While a fast or auto miner is running, its
+dataset memory is in use, so `auto` keeps the auto mode instead of re-reading memory; a running light miner
+holds only its small cache, so memory is checked as usual and `auto` returns to fast once enough is available. Light mode runs on any
+machine with enough RAM for a 256 MiB cache, at a fraction of fast-mode hashrate (expect it to be several
+times slower; it is not measured here). A CPU without AES-NI or AVX2 is likewise only a warning, with lower
+hashrate.
+
+Choosing `light` explicitly skips the memory check entirely and uses the smallest possible HugePages
+reservation (2 MB only). `auto` does the same thing under the hood when memory is low.
 
 Changing `xmrig.randomx.mode` and running `apply` immediately renders the new miner config. On Linux,
 re-run `setup` and reboot as well to resize the persistent HugePages reservation. Runtime reservation is
@@ -165,7 +173,9 @@ not reclaim a larger live pool automatically.
 `doctor` reports the configured mode. With the service stopped, it also warns before a `fast` start
 when `MemAvailable` (or `MemFree` on older kernels) plus free HugePages is below the 2080 MiB dataset
 lower bound. This is an early dataset warning, not an estimate of whether the cache, per-thread
-scratchpads, or every NUMA replica will fit.
+scratchpads, or every NUMA replica will fit. For `auto`, it reports the chosen mode (fast or light)
+and the available memory; for `auto` with low memory it notes the degraded-performance path without
+refusing to start.
 
 > Don't put a wallet address in the worker `user` when using Pithead. The stack handles payouts
 > centrally; the pool `user` is just a rig label (it defaults to the hostname so you can tell workers
@@ -190,9 +200,9 @@ you care about:
 | `coin` | `null` (automatic) — let XMRig choose the algorithm for a RandomX coin by case-insensitive name or code: `monero`/`XMR`, `arqma`/`ARQ`, `graft`/`GRFT`, `wownero`/`WOW`, `zephyr`/`ZEPH`, `townforge`, or `yadacoin`/`YDA`. Unknown values and non-RandomX coins such as Sumokoin and Ravencoin are rejected. |
 | `keepalive` | `true` — send Stratum keepalive requests to prevent an idle connection timing out. |
 | `tls` | `false` — set `true` when you connect on the pool's TLS/SSL port. |
-| `tls-fingerprint` | `null` (no pin) — the pool cert's SHA-256 as 64 hex chars. XMRig does no CA validation on stratum TLS, so the pin is the only server authentication; without it, TLS encrypts but doesn't authenticate. Requires `"tls": true`. See [Pithead Integration › Stratum over TLS](pithead-integration.md#stratum-over-tls-optional). |
+| `tls-fingerprint` | `null` (no pin) — the pool cert's SHA-256 as 64 hex chars. XMRig does no CA validation on stratum TLS, so the pin is the only server authentication; without it, TLS encrypts but doesn't authenticate. Requires `"tls": true`. An empty string is refused rather than dropped: XMRig compares an empty pin with every certificate and matches none, and dropping the key would turn that into no verification at all. See [Pithead Integration › Stratum over TLS](pithead-integration.md#stratum-over-tls-optional). |
 | `sni` | `false` — send the pool hostname through TLS SNI for a name-based TLS endpoint. Accepts only JSON `true` or `false`; use it with `tls`. |
-| `socks5` | `null` (direct connection) — dial this pool through a SOCKS5 proxy at `host:port`, e.g. `"127.0.0.1:9050"` for a local Tor client. Same address rules as `url`. XMRig sends the pool's **hostname** to the proxy rather than resolving it first, so a v3 `.onion` stratum works with no extra setting — and a normal hostname never leaks to a local resolver, which is why a remote pool is better over `127.0.0.1:9050` than direct when the rig runs Tor. RigForge points the miner at a proxy; running one is yours to arrange. A direct pool remains allowed by owner choice: pair `tls: true` with `tls-fingerprint` so a direct connection is at least encrypted and pinned to the cert you checked. |
+| `socks5` | `null` (direct connection) — dial this pool through a SOCKS5 proxy at `host:port`, e.g. `"127.0.0.1:9050"` for a local Tor client. Same address rules as `url`. XMRig sends the pool's **hostname** to the proxy rather than resolving it first, so a v3 `.onion` stratum works with no extra setting — and a normal hostname never leaks to a local resolver, which is why a remote pool is better over `127.0.0.1:9050` than direct when the rig runs Tor. An empty string is refused rather than read as unset. RigForge points the miner at a proxy; running one is yours to arrange. A direct pool remains allowed by owner choice: pair `tls: true` with `tls-fingerprint` so a direct connection is at least encrypted and pinned to the cert you checked. |
 | `enabled` | `true` — allow XMRig to connect to this entry in the failover list. |
 | `daemon` | Omitted for Stratum; a strict boolean. Set `true` for solo mining. A `daemon+` URL implies `true`; explicit `false` with that scheme is refused. |
 | `daemon-poll-interval` | Omitted; XMRig defaults to 1000 milliseconds. A positive JSON integer no greater than 9007199254740991, only valid for a daemon pool. |
@@ -331,7 +341,7 @@ sudo ./rigforge.sh apply
 
 `apply` re-reads `config.json`, regenerates the live XMRig config, and restarts the service, with no
 recompile. It's the path for a `pools` change, a new rig label, TLS, failover pools, and the like. (On
-macOS — **deprecated, unsupported and untested since 2026-09-14** — there's no service, so `apply`
+macOS (best effort) there's no service, so `apply`
 regenerates the config and you restart the miner yourself; see
 [Operations › Running on macOS](operations.md#running-on-macos).)
 
