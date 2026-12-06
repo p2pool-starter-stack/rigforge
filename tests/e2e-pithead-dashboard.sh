@@ -14,6 +14,19 @@ dash_curl() {
     printf '%s' "$body"
 }
 
+dash_shape() {
+    jq -r '
+        def nm: if type == "string" then (.[0:64] | gsub("[^ -~]"; "?") | tojson) else "<" + type + ">" end;
+        def st: if . == "online" or . == "offline" then . else "<" + type + ">" end;
+        "  diag: shape: top=" + type
+        + (if type == "object" then " workers_type=" + (.workers | type) else "" end)
+        + (if type == "object" and (.workers | type) == "array" then " workers_count=" + (.workers | length | tostring) else "" end),
+        (if type == "object" and (.workers | type) == "array"
+            then (.workers[0:20][] | "  diag: worker name=" + (if type == "object" then (.name | nm) else "<" + type + ">" end)
+                + " status=" + (if type == "object" then (.status | st) else "<n/a>" end))
+            else empty end)' 2>/dev/null || printf '  diag: shape: not JSON\n'
+}
+
 dash_diag() {
     local meta="curl_rc=n/a read=n/a"
     [ -z "${DASH_META_FILE:-}" ] || [ ! -s "$DASH_META_FILE" ] || meta=$(tr -cd '[:print:]' <"$DASH_META_FILE" | cut -c1-160)
@@ -22,16 +35,7 @@ dash_diag() {
         printf '  diag: shape: empty body\n'
         return 0
     fi
-    jq -r '
-        def nm: if type == "string" then (.[0:64] | tojson) else "<" + type + ">" end;
-        def st: if . == "online" or . == "offline" then . else "<" + type + ">" end;
-        "  diag: shape: top=" + type
-        + (if type == "object" then " workers_type=" + (.workers | type) else "" end)
-        + (if type == "object" and (.workers | type) == "array" then " workers_count=" + (.workers | length | tostring) else "" end),
-        (if type == "object" and (.workers | type) == "array"
-            then (.workers[0:20][] | "  diag: worker name=" + (if type == "object" then (.name | nm) else "<" + type + ">" end)
-                + " status=" + (if type == "object" then (.status | st) else "<n/a>" end))
-            else empty end)' "$DASH_BODY_FILE" 2>/dev/null || printf '  diag: shape: not JSON\n'
+    cat "$DASH_BODY_FILE"
 }
 
 dash_report() {
@@ -42,7 +46,7 @@ dash_report() {
 dash_worker_state() {
     local state body
     body=$(dash_curl)
-    [ -z "${DASH_BODY_FILE:-}" ] || printf '%s' "$body" >"$DASH_BODY_FILE"
+    [ -z "${DASH_BODY_FILE:-}" ] || if [ -n "$body" ]; then printf '%s' "$body" | dash_shape >"$DASH_BODY_FILE"; else : >"$DASH_BODY_FILE"; fi
     state=$(printf '%s' "$body" | jq -r --arg me "$1" '
         if type == "object" and (.workers | type) == "array"
             and all(.workers[]; type == "object" and (.name | type) == "string" and ((.status == "online") or (.status == "offline")))

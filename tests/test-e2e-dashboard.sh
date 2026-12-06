@@ -79,11 +79,16 @@ assert_contains "a top-level array is reported without a jq error (#4686)" "$out
 out="$(pd_run 'if [ ! -f "'"$DDIR"'/diag-offline" ]; then touch "'"$DDIR"'/diag-offline"; printf "{\"workers\":[{\"name\":\"%s\",\"status\":\"online\"}]}" "$(hostname)"; else printf "{\"workers\":[{\"name\":\"%s\",\"status\":\"online\"}]}" "$(hostname)"; fi')"
 assert_contains "the offline timeout prints the last payload shape (#4686)" "$out" "BAD worker did not become offline"
 assert_contains "the offline timeout names the worker still online (#4686)" "$out" "status=online"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n%%s" "{\\"workers\\":\\"bad\\"}" "404 text/html 16"\nexit 22\n' >"$DDIR/bin/curl"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >"$DC_ARGS"\nprintf "%%s\\n%%s" "{\\"workers\\":\\"bad\\"}" "404 text/html 16"\nexit 22\n' >"$DDIR/bin/curl"
 out="$( (
     source "$DASH_SRC"
-    DASH_META_FILE="$DDIR/meta"
+    DASH_META_FILE="$DDIR/meta" DC_ARGS="$DDIR/args.meta"
+    export DC_ARGS
     E2E_DASH_URL="http://stack-host/api/state" PATH="$DDIR/bin:$PATH" dash_curl >/dev/null
     cat "$DDIR/meta"
 ) 2>&1)"
 assert_contains "dash_curl records the curl exit status and the HTTP read (#4686)" "$out" "curl_rc=22 read=404 text/html 16"
+assert_contains "dash_curl asks curl for the HTTP status, content type and size (#4686)" "$(cat "$DDIR/args.meta")" '%{http_code} %{content_type} %{size_download}'
+out="$(pd_run 'printf "%s" "{\"workers\":[{\"name\":\"a\\u009b31mX\\u202eY\",\"status\":\"online\"},{\"name\":\"b\\u001b[2J\",\"status\":\"x\"}]}"')"
+assert_contains "a worker name is reduced to printable ASCII (#4686)" "$out" 'diag: worker name="a?31mX?Y" status=online'
+assert_absent "no raw ESC byte reaches the diagnostics (#4686)" "$out" $'\033'
