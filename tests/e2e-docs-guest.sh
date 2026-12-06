@@ -291,6 +291,29 @@ _api_connection_counts() {
     printf '%s' "$out"
 }
 
+_xmrig_log_tail() {
+    local journal="$1" tail_text
+    tail_text="$({ grep -E '^(\[[0-9: .-]+\] +)?(net|cpu|randomx|miner|http|config|signal|msr) +[A-Za-z]' <<<"$journal" || true; } | tail -4 | awk '
+        BEGIN {
+            n = split("net cpu randomx miner http config signal msr use pool new job speed max accepted rejected ready threads dataset init allocated huge pages memory algo rx connect connection error closed reset timeout refused unreachable failed unauthorized login socket tls resolve dns paused resumed started stopped ready disabled enabled available supported unsupported not found cannot unable to open file read write denied permission no peer closed", words, " ")
+            for (i = 1; i <= n; i++) known[words[i]] = 1
+        }
+        {
+            sub(/^\[[^]]*\] +/, "")
+            out = ""
+            for (i = 1; i <= NF; i++) {
+                word = tolower($i)
+                sub(/[:,]$/, "", word)
+                token = (word ~ /^[a-z]+$/ && (word in known)) ? word : "_"
+                if (token == "_" && out ~ /(^| )_$/) continue
+                out = out (out == "" ? "" : " ") token
+            }
+            printf "%s%s", (NR > 1 ? " / " : ""), substr(out, 1, 36)
+        }')"
+    [[ "$tail_text" =~ ^[A-Za-z_\ /]{0,200}$ ]] || tail_text='?'
+    printf '%s' "$tail_text"
+}
+
 _xmrig_failure_marker() {
     local raw journal key value state="" line_count n statuses="" token
     raw="$(systemctl show xmrig.service -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus -p NRestarts 2>/dev/null || true)"
@@ -322,7 +345,10 @@ _xmrig_failure_marker() {
     echo "e2e-docs-guest: xmrig progress$(_journal_counts "$journal" \
         'dns:dns|resolve|unknown host|bad address|getaddrinfo' 'tmo:timed out|timeout' \
         'route:no route|network is unreachable|host is unreachable' 'auth:unauthorized|login|auth' \
-        'tls:tls|ssl|certificate' 'pool:use pool' 'job:new job' 'acc:accepted')" >&2
+        'tls:tls|ssl|certificate' 'pool:use pool' 'job:new job' 'acc:accepted' \
+        'tnet:^(\[[0-9: .-]+\] +)?net +' 'tcpu:^(\[[0-9: .-]+\] +)?cpu +' 'trx:^(\[[0-9: .-]+\] +)?randomx +' \
+        'tmin:^(\[[0-9: .-]+\] +)?miner +')" >&2
+    echo "e2e-docs-guest: xmrig log tail: $(_xmrig_log_tail "$journal")" >&2
 }
 
 _assert_enabled_active() {
