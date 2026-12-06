@@ -54,7 +54,7 @@ def failure_detail(status):
         return ""
     lines = [re.sub(r"[^A-Za-z0-9 ._:'()/=,-]", "?", line)[:200] for line in text.splitlines()
              if line.startswith(FAILURE_PREFIX)]
-    return ": " + " | ".join(lines[-3:]) if lines else ""
+    return ": " + " | ".join(lines[-4:]) if lines else ""
 
 
 class Guest:

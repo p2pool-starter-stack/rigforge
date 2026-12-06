@@ -254,8 +254,19 @@ _pool_tcp_probe() {
     printf '%s' "$result"
 }
 
+_journal_counts() {
+    local journal="$1" entry n out=""
+    shift
+    for entry in "$@"; do
+        n="$(grep -Eic "${entry#*:}" <<<"$journal" || true)"
+        [[ "$n" =~ ^[0-9]{1,6}$ ]] || n='?'
+        out+=" ${entry%%:*}=$n"
+    done
+    printf '%s' "$out"
+}
+
 _xmrig_failure_marker() {
-    local raw journal key value state="" line_count n classes="" entry statuses="" token
+    local raw journal key value state="" line_count n statuses="" token
     raw="$(systemctl show xmrig.service -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus -p NRestarts 2>/dev/null || true)"
     while IFS='=' read -r key value; do
         [[ "$value" =~ ^[A-Za-z0-9_-]{1,32}$ ]] || value='?'
@@ -273,18 +284,18 @@ _xmrig_failure_marker() {
         if [[ "$n" =~ ^[0-9]{1,4}$ && "$token" =~ ^status=[0-9]{1,3}/[A-Z]{2,12}$ ]]; then
             statuses+=" st=${token#status=}:$n"
         fi
-    done < <(grep -Eo 'status=[0-9]{1,3}/[A-Z]{2,12}' <<<"$journal" | sort | uniq -c | sort -rn | head -3)
-    for entry in 'mem:alloc|out of memory|no memory' 'sig:signal|killed|segfault|illegal|core dump' \
+    done < <({ grep -Eo 'status=[0-9]{1,3}/[A-Z]{2,12}' <<<"$journal" || true; } | sort | uniq -c | sort -rn | head -3)
+    [[ "$line_count" =~ ^[0-9]{1,6}$ ]] || line_count='?'
+    echo "e2e-docs-guest: xmrig journal lines=$line_count$statuses$(_journal_counts "$journal" \
+        'mem:alloc|out of memory|no memory' 'sig:signal|killed|segfault|illegal|core dump' \
         'conn:connect error|refused|unreachable|no active pools' 'cfg:config|json|parse|unknown option|invalid' \
         'huge:huge ?pages?' 'msr:msr' 'exit:exited|exit code|status=|failed with result' \
         'perm:permission|denied|not permitted' 'bind:bind|address already' \
-        'nofile:no such file|not found|no valid|no pool' 'rx:randomx' 'err:error' 'fail:failed'; do
-        n="$(grep -Eic "${entry#*:}" <<<"$journal" || true)"
-        [[ "$n" =~ ^[0-9]{1,6}$ ]] || n='?'
-        classes+=" ${entry%%:*}=$n"
-    done
-    [[ "$line_count" =~ ^[0-9]{1,6}$ ]] || line_count='?'
-    echo "e2e-docs-guest: xmrig journal lines=$line_count$statuses$classes" >&2
+        'nofile:no such file|not found|no valid|no pool' 'rx:randomx' 'err:error' 'fail:failed')" >&2
+    echo "e2e-docs-guest: xmrig progress$(_journal_counts "$journal" \
+        'dns:dns|resolve|unknown host|bad address|getaddrinfo' 'tmo:timed out|timeout' \
+        'route:no route|network is unreachable|host is unreachable' 'auth:unauthorized|login|auth' \
+        'tls:tls|ssl|certificate' 'pool:use pool' 'job:new job' 'acc:accepted')" >&2
 }
 
 _assert_enabled_active() {
