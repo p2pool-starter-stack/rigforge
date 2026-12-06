@@ -249,7 +249,7 @@ _xmrig_failure_marker() {
     done <<<"$raw"
     echo "e2e-docs-guest: xmrig state${state:- unavailable}" >&2
     journal="$(journalctl -u xmrig.service -b --no-pager -o cat 2>/dev/null || true)"
-    line_count="$(grep -c '' <<<"$journal" || true)"
+    line_count="$(printf '%s' "$journal" | grep -c '' || true)"
     for entry in 'mem:alloc|out of memory|no memory' 'sig:signal|killed|segfault|illegal|core dump' \
         'conn:connect error|refused|unreachable|no active pools' 'cfg:config|json|parse|unknown option|invalid' \
         'huge:huge ?pages?' 'msr:msr' 'exit:exited|exit code|status=|failed with result'; do
