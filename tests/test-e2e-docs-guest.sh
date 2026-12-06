@@ -209,8 +209,38 @@ rmdir "$T586/state/installed-boot-id"
 assert_rc "an unexpected command failure aborts the verifier" "$abort_rc" 1
 assert_contains "an unexpected abort names its line on stdout" "$abort_out" "e2e-docs-guest: command failed at line "
 : >"$T586/curl-count"
+hp_run() {
+    CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present 2>&1
+}
+hp_out="$(hp_run)"
+assert_contains "installed fails when GRUB defaults carry no HugePages reservation" "$hp_out" "e2e-docs-guest: GRUB defaults carry no HugePages reservation"
+assert_eq_586 "the HugePages marker reports the defaults shape, no drop-ins, no flags and the live shape" "$(grep '^e2e-docs-guest: hugepages' <<<"$hp_out")" "e2e-docs-guest: hugepages grub defaults cmdline: quiet
+e2e-docs-guest: hugepages config flagged=0 total=0 live cmdline: root quiet"
+printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet hugepagesz=2M hugepages=1168 secret=hunter2"\n' >"$T586/grub"
+hp_out="$(hp_run)"
+assert_contains "installed fails when the generated GRUB config carries no HugePages reservation" "$hp_out" "e2e-docs-guest: generated GRUB config carries no HugePages reservation"
+mkdir -p "$T586/grub.d"
+: >"$T586/grub.d/50-cloudimg-settings.cfg"
+printf '%s\n' "linux /boot/vmlinuz root=UUID=abc ro hugepagesz=2M hugepages=1168" >"$T586/grub.cfg"
+hp_out="$(hp_run)"
+assert_contains "installed fails when the booted command line carries no HugePages reservation" "$hp_out" "e2e-docs-guest: the booted kernel command line carries no HugePages reservation"
+assert_eq_586 "the HugePages marker lists drop-in names and masks values" "$(grep '^e2e-docs-guest: hugepages' <<<"$hp_out")" "e2e-docs-guest: hugepages grub defaults cmdline: quiet hugepagesz=N hugepages=N _
+e2e-docs-guest: hugepages grub drop-in 50-cloudimg-settings.cfg
+e2e-docs-guest: hugepages config flagged=1 total=0 live cmdline: root quiet"
+case "$hp_out" in *hunter2* | *abc*) bad "the HugePages marker never echoes values" "leaked" ;; *) ok "the HugePages marker never echoes values" ;; esac
+printf 'root=fixture quiet hugepagesz=2M hugepages=1168\n' >"$T586/cmdline"
+hp_out="$(hp_run)"
+assert_contains "installed fails when no 2 MiB HugePages are reserved" "$hp_out" "e2e-docs-guest: no 2 MiB HugePages are reserved after the setup reboot"
+printf '1168\n' >"$T586/hugepages-2m"
+: >"$T586/curl-count"
 CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present
-assert_rc "guest verifier proves reboot autostart, pool, shares, API and nft state" "$?" 0
+assert_rc "guest verifier proves reboot autostart, pool, shares, API, nft and HugePages state" "$?" 0
+printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$T586/grub"
+printf 'generated grub fixture\n' >"$T586/grub.cfg"
+printf 'root=fixture quiet\n' >"$T586/cmdline"
+printf '0\n' >"$T586/hugepages-2m"
+rm -rf "$T586/grub.d"
+mkdir -p "$T586/grub.d"
 printf 'boot-removed\n' >"$T586/boot-id"
 rm "$T586/nft-present"
 CASE_PHASE=removed guest586
@@ -221,18 +251,19 @@ grub_out="$(CASE_PHASE=removed guest586 2>/dev/null)"
 grub_rc=$?
 mv "$T586/grub.cfg.saved" "$T586/grub.cfg"
 assert_rc "a changed generated GRUB config fails the removed check" "$grub_rc" 1
-assert_eq_586 "a GRUB config difference reports counts and masked line shapes only" "$(grep '^e2e-docs-guest: grub config' <<<"$grub_out")" "e2e-docs-guest: grub config diff removed=1 added=2
+assert_eq_586 "a GRUB config difference reports counts and masked line shapes only" "$(grep '^e2e-docs-guest: grub config' <<<"$grub_out")" "e2e-docs-guest: grub config diff removed=1 added=2 flagged=1
 e2e-docs-guest: grub config line < _
 e2e-docs-guest: grub config line > linux _ root=UUID ro console hugepagesz=N hugepages=N default_hugepagesz=N _
 e2e-docs-guest: grub config line > menuentry _"
 assert_contains "a managed kernel flag in the generated GRUB config names the failed assertion" "$grub_out" "e2e-docs-guest: generated GRUB config still has managed kernel flags"
 case "$grub_out" in *hunter2* | *abc-123* | *secret-title*) bad "GRUB diff markers never echo values or titles" "leaked" ;; *) ok "GRUB diff markers never echo values or titles" ;; esac
+printf '%s\n' "linux /boot/vmlinuz-6.8 root=UUID=abc-123 ro msr.allow_writes=on" >"$T586/grub.cfg"
+CASE_PHASE=removed guest586 >/dev/null 2>&1
+assert_rc "a managed msr.allow_writes flag in the generated GRUB config fails the removed check" "$?" 1
 printf '%s\n' "linux /boot/vmlinuz-6.8 root=UUID=abc-123 ro console=tty1 quiet" "menuentry 'Ubuntu regenerated' {" >"$T586/grub.cfg"
+printf 'root=UUID=regenerated quiet\n' >"$T586/cmdline"
 CASE_PHASE=removed guest586 >/dev/null 2>&1
-assert_rc "a regenerated GRUB config without managed flags passes the removed check" "$?" 0
-printf 'generated grub fixture\n' >"$T586/grub.cfg"
-CASE_PHASE=removed guest586 >/dev/null 2>&1
-assert_rc "the removed check passes again with the original config and snapshots it" "$?" 0
+assert_rc "a regenerated GRUB config and command line without managed flags pass the removed check and are snapshotted" "$?" 0
 : >"$T586/nft-present"
 removed_err="$(CASE_PHASE=removed guest586 2>&1)"
 removed_rc=$?
@@ -344,17 +375,23 @@ assert_contains "missing hugetlbfs is explicit" "$mount_err" "hugetlbfs is not m
 planted="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service E2E_SYSTEMD_SYSTEM_DIR="$T586/units-persistent" 2>&1)"
 assert_rc "appliance verifier fails when a persistent unit exists" "$?" 1
 assert_contains "planted persistent unit is explicit" "$planted" "wrote persistent units"
+cp "$T586/grub.cfg" "$T586/grub.cfg.regenerated"
 printf 'changed after uninstall\n' >"$T586/grub.cfg"
 grub_app="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service 2>&1)"
 assert_rc "appliance verifier fails when the generated GRUB config changes" "$?" 1
 assert_contains "a changed GRUB config under appliance mode is explicit" "$grub_app" "appliance mode changed the generated GRUB config"
-printf 'generated grub fixture\n' >"$T586/grub.cfg"
-cp "$T586/cmdline" "$T586/cmdline.saved"
-printf 'root=fixture quiet changed\n' >"$T586/cmdline"
+mv "$T586/grub.cfg.regenerated" "$T586/grub.cfg"
+cp "$T586/cmdline" "$T586/cmdline.regenerated"
+printf 'root=UUID=regenerated quiet changed\n' >"$T586/cmdline"
 cmd_app="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service 2>&1)"
 assert_rc "appliance verifier fails when the kernel command line changes" "$?" 1
 assert_contains "a changed kernel command line under appliance mode is explicit" "$cmd_app" "appliance mode changed the kernel command line"
-mv "$T586/cmdline.saved" "$T586/cmdline"
+mv "$T586/cmdline.regenerated" "$T586/cmdline"
+mv "$T586/state/grub-config-removed" "$T586/state/grub-config-removed.saved"
+snap_app="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service 2>&1)"
+assert_rc "appliance verifier fails without the post-uninstall snapshot" "$?" 1
+assert_contains "a missing post-uninstall snapshot is explicit" "$snap_app" "the post-uninstall snapshot is missing"
+mv "$T586/state/grub-config-removed.saved" "$T586/state/grub-config-removed"
 CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service
 assert_rc "appliance verifier proves runtime-only units with the baseline files intact" "$?" 0
 

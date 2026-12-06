@@ -249,9 +249,13 @@ lines give the type (`ff` file, `lN` dangling symlink, ...) and path of matching
 it (the image's baked config and the regenerated one differ in root device spelling and entries),
 so uninstall is checked for byte-identical `/etc/default/grub` and drop-ins, no
 managed kernel flag in the generated config or the live command line, and the appliance leg compares against
-the post-uninstall snapshot. When a managed flag remains in the generated GRUB config, a `grub config diff` line gives the removed and added line counts and up to four
-`grub config line` shapes (kernel-parameter names, `root=LABEL`, `root=UUID` and the like, every
-other word `_`), never values or menu titles. Always discard the
+the post-uninstall snapshot. When a managed flag remains in the generated GRUB config, a `grub config diff` line gives the removed and added line counts and the number of
+lines carrying a managed flag (`flagged=`; the counts and the next lines compare against the pre-setup file, so regeneration noise can fill them),
+and up to four `grub config line` shapes (kernel-parameter names, `root=LABEL`, `root=UUID` and the like, every
+other word `_`), never values or menu titles. After the setup reboot the installed check also requires the GRUB defaults, the generated
+GRUB config and the booted command line to carry the HugePages reservation, and 2 MiB pages to be reserved; a failure prints
+the `GRUB_CMDLINE_LINUX_DEFAULT` parameter shape, the GRUB drop-in file names, the flagged-line count, the reserved page count and
+the live command-line shape (kernel-parameter names only). Always discard the
 fixture after success, failure or timeout; the driver
 never deletes a caller-owned VM.
 

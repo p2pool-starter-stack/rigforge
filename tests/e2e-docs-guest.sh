@@ -446,6 +446,7 @@ phase_installed() {
     _assert_nft_table_present
     _assert_accepted_shares
     _assert_read_only_api
+    _assert_hugepages_and_grub
 }
 
 phase_upgraded() {
@@ -650,7 +651,7 @@ _grub_config_marker() {
     local diff_text counts shapes
     diff_text="$(diff "$BASELINE/grub-config" <(read_file "$(grub_config)") || true)"
     counts="$(awk '/^< / {a++} /^> / {b++} END {printf "removed=%d added=%d", a, b}' <<<"$diff_text")"
-    echo "e2e-docs-guest: grub config diff $counts" >&2
+    echo "e2e-docs-guest: grub config diff $counts flagged=$(grep -Ec '(^| )(default_)?hugepagesz=|(^| )hugepages=|(^| )msr\.allow_writes=' <<<"$(read_file "$(grub_config)")" || true)" >&2
     shapes="$({ grep -E '^[<>] ' <<<"$diff_text" || true; } | head -4 | awk '
         BEGIN {
             n = split("linux initrd menuentry set search root ro rw console quiet splash hugepages hugepagesz default_hugepagesz msr.allow_writes nomodeset net.ifnames biosdevname vt.handoff recordfail timeout default savedefault load_video insmod gfxmode", words, " ")
@@ -682,6 +683,68 @@ _grub_config_marker() {
         [[ "$line" =~ ^[\<\>]\ [A-Za-z0-9_=.\ -]{0,100}$ ]] || line='? ?'
         echo "e2e-docs-guest: grub config line $line" >&2
     done <<<"$shapes"
+}
+
+_cmdline_shape() {
+    awk '
+        BEGIN {
+            n = split("quiet splash console root ro rw hugepages hugepagesz default_hugepagesz msr.allow_writes nomodeset net.ifnames biosdevname transparent_hugepage mitigations", words, " ")
+            for (i = 1; i <= n; i++) known[words[i]] = 1
+        }
+        {
+            out = ""
+            for (i = 1; i <= NF; i++) {
+                key = index($i, "=")
+                name = key > 0 ? substr($i, 1, key - 1) : $i
+                value = key > 0 ? substr($i, key + 1) : ""
+                if (!(name in known)) {
+                    shape = "_"
+                } else if (name ~ /hugepages$|hugepagesz$/) {
+                    shape = name "=" (value ~ /^[0-9]+[KMG]?$/ ? "N" : "_")
+                } else {
+                    shape = name
+                }
+                if (shape == "_" && out ~ /(^| )_$/) continue
+                out = out (out == "" ? "" : " ") shape
+            }
+            print substr(out, 1, 120)
+        }'
+}
+
+_hugepages_grub_marker() {
+    local defaults flagged name shown=0 total
+    defaults="$(read_file "$GRUB_DEFAULT_FILE" | sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"$/\1/p' | head -1 | _cmdline_shape)"
+    echo "e2e-docs-guest: hugepages grub defaults cmdline: $defaults" >&2
+    while IFS= read -r name && [ "$shown" -lt 4 ]; do
+        [[ "$name" =~ ^[A-Za-z0-9._-]{1,48}$ ]] || name='?'
+        echo "e2e-docs-guest: hugepages grub drop-in $name" >&2
+        shown=$((shown + 1))
+    done < <({ find "$GRUB_DROPIN_DIR" -maxdepth 1 -type f -printf '%f\n' 2>/dev/null || true; } | sort | head -4)
+    flagged="$(grep -Ec '(^| )(default_)?hugepagesz=|(^| )hugepages=' <<<"$(read_file "$(grub_config)")" || true)"
+    [[ "$flagged" =~ ^[0-9]{1,6}$ ]] || flagged='?'
+    total="$(hugepages_total)"
+    [[ "$total" =~ ^[0-9]{1,9}$ ]] || total='?'
+    echo "e2e-docs-guest: hugepages config flagged=$flagged total=$total live cmdline: $(_cmdline_shape <<<"$(read_file "$CMDLINE_FILE")")" >&2
+}
+
+_assert_hugepages_and_grub() {
+    local pattern='(^| )(default_)?hugepagesz=|(^| )hugepages='
+    grep -Eq "$pattern" <<<"$(read_file "$GRUB_DEFAULT_FILE")" || {
+        _hugepages_grub_marker
+        fail "GRUB defaults carry no HugePages reservation"
+    }
+    grep -Eq "$pattern" <<<"$(read_file "$(grub_config)")" || {
+        _hugepages_grub_marker
+        fail "generated GRUB config carries no HugePages reservation"
+    }
+    grep -Eq "$pattern" "$CMDLINE_FILE" || {
+        _hugepages_grub_marker
+        fail "the booted kernel command line carries no HugePages reservation"
+    }
+    [ "$(hugepages_total)" -gt 0 ] 2>/dev/null || {
+        _hugepages_grub_marker
+        fail "no 2 MiB HugePages are reserved after the setup reboot"
+    }
 }
 
 _remaining_units_marker() {
