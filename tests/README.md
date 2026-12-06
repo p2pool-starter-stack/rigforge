@@ -233,7 +233,9 @@ and `NRestarts` (values of 1 to 32 characters from `[A-Za-z0-9_-]`, otherwise `?
 `unavailable` when systemd cannot be read) and, for the unit's journal of the boot, the
 line count, up to three distinct `status=N/WORD` exit tokens with their counts (`st=`) and
 per-class counts (`mem`, `sig`, `conn`, `cfg`, `huge`, `msr`, `exit`, `perm`, `bind`,
-`nofile`, `rx`, `err`, `fail`), never journal text. Always discard the
+`nofile`, `rx`, `err`, `fail`), never journal text. When xmrig has no established pool peer, the same
+state line ends with `pool=tcp-ok`, `tcp-timeout`, `tcp-refused` or `tcp-none`, the result of a
+3-second TCP connect from the guest to the resolved pool address, which is never printed. Always discard the
 fixture after success, failure or timeout; the driver
 never deletes a caller-owned VM.
 

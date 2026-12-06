@@ -238,6 +238,22 @@ phase_dry_run_check() {
     done
 }
 
+_pool_tcp_probe() {
+    local address result=none rc
+    while read -r address; do
+        [[ "$address" =~ ^[0-9A-Fa-f:.]{2,45}$ ]] || continue
+        rc=0
+        timeout 3 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$address" "$POOL_PORT" >/dev/null 2>&1 || rc=$?
+        case "$rc" in
+        0) result=ok ;;
+        124) result=timeout ;;
+        *) result=refused ;;
+        esac
+        [ "$result" != ok ] || break
+    done <"$STATE_DIR/pool-addresses"
+    printf '%s' "$result"
+}
+
 _xmrig_failure_marker() {
     local raw journal key value state="" line_count n classes="" entry statuses="" token
     raw="$(systemctl show xmrig.service -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus -p NRestarts 2>/dev/null || true)"
@@ -247,6 +263,9 @@ _xmrig_failure_marker() {
         ActiveState | SubState | Result | ExecMainCode | ExecMainStatus | NRestarts) state+=" $key=$value" ;;
         esac
     done <<<"$raw"
+    if [[ "${1:-}" =~ ^[a-z0-9=-]{1,32}$ ]]; then
+        state+=" $1"
+    fi
     echo "e2e-docs-guest: xmrig state${state:- unavailable}" >&2
     journal="$(journalctl -u xmrig.service -b --no-pager -o cat 2>/dev/null || true)"
     line_count="$(printf '%s' "$journal" | grep -c '' || true)"
@@ -303,7 +322,10 @@ _assert_expected_peers() {
         sleep "$SHARE_INTERVAL"
         waited=$((waited + SHARE_INTERVAL))
     done
-    [ -n "$peer" ] || fail "xmrig has no established pool peer within ${ACTIVE_TIMEOUT}s"
+    [ -n "$peer" ] || {
+        _xmrig_failure_marker "pool=tcp-$(_pool_tcp_probe)"
+        fail "xmrig has no established pool peer within ${ACTIVE_TIMEOUT}s"
+    }
     while IFS= read -r peer; do peer_is_pool "$peer" || fail "xmrig has an unexpected peer"; done <<<"$peer"
 }
 

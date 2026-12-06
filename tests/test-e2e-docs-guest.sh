@@ -96,6 +96,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
     '*) n=0; [ -f "$FAKE_CURL_COUNT" ] && n=$(cat "$FAKE_CURL_COUNT"); n=$((n + 1)); printf "%s" "$n" >"$FAKE_CURL_COUNT"; printf "{\"donate_level\":%s,\"hashrate\":{\"total\":[1]},\"connection\":{\"accepted\":%s,\"rejected\":0}}\n" "${FAKE_DONATE_LEVEL:-0}" "$n" ;;' \
     'esac' >"$T586/bin/curl"
 printf '%s\n' '#!/usr/bin/env bash' ':' >"$T586/bin/sleep"
+printf '%s\n' '#!/usr/bin/env bash' 'exit "${FAKE_TIMEOUT_RC:-0}"' >"$T586/bin/timeout"
 chmod +x "$T586/bin"/*
 
 guest586() {
@@ -168,6 +169,15 @@ empty_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_INACTIVE=1 FAKE
 assert_eq_586 "a failing systemctl show is reported as unavailable" "$(grep '^e2e-docs-guest: xmrig state' <<<"$empty_out")" "e2e-docs-guest: xmrig state unavailable"
 assert_eq_586 "an empty journal counts zero lines" "$(grep '^e2e-docs-guest: xmrig journal' <<<"$empty_out")" "e2e-docs-guest: xmrig journal lines=0 mem=0 sig=0 conn=0 cfg=0 huge=0 msr=0 exit=0 perm=0 bind=0 nofile=0 rx=0 err=0 fail=0"
 rm -f "$T586/state/installed-boot-id"
+for probe in "0 tcp-ok" "124 tcp-timeout" "1 tcp-refused"; do
+    peer_state="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_RESOLVED_ADDRESS=10.0.0.9 FAKE_TIMEOUT_RC="${probe%% *}" \
+        FAKE_XMRIG_SHOW='ActiveState=active\nSubState=running\n' 2>/dev/null)"
+    assert_eq_586 "a missing pool peer reports the guest TCP probe ${probe#* }" "$(grep '^e2e-docs-guest: xmrig state' <<<"$peer_state")" "e2e-docs-guest: xmrig state ActiveState=active SubState=running pool=${probe#* }"
+    assert_contains "a missing pool peer still names the failed assertion (${probe#* })" "$peer_state" "e2e-docs-guest: xmrig has no established pool peer within 1s"
+done
+peer_state="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_XMRIG_SHOW='ActiveState=active\n' 2>/dev/null)"
+assert_eq_586 "an unresolvable pool address is never probed" "$(grep '^e2e-docs-guest: xmrig state' <<<"$peer_state")" "e2e-docs-guest: xmrig state ActiveState=active pool=tcp-none"
+case "$peer_state" in *"$POOL_ADDRESS"*) bad "pool probe never echoes the address" "leaked" ;; *) ok "pool probe never echoes the address" ;; esac
 mkdir "$T586/state/installed-boot-id"
 abort_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present 2>/dev/null)"
 abort_rc=$?
