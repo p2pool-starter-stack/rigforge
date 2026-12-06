@@ -45,11 +45,14 @@ def recipes(root):
 
 
 def failure_detail(status):
+    data = status.get("out-data", "")
+    if not isinstance(data, str):
+        return ""
     try:
-        text = base64.b64decode(status.get("out-data", "")).decode("utf-8", "replace")
+        text = base64.b64decode(data).decode("utf-8", "replace")
     except ValueError:
         return ""
-    lines = [re.sub(r"[^\x20-\x7e]", "?", line)[:200] for line in text.splitlines()
+    lines = [re.sub(r"[^A-Za-z0-9 ._:'()/=,-]", "?", line)[:200] for line in text.splitlines()
              if line.startswith(FAILURE_PREFIX)]
     return ": " + " | ".join(lines[-3:]) if lines else ""
 
