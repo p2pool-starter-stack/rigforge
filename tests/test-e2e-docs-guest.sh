@@ -156,10 +156,11 @@ inactive_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_INACTIVE=1 F
 inactive_rc=$?
 assert_rc "an inactive xmrig after reboot fails the installed check" "$inactive_rc" 1
 assert_eq_586() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$3], got [$2]"; fi; }
-assert_eq_586 "autostart failure prints exactly the six diagnostic lines" "$(grep -c '^e2e-docs-guest: ' <<<"$inactive_out")" 6
+assert_eq_586 "autostart failure prints exactly the seven diagnostic lines" "$(grep -c '^e2e-docs-guest: ' <<<"$inactive_out")" 7
 assert_eq_586 "autostart failure reports the API as unavailable before the live config is read" "$(grep '^e2e-docs-guest: xmrig api' <<<"$inactive_out")" "e2e-docs-guest: xmrig api unavailable"
 assert_eq_586 "autostart failure reports the classified progress counts" "$(grep '^e2e-docs-guest: xmrig progress' <<<"$inactive_out")" "e2e-docs-guest: xmrig progress dns=0 tmo=0 route=0 auth=0 tls=0 pool=1 job=2 acc=0 tnet=1 tcpu=0 trx=0 tmin=0"
 assert_eq_586 "autostart failure reports the xmrig log tail" "$(grep '^e2e-docs-guest: xmrig log tail' <<<"$inactive_out")" "e2e-docs-guest: xmrig log tail: net use pool"
+assert_eq_586 "autostart failure reports the xmrig log head" "$(grep '^e2e-docs-guest: xmrig log head' <<<"$inactive_out")" "e2e-docs-guest: xmrig log head: net use pool"
 assert_eq_586 "autostart failure reports exactly the fixed-schema unit state" "$(grep '^e2e-docs-guest: xmrig state' <<<"$inactive_out")" "e2e-docs-guest: xmrig state ActiveState=failed SubState=failed Result=exit-code ExecMainCode=1 ExecMainStatus=3 NRestarts=0"
 assert_eq_586 "autostart failure reports exactly the classified journal counts" "$(grep '^e2e-docs-guest: xmrig journal' <<<"$inactive_out")" "e2e-docs-guest: xmrig journal lines=10 st=3/FAILURE:2 st=203/EXEC:1 mem=1 sig=0 conn=1 cfg=0 huge=0 msr=0 exit=3 perm=1 bind=0 nofile=0 rx=0 err=1 fail=0"
 case "$inactive_out" in *hunter2* | */secret/path*) bad "autostart diagnostics never echo journal text or unlisted properties" "leaked" ;; *) ok "autostart diagnostics never echo journal text or unlisted properties" ;; esac
@@ -173,6 +174,7 @@ assert_eq_586 "a failing systemctl show is reported as unavailable" "$(grep '^e2
 assert_eq_586 "a journal without exit tokens raises no spurious trap line" "$(grep -c 'command failed at line' <<<"$empty_out" || true)" 0
 assert_eq_586 "an empty journal reports zero progress" "$(grep '^e2e-docs-guest: xmrig progress' <<<"$empty_out")" "e2e-docs-guest: xmrig progress dns=0 tmo=0 route=0 auth=0 tls=0 pool=0 job=0 acc=0 tnet=0 tcpu=0 trx=0 tmin=0"
 assert_eq_586 "an empty journal has an empty log tail" "$(grep '^e2e-docs-guest: xmrig log tail' <<<"$empty_out")" "e2e-docs-guest: xmrig log tail: "
+assert_eq_586 "an empty journal has an empty log head" "$(grep '^e2e-docs-guest: xmrig log head' <<<"$empty_out")" "e2e-docs-guest: xmrig log head: "
 assert_eq_586 "an empty journal counts zero lines" "$(grep '^e2e-docs-guest: xmrig journal' <<<"$empty_out")" "e2e-docs-guest: xmrig journal lines=0 mem=0 sig=0 conn=0 cfg=0 huge=0 msr=0 exit=0 perm=0 bind=0 nofile=0 rx=0 err=0 fail=0"
 rm -f "$T586/state/installed-boot-id"
 for probe in "0 tcp-ok" "124 tcp-timeout" "1 tcp-refused"; do
@@ -188,12 +190,16 @@ case "$api_state" in *"x.y.z.w"*) bad "API error text is never echoed" "leaked" 
 api_state="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_RESOLVED_ADDRESS=10.0.0.9 FAKE_API_JSON='not json' 2>/dev/null)"
 assert_eq_586 "an unreadable API summary is reported as unavailable" "$(grep '^e2e-docs-guest: xmrig api' <<<"$api_state")" "e2e-docs-guest: xmrig api unavailable"
 peer_state="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_XMRIG_SHOW='ActiveState=active\n' 2>/dev/null)"
-assert_eq_586 "a missing pool peer prints exactly state, journal, api, progress, log tail and the assertion" "$(grep -c '^e2e-docs-guest: ' <<<"$peer_state")" 6
+assert_eq_586 "a missing pool peer prints exactly state, journal, api, progress, log head, log tail and the assertion" "$(grep -c '^e2e-docs-guest: ' <<<"$peer_state")" 7
 assert_eq_586 "an unresolvable pool address is never probed" "$(grep '^e2e-docs-guest: xmrig state' <<<"$peer_state")" "e2e-docs-guest: xmrig state ActiveState=active pool=tcp-none"
 case "$peer_state" in *"$POOL_ADDRESS"*) bad "pool probe never echoes the address" "leaked" ;; *) ok "pool probe never echoes the address" ;; esac
 tail_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_RESOLVED_ADDRESS=10.0.0.9 \
     FAKE_JOURNAL='[2026-12-06 03:34:11.123]  net      use pool 10.77.0.1:3333 algo rx/0\n[2026-12-06 03:34:12.000]  net      connect error: Connection refused (docs-replay secret-pass-77)\n[2026-12-06 03:34:13.000]  randomx  init dataset algo rx/0 (4 threads) seed abcdef\n[2026-12-06 03:34:14.000]  cpu      READY threads 4/4 (4) huge pages 0% 0/4 memory 8192 KB\n[2026-12-06 03:34:15.000]  net      user alice token hunter2\nsystemd: Started xmrig\n' 2>/dev/null)"
 assert_eq_586 "the xmrig log tail keeps only vocabulary words from the last four xmrig lines" "$(grep '^e2e-docs-guest: xmrig log tail' <<<"$tail_out")" "e2e-docs-guest: xmrig log tail: net connect error connection refused / randomx init dataset algo _ / cpu ready threads _ huge pages _ mem / net _"
+assert_eq_586 "the xmrig log head keeps the first four xmrig lines" "$(grep '^e2e-docs-guest: xmrig log head' <<<"$tail_out")" "e2e-docs-guest: xmrig log head: net use pool _ algo _ / net connect error connection refused / randomx init dataset algo _ / cpu ready threads _ huge pages _ mem"
+sym_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_RESOLVED_ADDRESS=10.0.0.9 \
+    FAKE_JOURNAL='[2026-12-06 03:34:11.123]  net      [10.77.0.1:3333] 0.1\n[2026-12-06 03:34:12.123]  net\n' 2>/dev/null)"
+assert_eq_586 "an xmrig line whose first word after the tag is not a word is still reported" "$(grep '^e2e-docs-guest: xmrig log head' <<<"$sym_out")" "e2e-docs-guest: xmrig log head: net _ / net"
 case "$tail_out" in *10.77.0.1* | *secret-pass* | *alice* | *hunter2* | *abcdef*) bad "the xmrig log tail never echoes addresses, users or values" "leaked" ;; *) ok "the xmrig log tail never echoes addresses, users or values" ;; esac
 mkdir "$T586/state/installed-boot-id"
 abort_out="$(CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present 2>/dev/null)"

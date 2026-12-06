@@ -108,16 +108,16 @@ class Agent(unittest.TestCase):
 
     def test_exec_failure_reports_only_bounded_check_messages(self):
         noise = b"token=secret-value\nunrelated output\n"
-        marked = b"".join(f"e2e-docs-guest: step {i}\n".encode() for i in range(7))
+        marked = b"".join(f"e2e-docs-guest: step {i}\n".encode() for i in range(9))
         status = {"exited": True, "exitcode": 1,
                   "out-data": base64.b64encode(noise + marked).decode()}
         with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
             with self.assertRaises(ReplayError) as caught:
                 self.guest.run("true\n")
         self.assertEqual(str(caught.exception),
-                         "guest check or documented command failed: e2e-docs-guest: step 1"
-                         " | e2e-docs-guest: step 2 | e2e-docs-guest: step 3 | e2e-docs-guest: step 4"
-                         " | e2e-docs-guest: step 5 | e2e-docs-guest: step 6")
+                         "guest check or documented command failed: e2e-docs-guest: step 2"
+                         " | e2e-docs-guest: step 3 | e2e-docs-guest: step 4 | e2e-docs-guest: step 5"
+                         " | e2e-docs-guest: step 6 | e2e-docs-guest: step 7 | e2e-docs-guest: step 8")
 
     def test_exec_failure_detail_is_capped_and_sanitised(self):
         hostile = (b"e2e-docs-guest: a\x1b[31m[x](http://h) @user <b>\n"

@@ -292,8 +292,8 @@ _api_connection_counts() {
 }
 
 _xmrig_log_tail() {
-    local journal="$1" tail_text
-    tail_text="$({ grep -E '^(\[[0-9: .-]+\] +)?(net|cpu|randomx|miner|http|config|signal|msr) +[A-Za-z]' <<<"$journal" || true; } | tail -4 | awk '
+    local journal="$1" pick="${2:-tail}" tail_text
+    tail_text="$({ grep -E '^(\[[0-9: .-]+\] +)?(net|cpu|randomx|miner|http|config|signal|msr)( |$)' <<<"$journal" || true; } | "$pick" -4 | awk '
         BEGIN {
             n = split("net cpu randomx miner http config signal msr use pool new job speed max accepted rejected ready threads dataset init allocated huge pages memory algo rx connect connection error closed reset timeout refused unreachable failed unauthorized login socket tls resolve dns paused resumed started stopped ready disabled enabled available supported unsupported not found cannot unable to open file read write denied permission no peer closed", words, " ")
             for (i = 1; i <= n; i++) known[words[i]] = 1
@@ -348,7 +348,8 @@ _xmrig_failure_marker() {
         'tls:tls|ssl|certificate' 'pool:use pool' 'job:new job' 'acc:accepted' \
         'tnet:^(\[[0-9: .-]+\] +)?net +' 'tcpu:^(\[[0-9: .-]+\] +)?cpu +' 'trx:^(\[[0-9: .-]+\] +)?randomx +' \
         'tmin:^(\[[0-9: .-]+\] +)?miner +')" >&2
-    echo "e2e-docs-guest: xmrig log tail: $(_xmrig_log_tail "$journal")" >&2
+    echo "e2e-docs-guest: xmrig log head: $(_xmrig_log_tail "$journal" head)" >&2
+    echo "e2e-docs-guest: xmrig log tail: $(_xmrig_log_tail "$journal" tail)" >&2
 }
 
 _assert_enabled_active() {
