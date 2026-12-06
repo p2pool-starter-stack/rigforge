@@ -1344,6 +1344,10 @@ _wait_sister_api() {
     warn "Sister API is not active and listening; check journalctl -u rigforge-api.service."
     return 1
 }
+_disable_units() {
+    local u
+    for u in "$@"; do sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now "$u" 2>/dev/null || true; done
+}
 install_api() {
     [ "$OS_TYPE" == "Linux" ] || return 0
     local svc="$SYSTEMD_DIR/rigforge-api.service" rsvc="$SYSTEMD_DIR/rigforge-api-refresh.service" rtmr="$SYSTEMD_DIR/rigforge-api-refresh.timer"
@@ -1354,7 +1358,7 @@ install_api() {
     fi
     if [ "${API_MODE:-disabled}" = "disabled" ]; then
         if [ -f "$svc" ] || [ -f "$rtmr" ]; then
-            sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-api.service rigforge-api-refresh.timer 2>/dev/null || true
+            _disable_units rigforge-api.service rigforge-api-refresh.timer
             sudo rm -f "$svc" "$rsvc" "$rtmr"
             sudo systemctl daemon-reload 2>/dev/null || true
             log "Sister API disabled."
@@ -2152,13 +2156,12 @@ uninstall() {
         log "Left system user '$_mu' in place — remove it yourself with: sudo userdel $_mu"
     fi
     if [ -f "$SYSTEMD_DIR/rigforge-api.socket" ] || [ -f "$SYSTEMD_DIR/rigforge-api.service" ]; then
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-api.socket rigforge-api.service rigforge-api-refresh.timer 2>/dev/null || true
+        _disable_units rigforge-api.socket rigforge-api.service rigforge-api-refresh.timer
         sudo rm -f "$SYSTEMD_DIR/rigforge-api.socket" "$SYSTEMD_DIR/rigforge-api@.service" \
             "$SYSTEMD_DIR/rigforge-api.service" "$SYSTEMD_DIR/rigforge-api-refresh.service" "$SYSTEMD_DIR/rigforge-api-refresh.timer"
     fi
     if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ]; then
-        # #308: tear down the remote-upgrade units too, or uninstall leaves a live code-update surface.
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path 2>/dev/null || true
+        _disable_units rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path
         sudo rm -f "$SYSTEMD_DIR/rigforge-control.service" "$SYSTEMD_DIR/rigforge-control-apply.service" "$SYSTEMD_DIR/rigforge-control-apply.path" \
             "$SYSTEMD_DIR/rigforge-control-upgrade.service" "$SYSTEMD_DIR/rigforge-control-upgrade.path"
     fi
