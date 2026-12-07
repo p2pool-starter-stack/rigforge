@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+
+ROOT=${RIGFORGE_PKG_ROOT:-}
+UNITS="xmrig.service rigforge-upgrade.service rigforge-autotune.timer rigforge-autotune.service rigforge-watchdog.timer rigforge-watchdog.service rigforge-api.service rigforge-api-refresh.timer rigforge-api-refresh.service rigforge-control.service rigforge-control-apply.path rigforge-control-apply.service rigforge-control-upgrade.path rigforge-control-upgrade.service"
+
+case "$1" in
+remove)
+    U=$ROOT/etc/systemd/system
+    if [ -d "$ROOT/run/systemd/system" ]; then
+        systemctl stop rigforge-upgrade.service
+        for unit in $UNITS; do
+            case "$unit" in *.timer | *.path) svc=${unit%.*}.service ;; *) svc=$unit ;; esac
+            grep -Eqs '/usr/lib/rigforge/|RIGFORGE_STATE=/var/lib/rigforge$' "$U/$svc" || continue
+            if grep -qs '^\[Install\]' "$U/$unit"; then systemctl disable --now "$unit"; else systemctl stop "$unit"; fi
+        done
+    fi
+    ;;
+esac
+
+exit 0
