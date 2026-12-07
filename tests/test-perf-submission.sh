@@ -257,6 +257,20 @@ if command -v git >/dev/null 2>&1; then
         echo 'FAIL: a forced tag checkout and return reached the saved baseline (#739)'
         exit 1
     }
+    rm -rf "$M/store"
+    out=$(migrate 2>&1)
+    grep -q 'restored tests/perf-baselines/.json from git history' <<<"$out" || {
+        echo 'FAIL: an update that deleted the tracked baseline was not restored from git history (#739)'
+        exit 1
+    }
+    jq -e '.bench_1m_hs == 1' "$M/store/.json" >/dev/null || {
+        echo 'FAIL: the restored baseline is not the last committed copy (#739)'
+        exit 1
+    }
+    [ ! -e "$M/store/.history.jsonl" ] || {
+        echo 'FAIL: a file never committed was invented (#739)'
+        exit 1
+    }
 else
     echo '  SKIP: git not present (kcov container); the Test suite job runs the forced-checkout case'
 fi

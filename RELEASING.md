@@ -247,8 +247,8 @@ keep their tolerance report and the recording judge until the history exists. Th
 checkout, in `E2E_PERF_BASELINE_DIR` (default `/var/lib/rigforge-perf-baselines`), because a checkout
 of another tag, which the `upgrade` phase does, replaces or deletes files the checkout tracks. The
 `E2E_PERF_RECORD=1` / `E2E_PERF_FORCE=1` / `E2E_PERF_TAG` flow writes them there, and every `e2e-real.sh`
-run first copies this host's file from `tests/perf-baselines/` into that directory when it is not
-already there (see `tests/perf-baselines/README.md`).
+run first copies this host's file from `tests/perf-baselines/` (or, when the update already deleted
+it, the last committed copy from git history) into that directory when it is not already there (see `tests/perf-baselines/README.md`).
 
 To verify a downloaded bundle: `sha256sum -c SHA256SUMS` (see
 [SECURITY.md › Release integrity](./SECURITY.md#release-integrity)).

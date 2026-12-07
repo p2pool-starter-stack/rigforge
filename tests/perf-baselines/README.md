@@ -11,8 +11,10 @@ another tag (the `upgrade` phase does one) replaces or deletes any file the chec
 are read and recorded in `E2E_PERF_BASELINE_DIR` (default `/var/lib/rigforge-perf-baselines`; use an
 absolute path). Every `e2e-real.sh` run first copies this host's `<hostname>.json` and
 `<hostname>.history.jsonl` from this directory into that one when they are not already there, before any
-phase can check out another tag. A rig that updates by hand should copy its own files out before
-pulling; the removed copies are in git history. In report mode (the default) a regression against them is
+phase can check out another tag. When the update has already deleted them from the checkout, it
+restores the last committed copy from git history instead and says so. An uncommitted re-recording
+that a forced update discarded is gone before any RigForge code runs: collect re-recorded files before
+updating, as recording always required. In report mode (the default) a regression against them is
 printed, not failed; the gate (`E2E_PERF_MODE=gate`) judges against `E2E_PERF_HISTORY`, not these
 files.
 
