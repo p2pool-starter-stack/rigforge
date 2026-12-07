@@ -37,7 +37,7 @@ mkdir -p "$BIN/live" "$BIN/root/tests/e2e" "$BIN/root/tests/e2e-24"
 cp "$ROOT/tests/e2e/linux.sh" "$BIN/root/tests/e2e/"
 echo 'FROM img24' >"$BIN/root/tests/e2e-24/Dockerfile"
 echo 'FROM img26' >"$BIN/root/tests/e2e/Dockerfile"
-printf '#!/bin/sh\necho "isolation@$1"\n' >"$BIN/root/tests/e2e/isolation.sh"
+printf '#!/bin/sh\necho "isolation@$1"\n[ "$1" != "${FAKE_FAIL-}" ]\n' >"$BIN/root/tests/e2e/isolation.sh"
 cat >"$BIN/live/docker" <<'EOF'
 #!/bin/sh
 [ "$1" = run ] || exit 0
@@ -49,6 +49,7 @@ for a in "$@"; do
     image="$a"
 done
 echo "$pass@$image"
+[ "$image" != "${FAKE_FAIL-}" ]
 EOF
 chmod +x "$BIN/live/docker"
 ran() {
@@ -60,6 +61,13 @@ check 0 "linux.sh isolation runs only the isolation pass, on 24.04 then 26.04" t
 ALL="deploy@img24 deploy@img26 appliance@img24 appliance@img26 isolation@img24 isolation@img26 "
 check 0 "linux.sh all runs every pass in order on both images" test "$(ran all)" = "$ALL"
 check 0 "linux.sh runs every pass on both images by default" test "$(ran)" = "$ALL"
+for m in deploy appliance isolation; do
+    for img in img24 img26; do
+        check 1 "linux.sh $m fails when only its $img pass fails" env FAKE_FAIL="$img" PATH="$BIN/live:$BIN" "$BIN/bash" "$BIN/root/tests/e2e/linux.sh" "$m"
+    done
+done
+AFTER="$(env FAKE_FAIL=img24 PATH="$BIN/live:$BIN" "$BIN/bash" "$BIN/root/tests/e2e/linux.sh" deploy | grep -xE 'deploy@img2[46]' | tr '\n' ' ')"
+check 0 "linux.sh still runs the 26.04 pass after the 24.04 pass fails" test "$AFTER" = "deploy@img24 deploy@img26 "
 rm "$BIN/root/tests/e2e-24/Dockerfile"
 check 1 "linux.sh exits 1 when the 24.04 pin is unreadable" env PATH="$BIN/live:$BIN" "$BIN/bash" "$BIN/root/tests/e2e/linux.sh" deploy
 check 0 "linux.sh names the unreadable 24.04 pin" bash -c '"$@" 2>&1 | grep -q "tests/e2e-24/Dockerfile"' _ env PATH="$BIN/live:$BIN" "$BIN/bash" "$BIN/root/tests/e2e/linux.sh" deploy
@@ -68,6 +76,20 @@ echo 'FROM img24' >"$BIN/root/tests/e2e-24/Dockerfile"
 check 1 "linux.sh exits 1 when the 26.04 pin is empty" env PATH="$BIN/live:$BIN" "$BIN/bash" "$BIN/root/tests/e2e/linux.sh" deploy
 check 0 "the 24.04 e2e image is a digest-pinned ubuntu:24.04" grep -qE '^FROM ubuntu:24\.04@sha256:[0-9a-f]{64}$' "$ROOT/tests/e2e-24/Dockerfile"
 check 0 "the 26.04 e2e image is a digest-pinned ubuntu:26.04" grep -qE '^FROM ubuntu:26\.04@sha256:[0-9a-f]{64}$' "$ROOT/tests/e2e/Dockerfile"
+
+mkdir "$BIN/iso"
+cat >"$BIN/iso/docker" <<'EOF'
+#!/bin/sh
+echo "$*" >>"$DOCKER_LOG"
+[ "$1" != run ]
+EOF
+printf '#!/bin/sh\nexit 0\n' >"$BIN/iso/sleep"
+chmod +x "$BIN/iso/docker" "$BIN/iso/sleep"
+check 1 "isolation.sh fails when the image it is given cannot be prepared" env DOCKER_LOG="$BIN/iso.log" PATH="$BIN/iso:$BIN" "$BIN/bash" "$ROOT/tests/e2e/isolation.sh" img-given
+check 0 "isolation.sh prepares the image it is given" grep -qE '^run .* img-given bash -c ' "$BIN/iso.log"
+check 1 "isolation.sh prepares no other image" bash -c 'grep -E "^run " "$1" | grep -vqE " img-given bash -c "' _ "$BIN/iso.log"
+check 1 "isolation.sh refuses to run without an image" env DOCKER_LOG="$BIN/iso-none.log" PATH="$BIN/iso:$BIN" "$BIN/bash" "$ROOT/tests/e2e/isolation.sh"
+check 1 "isolation.sh without an image starts no container" grep -q '^run ' "$BIN/iso-none.log"
 
 GATE_LINE="$(grep -F 'scripts/require-success.sh' "$ROOT/.github/workflows/ci.yml")"
 for id in deploy appliance isolation allowlist; do
