@@ -8,7 +8,9 @@ Legacy per-host `xmrig --bench=1M` baselines for the `e2e-real` `perf` phase —
 read only when `E2E_PERF_HISTORY` is unset and are no longer the way to record; delete them once every
 rig's history lives in the caller's store. They are untracked and gitignored: the committed copies were
 removed, and each rig keeps its own. Set `E2E_PERF_BASELINE_DIR` to read and record them somewhere other
-than this directory. In report mode (the default) a regression against them is
+than this directory (use an absolute path). Files that an earlier release tracked here are deleted by
+the update that removes them: copy any a rig still needs into `E2E_PERF_BASELINE_DIR` first, or read
+them from git history. In report mode (the default) a regression against them is
 printed, not failed; the gate (`E2E_PERF_MODE=gate`) judges against `E2E_PERF_HISTORY`, not these
 files.
 
@@ -21,7 +23,7 @@ E2E_PERF_RECORD=1 sudo bash tests/e2e-real.sh perf
 ```
 
 Hashrate is hardware: when a rig's hardware or BIOS tuning changes deliberately, start a new class
-history or re-record in the same PR that documents the change.
+history or re-record with `E2E_PERF_FORCE=1` and note the change in the release notes.
 
 ## Per-release history (never lose a benchmark)
 

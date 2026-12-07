@@ -40,6 +40,5 @@ graphify-out/
 
 /target/
 
-# Recorded perf baselines stay on the rig that measured them (tests/perf-baselines/README.md)
 /tests/perf-baselines/*.json
 /tests/perf-baselines/*.history.jsonl

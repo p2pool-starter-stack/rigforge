@@ -9020,6 +9020,7 @@ fi
 
 # ---------------------------------------------------------------------------
 echo "== unit: e2e-real perf record gate (#214/#267) =="
+unset E2E_PERF_BASELINE_DIR
 PJ="$(mktemp -d "$SANDBOX/pj.XXXXXX")"
 sed -n '/^ok() {$/,/^}/p; /^bad() {$/,/^}/p; /^summary() {$/,/^}/p; /^_perf_[a-z]*()/,/^}/p; /^perf()/,/^}/p' "$ROOT/tests/e2e-real.sh" >"$PJ/fns.sh"
 cat >"$PJ/rigforge-stub" <<'EOF'
@@ -9076,9 +9077,10 @@ assert_rc "record: a configured baseline dir records (#739)" "$rc" "0"
 assert_eq "record: baseline lands in the configured dir (#739)" "$(jq -r .bench_1m_hs "$PJ/baseline-store/$host.json")" "9000.0"
 assert_eq "record: history lands in the configured dir (#739)" "$(grep -c . "$PJ/baseline-store/$host.history.jsonl")" "1"
 assert_eq "record: nothing written into the checkout (#739)" "$(ls "$PJ/tests/perf-baselines")" ""
+printf '{"bench_1m_hs": 1.0, "cpu": "x", "recorded": "2026-07-10"}\n' >"$PJ/tests/perf-baselines/$host.json"
 out="$(STUB_BENCH_HS=9000.0 E2E_PERF_BASELINE_DIR="$PJ/baseline-store" run_perf)"
-assert_contains "report: a configured baseline dir is read (#739)" "$out" "of baseline 9000"
-assert_absent "report: the configured baseline is found, not 'no history' (#739)" "$out" "no history for class"
+assert_contains "report: the configured baseline dir is read, not the checkout's (#739)" "$out" "of baseline 9000"
+rm "$PJ/tests/perf-baselines/$host.json"
 
 # #362: the DynamicUser services (control/api) can't traverse a checkout under a mode-750 $HOME —
 # require_traversable_checkout catches it before any phase runs. Same extraction+eval technique as

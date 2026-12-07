@@ -18,6 +18,7 @@ fi
 exit 0
 STUB
 chmod +x "$D/rigforge"
+unset E2E_PERF_BASELINE_DIR
 hostname() { printf ''; }
 lscpu() { echo 'Model name: test CPU'; }
 phase() { :; }
