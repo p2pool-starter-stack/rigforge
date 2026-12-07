@@ -21,7 +21,7 @@ whole process, and most of it is automated.
 
 | Requirement | Recommendation |
 |---|---|
-| **Operating system** | Ubuntu Server **24.04 LTS** and **26.04 LTS** (amd64) are fully supported. **macOS is best effort**: most of it works and some features are degraded (see [Running on macOS](operations.md#running-on-macos)). Ubuntu 22.04 and Debian 12 are no longer listed or tested ([ADR 0003, D9](adr/0003-package-ownership-upgrade-authority-and-key-custody.md#d9-support-matrix)); they and other Linux distros are courtesy. |
+| **Operating system** | Ubuntu Server **24.04 LTS** and **26.04 LTS** (amd64) are fully supported. **macOS is best effort**: most of it works and some features are degraded (see [Running on macOS](operations.md#running-on-macos)). Ubuntu 22.04 and Debian 12 are not in the support matrix ([ADR 0003, D9](adr/0003-package-ownership-upgrade-authority-and-key-custody.md#d9-support-matrix)), so they are no longer listed or tested; they and other Linux distros are courtesy. |
 | **CPU** | 64-bit x86 with **AVX2** is strongly recommended for RandomX performance. More and faster cores mean more hashrate. |
 | **RAM** | **~2.3 GB free** for RandomX fast mode (a 2080 MB dataset + 256 MB cache), plus ~2 MB of L3 cache per mining thread. **4 GB+** recommended. |
 | **Privileges** | `root` for `setup` (it installs packages and tunes the kernel, so run it with `sudo`). Looking is free: `status`, `logs`, and `backup` never need root. |
@@ -51,7 +51,7 @@ so run `rigforge backup` before and `rigforge restore` after. Brew cannot do the
 HugePages, MSR): on Linux, that is `rigforge setup`'s job, and Linuxbrew's user-owned prefix is not a
 safe place for code that root-run units execute, so prefer the git route below on a Linux rig.
 
-### Install with apt (Debian / Ubuntu on Linux)
+### Install with apt (Ubuntu)
 
 The apt steps (signing key, source entry, `apt install rigforge`) are in the
 [README](../README.md), under **Prefer `apt`?**. Installing changes nothing on the host: the

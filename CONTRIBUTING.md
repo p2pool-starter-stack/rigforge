@@ -142,13 +142,13 @@ match never reaches the public log, and zizmor runs its online audits with `GH_T
 against a pinned action fails the gate. gitleaks skips the weekly schedule, which exists only for
 zizmor's advisory re-audit; history does not change between pushes. Checkouts set
 `persist-credentials: false` because CI never pushes. The Ubuntu test suite still drives the
-deprecated Darwin paths through stubs (#493), and the container e2e runs the standard deploy,
-`RIGFORGE_APPLIANCE=1` (#348) and the isolation pass.
+best-effort Darwin paths through stubs (#493), and the container e2e runs the standard deploy,
+`RIGFORGE_APPLIANCE=1` (#348) and the isolation pass on both Ubuntu 24.04 and 26.04.
 
 Dependabot opens bump PRs (labelled `dependencies` so they queue first) for every manifest it can
 read: GitHub Actions, the pre-commit hooks, the Python CI tools in `tools/requirements-ci.txt`, the
 npm devDependency, and the container test images pinned by tag and digest in the Dockerfiles under
-`tests/e2e/`, `tests/coverage/` and `tests/docker/`. The tools no manifest can express —
+`tests/e2e/`, `tests/e2e-24/`, `tests/coverage/` and `tests/docker/`. The tools no manifest can express —
 shellcheck, shfmt, actionlint, gitleaks, lychee and jq, installed by curl with a sha256 check — are
 watched by the weekly `tool-bump.yml` watcher; the Rust toolchain pin in `rust-toolchain.toml` and
 cargo-deny are registered there too, and Dependabot's `cargo` entry covers `Cargo.lock`. The watcher

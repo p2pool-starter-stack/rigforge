@@ -127,7 +127,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 See [SECURITY.md › Release integrity](SECURITY.md#release-integrity) for what this does and
 doesn't prove — deploying from a git checkout at the release tag is the stronger anchor.
 
-**Prefer `apt`?** Debian and Ubuntu installs can track releases through the project's signed apt
+**Prefer `apt`?** Ubuntu installs can track releases through the project's signed apt
 repository. Install the signing key and check its printed fingerprint against
 [`packaging/apt/fingerprint`](packaging/apt/fingerprint) in this repository:
 
