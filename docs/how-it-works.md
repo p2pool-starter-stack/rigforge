@@ -291,6 +291,12 @@ instead. `RIGFORGE_APPLIANCE=1` adapts setup to that contract (pithead#797):
 - Runtime mounts only. `hugetlbfs` is mounted directly instead of via `fstab`, and the
   `limits.conf` memlock append is skipped — the unit already sets `LimitMEMLOCK=infinity`, and
   interactive runs are not an appliance concern.
+- Host egress audit. After the API firewall step, setup runs the image's
+  `/usr/local/sbin/pithead-egress-audit` with `PITHEAD_EGRESS_ROLE=rig`, so the log-only
+  `inet pithead_egress_audit` table (counters and a rate-limited log, nothing dropped) is the
+  rig-role render of pithead's egress map. The loader is idempotent: an unchanged render with the
+  table live does not reload, so counters keep accumulating across setup passes. It is skipped when
+  the image does not carry the loader, and a failed load warns and never fails setup.
 
 Runtime tuning is untouched: `modprobe msr`, the grow-only HugePages sysctl, and the performance
 governor all work on a read-only root. `setup --dry-run` previews the appliance decisions with the
