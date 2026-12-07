@@ -12,6 +12,8 @@ fail() {
 }
 BIN="$D/pithead-egress-audit"
 RIGFORGE_EGRESS_AUDIT_BIN="$BIN"
+RIGFORGE_MACHINE_ROLE_FILE="$D/machine-role"
+printf 'rig\n' >"$RIGFORGE_MACHINE_ROLE_FILE"
 cat >"$BIN" <<STUB
 #!/bin/sh
 echo "role=\${PITHEAD_EGRESS_ROLE:-unset}" >>"$D/calls"
@@ -28,6 +30,12 @@ _load_host_egress_audit >/dev/null
 rm -f "$D/calls"
 RIGFORGE_APPLIANCE=0 _load_host_egress_audit
 [ ! -e "$D/calls" ] || fail "a standalone rig must not load the audit table"
+
+printf 'coordinator\n' >"$D/other-role"
+RIGFORGE_MACHINE_ROLE_FILE="$D/other-role" _load_host_egress_audit
+[ ! -e "$D/calls" ] || fail "a coordinator running a local miner must not take the rig role"
+RIGFORGE_MACHINE_ROLE_FILE="$D/no-such-role" _load_host_egress_audit
+[ ! -e "$D/calls" ] || fail "an image without a machine role must not load the rig render"
 
 RIGFORGE_EGRESS_AUDIT_BIN="$D/absent" _load_host_egress_audit
 [ ! -e "$D/calls" ] || fail "a missing loader must be skipped"

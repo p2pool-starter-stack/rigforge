@@ -291,7 +291,8 @@ instead. `RIGFORGE_APPLIANCE=1` adapts setup to that contract (pithead#797):
 - Runtime mounts only. `hugetlbfs` is mounted directly instead of via `fstab`, and the
   `limits.conf` memlock append is skipped — the unit already sets `LimitMEMLOCK=infinity`, and
   interactive runs are not an appliance concern.
-- Host egress audit. After the API firewall step, setup runs the image's
+- Host egress audit. On a rig-role image (`/data/pithead/machine-role` reads `rig`; a coordinator
+  running a local miner is untouched), setup runs, after the API firewall step, the image's
   `/usr/local/sbin/pithead-egress-audit` with `PITHEAD_EGRESS_ROLE=rig`, so the log-only
   `inet pithead_egress_audit` table (counters and a rate-limited log, nothing dropped) is the
   rig-role render of pithead's egress map. The loader is idempotent: an unchanged render with the
