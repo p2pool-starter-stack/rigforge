@@ -6,13 +6,15 @@ Legacy per-host `xmrig --bench=1M` baselines for the `e2e-real` `perf` phase —
 **Retiring.** The phase now emits `{"<class>":{"bench_1m_hs":<H/s>}}` on stdout and reads history from
 `E2E_PERF_HISTORY` (JSON lines of earlier emitted results), so nothing needs committing. These files are
 read only when `E2E_PERF_HISTORY` is unset and are no longer the way to record; delete them once every
-rig's history lives in the caller's store. In report mode (the default) a regression against them is
+rig's history lives in the caller's store. They are untracked and gitignored: the committed copies were
+removed, and each rig keeps its own. Set `E2E_PERF_BASELINE_DIR` to read and record them somewhere other
+than this directory. In report mode (the default) a regression against them is
 printed, not failed; the gate (`E2E_PERF_MODE=gate`) judges against `E2E_PERF_HISTORY`, not these
 files.
 
-One `<hostname>.json` per rig: `{"bench_1m_hs": <H/s>, "cpu": "...", "recorded": "YYYY-MM-DD"}`.
+One `<hostname>.json` per rig, in `E2E_PERF_BASELINE_DIR` (default this directory): `{"bench_1m_hs": <H/s>, "cpu": "...", "recorded": "YYYY-MM-DD"}`.
 
-Record or update one (then commit the file):
+Record or update one (the file stays on the rig):
 
 ```bash
 E2E_PERF_RECORD=1 sudo bash tests/e2e-real.sh perf
@@ -30,7 +32,7 @@ Every `E2E_PERF_RECORD=1` run also appends `{tag, recorded, bench_1m_hs}` to
 E2E_PERF_TAG=v1.4.0 E2E_PERF_RECORD=1 sudo bash tests/e2e-real.sh perf
 ```
 
-Commit both files. Recording judges a new measurement against the current baseline **and**
+Keep both files. Recording judges a new measurement against the current baseline **and**
 against the best entry in the history (same tolerance) before it writes, so refreshing the baseline
 every release can never ratchet hashrate downward a few percent at a time — a slow multi-release
 drift fails loudly as `perf RATCHET`.

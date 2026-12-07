@@ -1290,8 +1290,8 @@ perf() {
     esac
     [ "${E2E_PERF_SUBMIT:-0}" != 1 ] || submit=--submit
     class="$(_perf_class)"
-    bl="$HERE/tests/perf-baselines/$(hostname).json"
-    hist="$HERE/tests/perf-baselines/$(hostname).history.jsonl"
+    bl="${E2E_PERF_BASELINE_DIR:-$HERE/tests/perf-baselines}/$(hostname).json"
+    hist="${E2E_PERF_BASELINE_DIR:-$HERE/tests/perf-baselines}/$(hostname).history.jsonl"
     "$RIGFORGE" stop >/dev/null 2>&1 || true
     if ! out="$(BENCH=1M "$RIGFORGE" bench ${submit:+"$submit"} 2>&1)"; then
         bad "perf: bench failed"
@@ -1335,9 +1335,8 @@ perf() {
         mkdir -p "$(dirname "$bl")"
         jq -n --arg hs "$hr" --arg id "$id" --arg cpu "$(lscpu 2>/dev/null | sed -nE 's/^Model name:[ \t]+//p' | head -1)" --arg when "$(date '+%Y-%m-%d')" '{bench_1m_hs: ($hs | tonumber), cpu: $cpu, recorded: $when} + (if $id == "" then {} else {benchmark_id:$id} end)' >"$bl"
         jq -cn --arg hs "$hr" --arg id "$id" --arg tag "${E2E_PERF_TAG:-}" --arg when "$(date '+%Y-%m-%d')" '{tag: $tag, recorded: $when, bench_1m_hs: ($hs | tonumber)} + (if $id == "" then {} else {benchmark_id:$id} end)' >>"$hist"
-        ok "perf: baseline recorded — $hr H/s -> $bl + history (commit both files)"
-        printf '  \033[1;33m∙\033[0m collect: %s and %s\n' "$bl" "$hist"
-        printf '  \033[1;33m∙\033[0m after they are committed upstream, reset this rig or the next tag deploy aborts: git checkout -- tests/perf-baselines/\n'
+        ok "perf: baseline recorded — $hr H/s -> $bl + history"
+        printf '  \033[1;33m∙\033[0m keep: %s and %s\n' "$bl" "$hist"
         summary "perf"
         return
     fi
