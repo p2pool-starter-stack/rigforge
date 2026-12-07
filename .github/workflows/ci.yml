@@ -146,6 +146,8 @@ jobs:
           persist-credentials: false # zizmor: artipacked
       - name: "assert: test suite (make test-suite)"
         id: assert_test_suite
+        env:
+          RIGFORGE_SUITE_PROFILE: "1"
         run: make test-suite
       - name: "assert: categorize outcome"
         id: assert_categorize
