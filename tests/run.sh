@@ -2800,10 +2800,6 @@ out="$(cd "$U" && PATH="$STUBS:$PATH" STUB_UNAME_S=Darwin RIGFORGE_HOME="$PWD" b
 rc=$?
 assert_rc "watchdog on macOS fails loudly" "$rc" "1"
 assert_contains "watchdog macOS message" "$out" "only supported on Linux"
-# #210: the failure the live wedge test caught on miner-0 — curl's timeout (exit 28) rode
-# pipefail out of _read_api_hashrate and errexit killed the whole check before the strike logic.
-# Reproduce through the REAL dispatch (ERR trap + errexit live, unlike the set +e unit runs above)
-# with a curl that fails exactly like a frozen miner's API.
 WDB="$(mktemp -d "$SANDBOX/wdb.XXXXXX")"
 mkdir -p "$WDB/bin" "$WDB/home/worker"
 cat >"$WDB/config.json" <<EOF
@@ -3046,12 +3042,12 @@ assert_absent "no Authorization header sent when ACCESS_TOKEN is unset" "$(cat "
 hr_auth="$( (
     source "$SCRIPT"
     unset API_CMD
-    ACCESS_TOKEN="miner-0" OS_TYPE=Linux
+    ACCESS_TOKEN="tok-bearer-7" OS_TYPE=Linux
     PATH="$STUBS:$PATH" CURL_LOG="$clog" CURL_STDIN_LOG="$curl_stdin" STUB_API_HR=987.6 _read_api_hashrate
 ))"
 assert_eq "_read_api_hashrate returns the hashrate when a token is set" "$hr_auth" "987.6"
-assert_absent "Bearer <token> is absent from curl argv" "$(cat "$clog")" "miner-0"
-assert_contains "Bearer <token> reaches curl over stdin config" "$(cat "$curl_stdin")" 'Authorization: Bearer miner-0'
+assert_absent "Bearer <token> is absent from curl argv" "$(cat "$clog")" "tok-bearer-7"
+assert_contains "Bearer <token> reaches curl over stdin config" "$(cat "$curl_stdin")" 'Authorization: Bearer tok-bearer-7'
 bash "$ROOT/tests/test-config-mode-token-scope.sh" "$SCRIPT" >/dev/null 2>&1 && ok "config.json is re-owned at mode 600, doctor flags looser modes, and the API token is sent only while the miner runs" || bad "config.json is re-owned at mode 600, doctor flags looser modes, and the API token is sent only while the miner runs" "regression failed"
 # #147: support-bundle — everything needed, nothing secret; structural redaction covers both configs.
 echo "== black-box: support-bundle collects + redacts (#147) =="
@@ -3380,17 +3376,6 @@ assert_eq "status: the unreachable line prints exactly once (#364)" \
     "$(printf '%s\n' "$out" | grep -c "worker API not reachable")" "1"
 assert_contains "status: platform block still follows (#364)" "$(cat "$STE/calls.log")" "[systemctl] status xmrig"
 
-# The same root cause on the tune/autotune side, which reads through _read_api_hashrate — and the
-# shape that bites on a RIG, not just a dev laptop: an UNGUARDED read under errexit. Verified against
-# both bashes with the API refusing connections (miner-0, Linux 5.2 / this box, macOS 3.2): the old
-# reader killed the run outright and printed four abort lines, the current one returns empty and the
-# sampling loop runs to the end. So an API that went away mid-sweep — the miner restarting under you
-# — used to take the sweep with it.
-#
-# Driven as a SEPARATE bash process on purpose. Running it in a subshell here would inherit this
-# suite's own errexit context, and bash 5.2 carries a suppressed context into a $( ) (3.2 does not),
-# which silently disarms the very failure under test on one platform or the other — a green that
-# means nothing. A child process starts from a clean top-level context on both.
 echo "== black-box: an unreachable API never aborts a tune sampling read (#364) =="
 cat >"$STE/drive.sh" <<DRV
 source "$SCRIPT"
@@ -3981,9 +3966,6 @@ assert_contains "apply: re-rendered unit carries the msr-apply pre-step (#140)" 
 # above without being dropped from rigforge.sh's real allowlist (rigforge.sh:1009), or vice versa.
 assert_eq "apply: re-rendered unit has no unexpanded \$VAR placeholders (#275)" \
     "$(grep -oE '\$[A-Za-z_][A-Za-z0-9_]*' <<<"$apr_unit" | sort -u | tr '\n' ' ')" ""
-# Regression (caught live on miner-0, v1.4.0 gate): apply is the documented path for TOGGLING
-# miner_user, so it must also CREATE the user — a unit saying User=<absent user> crash-loops with
-# status=217/USER. The real `id` reports rf-appuser absent, so apply must call useradd.
 assert_contains "apply: absent miner user is created, not just rendered (#140)" "$(cat "$APR/calls.log" 2>/dev/null)" "[useradd] --system --no-create-home --shell /usr/sbin/nologin rf-appuser"
 
 # #133: SERVICE_NAME is a documented override and every other verb honors it — install_service must
@@ -9037,19 +9019,10 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# #183: rig_lock — the flock both release gates take before touching the shared rig (miner-0).
-# The function under test is extracted from the suites themselves (duplicated there on purpose —
-# no shared lib), so first pin that contract: the two copies must be identical, verbatim. The
-# behaviour tests then drive the real function against sandboxed RIG_LOCK_FILE/RIG_LOCK_HOLDER
-# paths — no root, no /var/lock — with background subshells as the competing "suites".
-# #214: perf recording judges BEFORE it writes — the recording run is the only perf gate most
-# rigs ever get, so a regressed measurement must fail the phase and leave the baseline untouched
-# (E2E_PERF_FORCE=1 is the conscious override). #267: the harness must exercise the REAL
-# summary/exit plumbing (ok/bad/summary extracted verbatim from e2e-real.sh, same as the rig_lock
-# tests do it below) rather than reimplement it — only phase and the bench are stubbed.
 echo "== unit: e2e-real perf record gate (#214/#267) =="
 PJ="$(mktemp -d "$SANDBOX/pj.XXXXXX")"
-sed -n '/^ok() {$/,/^}/p; /^bad() {$/,/^}/p; /^summary() {$/,/^}/p; /^_perf_[a-z]*()/,/^}/p; /^perf()/,/^}/p' "$ROOT/tests/e2e-real.sh" >"$PJ/fns.sh"
+export E2E_PERF_BASELINE_DIR="$PJ/tests/perf-baselines"
+sed -n '/^ok() {$/,/^}/p; /^bad() {$/,/^}/p; /^summary() {$/,/^}/p; /^_perf_[a-z_]*()/,/^}/p; /^perf()/,/^}/p' "$ROOT/tests/e2e-real.sh" "$ROOT/tests/e2e-perf-baselines.sh" >"$PJ/fns.sh"
 cat >"$PJ/rigforge-stub" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = bench ] && echo "${STUB_BENCH_HS:-10000.0} H/s"
@@ -9096,6 +9069,18 @@ out="$(STUB_BENCH_HS=9000.0 E2E_PERF_RECORD=1 run_perf)"
 rc=$?
 assert_rc "record: first-ever recording needs no judge (#214)" "$rc" "0"
 assert_eq "record: first-ever wrote the baseline (#214)" "$(jq -r .bench_1m_hs "$PJ/tests/perf-baselines/$host.json")" "9000.0"
+rm "$PJ/tests/perf-baselines/$host.json" "$PJ/tests/perf-baselines/$host.history.jsonl"
+mkdir -p "$PJ/baseline-store"
+out="$(STUB_BENCH_HS=9000.0 E2E_PERF_RECORD=1 E2E_PERF_BASELINE_DIR="$PJ/baseline-store" run_perf)"
+rc=$?
+assert_rc "record: a configured baseline dir records (#739)" "$rc" "0"
+assert_eq "record: baseline lands in the configured dir (#739)" "$(jq -r .bench_1m_hs "$PJ/baseline-store/$host.json")" "9000.0"
+assert_eq "record: history lands in the configured dir (#739)" "$(grep -c . "$PJ/baseline-store/$host.history.jsonl")" "1"
+assert_eq "record: nothing written into the checkout (#739)" "$(ls "$PJ/tests/perf-baselines")" ""
+printf '{"bench_1m_hs": 1.0, "cpu": "x", "recorded": "2026-07-10"}\n' >"$PJ/tests/perf-baselines/$host.json"
+out="$(STUB_BENCH_HS=9000.0 E2E_PERF_BASELINE_DIR="$PJ/baseline-store" run_perf)"
+assert_contains "report: the configured baseline dir is read, not the checkout's (#739)" "$out" "of baseline 9000"
+rm "$PJ/tests/perf-baselines/$host.json"
 
 # #362: the DynamicUser services (control/api) can't traverse a checkout under a mode-750 $HOME —
 # require_traversable_checkout catches it before any phase runs. Same extraction+eval technique as

@@ -39,3 +39,6 @@ __pycache__/
 graphify-out/
 
 /target/
+
+/tests/perf-baselines/*.json
+/tests/perf-baselines/*.history.jsonl

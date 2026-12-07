@@ -242,11 +242,13 @@ activates `gate`). In gate mode the result must stay within the median of the cl
 in `E2E_PERF_HISTORY` ± 3×MAD, or the phase fails as `perf REGRESSION` / `perf SPIKE`; fewer than 5
 results for the class report `insufficient history` and are never judged, but gate mode without any
 history input fails rather than pass silently. A `SPIKE` or a `REGRESSION` from deliberate hardware
-or tuning work needs a new class history, documented in the release notes. Existing per-host
-files in `tests/perf-baselines/` keep their tolerance report and the recording judge until they are
-retired by deleting them once the history exists (see `tests/perf-baselines/README.md`); the
-`E2E_PERF_RECORD=1` / `E2E_PERF_FORCE=1` / `E2E_PERF_TAG` flow still writes them and still dirties the
-checkout until then.
+or tuning work needs a new class history, documented in the release notes. Per-host baseline files, when present,
+keep their tolerance report and the recording judge until the history exists. They live outside the
+checkout, in `E2E_PERF_BASELINE_DIR` (default `/var/lib/rigforge-perf-baselines`), because a checkout
+of another tag, which the `upgrade` phase does, replaces or deletes files the checkout tracks. The
+`E2E_PERF_RECORD=1` / `E2E_PERF_FORCE=1` / `E2E_PERF_TAG` flow writes them there, and every `e2e-real.sh`
+run first copies this host's file from `tests/perf-baselines/` (or, when the update already deleted
+it, the last committed copy from git history) into that directory when it is not already there (see `tests/perf-baselines/README.md`).
 
 To verify a downloaded bundle: `sha256sum -c SHA256SUMS` (see
 [SECURITY.md › Release integrity](./SECURITY.md#release-integrity)).

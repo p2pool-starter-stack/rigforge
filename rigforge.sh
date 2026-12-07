@@ -3374,25 +3374,6 @@ autotune() {
     _AUTOTUNE_DIRTY=0 # #347: a deliberate final mode is in place; the abort-restore stands down
 }
 
-# Raw /2/summary JSON from the worker's HTTP API (loopback), or empty when curl/API_CMD is
-# missing/unreachable (#143). Pithead's dashboard separately reads `/1/summary` from the stack host —
-# both are valid XMRig endpoints, the divergence is intentional. Overridable for tests via API_CMD
-# (evaluated as-is — a raw hashrate for _read_api_hashrate's own check below, a full JSON body for
-# every other caller). Shared by tune/autotune/status and the sister API's stats superset — was two
-# near-identical readers, _read_api_summary + _xmrig_summary_json (#353).
-# ALWAYS returns 0 with an empty body when the API is unreachable — curl's exit never escapes. There
-# was a "propagate" mode that let it, so an unreachable miner would "surface upstream"; nothing
-# upstream ever read that status (every caller branches on an empty body) and it broke two ways under
-# the ERR trap (#364). Unguarded callers aborted outright: on a rig (bash 5.2) an API refusing
-# connections killed tune/autotune's sampling loop with exit 7 mid-sweep — the failure #210 hit on
-# miner-0. And on bash 3.2 (macOS) even GUARDED callers printed the banner: set -E inherits the trap
-# into the $( ) each caller reads through, and 3.2 does not carry the caller's suppressed-errexit
-# context (`( ... ) || true`) into that child, so the trap fires there once per frame the failure
-# unwinds — `status` emitted "[ERROR] rigforge aborted while running 'status'" TWICE for a stopped
-# miner while still exiting 0. Swallowing here kills both shapes for every reader at once. The API is
-# open (read-only) with no token by default; only send a Bearer when ACCESS_TOKEN is set (XMRig 401s a
-# token it never asked for). Branches on the Bearer header rather than an empty-array curl arg — an
-# empty array trips set -u on bash 3.2 (macOS).
 _bearer_curl() { # <token> <curl args...>
     local token="$1"
     shift
