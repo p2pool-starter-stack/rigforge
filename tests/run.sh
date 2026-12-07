@@ -9020,9 +9020,9 @@ fi
 
 # ---------------------------------------------------------------------------
 echo "== unit: e2e-real perf record gate (#214/#267) =="
-unset E2E_PERF_BASELINE_DIR
 PJ="$(mktemp -d "$SANDBOX/pj.XXXXXX")"
-sed -n '/^ok() {$/,/^}/p; /^bad() {$/,/^}/p; /^summary() {$/,/^}/p; /^_perf_[a-z]*()/,/^}/p; /^perf()/,/^}/p' "$ROOT/tests/e2e-real.sh" >"$PJ/fns.sh"
+export E2E_PERF_BASELINE_DIR="$PJ/tests/perf-baselines"
+sed -n '/^ok() {$/,/^}/p; /^bad() {$/,/^}/p; /^summary() {$/,/^}/p; /^_perf_[a-z_]*()/,/^}/p; /^perf()/,/^}/p' "$ROOT/tests/e2e-real.sh" "$ROOT/tests/e2e-perf-baselines.sh" >"$PJ/fns.sh"
 cat >"$PJ/rigforge-stub" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = bench ] && echo "${STUB_BENCH_HS:-10000.0} H/s"

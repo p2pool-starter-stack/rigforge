@@ -5,7 +5,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SCRIPT=${1:-$ROOT/tests/e2e-real.sh}
 D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
-sed -n '/^ok() {$/,/^}/p; /^bad() {$/,/^}/p; /^summary() {$/,/^}/p; /^_perf_[a-z]*()/,/^}/p; /^perf()/,/^}/p' "$SCRIPT" >"$D/functions.sh"
+sed -n '/^ok() {$/,/^}/p; /^bad() {$/,/^}/p; /^summary() {$/,/^}/p; /^_perf_[a-z_]*()/,/^}/p; /^perf()/,/^}/p' "$SCRIPT" "$(dirname "$SCRIPT")/e2e-perf-baselines.sh" >"$D/functions.sh"
 cat >"$D/rigforge" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$CALLS"
@@ -18,7 +18,6 @@ fi
 exit 0
 STUB
 chmod +x "$D/rigforge"
-unset E2E_PERF_BASELINE_DIR
 hostname() { printf ''; }
 lscpu() { echo 'Model name: test CPU'; }
 phase() { :; }
@@ -27,6 +26,7 @@ die() {
     exit 2
 }
 HERE="$D" RIGFORGE="$D/rigforge"
+export E2E_PERF_BASELINE_DIR="$D/tests/perf-baselines"
 export CALLS="$D/calls"
 source "$D/functions.sh"
 run_perf() (
@@ -204,6 +204,52 @@ rm -rf "$D/tests"
 out=$(E2E_PERF_SUBMIT=1 run_report 2>&1)
 printf '%s\n' "$out" | grep '^{' | jq -e --arg c "$class" '.[$c].benchmark_id == "AbC123"' >/dev/null || {
     echo 'FAIL: emitted JSON dropped the submission ID'
+    exit 1
+}
+[ "$(
+    unset E2E_PERF_BASELINE_DIR
+    _perf_dir
+)" = /var/lib/rigforge-perf-baselines ] || {
+    echo 'FAIL: the default baseline dir is not outside the checkout (#739)'
+    exit 1
+}
+M="$D/mig"
+mkdir -p "$M/repo/tests/perf-baselines" "$M/store"
+git -C "$M/repo" init -q
+git -C "$M/repo" config user.email t@example.invalid
+git -C "$M/repo" config user.name t
+printf '{"bench_1m_hs":1.0}\n' >"$M/repo/tests/perf-baselines/.json"
+git -C "$M/repo" add -A
+git -C "$M/repo" commit -q -m old
+git -C "$M/repo" tag old
+git -C "$M/repo" rm -q tests/perf-baselines/.json
+git -C "$M/repo" commit -q -m new
+git -C "$M/repo" tag new
+git -C "$M/repo" checkout -q old
+printf '{"bench_1m_hs":777.0}\n' >"$M/repo/tests/perf-baselines/.json"
+printf '{"tag":"v0","bench_1m_hs":777.0}\n' >"$M/repo/tests/perf-baselines/.history.jsonl"
+migrate() (
+    HERE="$M/repo" E2E_PERF_BASELINE_DIR="$M/store"
+    _perf_migrate_legacy
+)
+out=$(migrate 2>&1)
+grep -q saved <<<"$out" || {
+    echo 'FAIL: the migration did not announce the saved baseline (#739)'
+    exit 1
+}
+jq -e '.bench_1m_hs == 777' "$M/store/.json" >/dev/null
+[ "$(grep -c . "$M/store/.history.jsonl")" = 1 ]
+git -C "$M/repo" checkout -q --force old
+git -C "$M/repo" checkout -q --force new
+[ ! -e "$M/repo/tests/perf-baselines/.json" ]
+jq -e '.bench_1m_hs == 777' "$M/store/.json" >/dev/null || {
+    echo 'FAIL: a forced tag checkout and return reached the saved baseline (#739)'
+    exit 1
+}
+printf '{"bench_1m_hs":5.0}\n' >"$M/repo/tests/perf-baselines/.json"
+migrate >/dev/null 2>&1
+jq -e '.bench_1m_hs == 777' "$M/store/.json" >/dev/null || {
+    echo 'FAIL: the migration overwrote an existing saved baseline (#739)'
     exit 1
 }
 printf 'perf submission: PASS\n'

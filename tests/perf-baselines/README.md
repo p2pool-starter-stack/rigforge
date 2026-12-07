@@ -6,15 +6,17 @@ Legacy per-host `xmrig --bench=1M` baselines for the `e2e-real` `perf` phase —
 **Retiring.** The phase now emits `{"<class>":{"bench_1m_hs":<H/s>}}` on stdout and reads history from
 `E2E_PERF_HISTORY` (JSON lines of earlier emitted results), so nothing needs committing. These files are
 read only when `E2E_PERF_HISTORY` is unset and are no longer the way to record; delete them once every
-rig's history lives in the caller's store. They are untracked and gitignored: the committed copies were
-removed, and each rig keeps its own. Set `E2E_PERF_BASELINE_DIR` to read and record them somewhere other
-than this directory (use an absolute path). Files that an earlier release tracked here are deleted by
-the update that removes them: copy any a rig still needs into `E2E_PERF_BASELINE_DIR` first, or read
-them from git history. In report mode (the default) a regression against them is
+rig's history lives in the caller's store. They no longer live in the checkout: the committed copies were removed, and a checkout of
+another tag (the `upgrade` phase does one) replaces or deletes any file the checkout tracks. The files
+are read and recorded in `E2E_PERF_BASELINE_DIR` (default `/var/lib/rigforge-perf-baselines`; use an
+absolute path). Every `e2e-real.sh` run first copies this host's `<hostname>.json` and
+`<hostname>.history.jsonl` from this directory into that one when they are not already there, before any
+phase can check out another tag. A rig that updates by hand should copy its own files out before
+pulling; the removed copies are in git history. In report mode (the default) a regression against them is
 printed, not failed; the gate (`E2E_PERF_MODE=gate`) judges against `E2E_PERF_HISTORY`, not these
 files.
 
-One `<hostname>.json` per rig, in `E2E_PERF_BASELINE_DIR` (default this directory): `{"bench_1m_hs": <H/s>, "cpu": "...", "recorded": "YYYY-MM-DD"}`.
+One `<hostname>.json` per rig, in `E2E_PERF_BASELINE_DIR`: `{"bench_1m_hs": <H/s>, "cpu": "...", "recorded": "YYYY-MM-DD"}`.
 
 Record or update one (the file stays on the rig):
 

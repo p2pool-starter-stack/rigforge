@@ -14,7 +14,6 @@
 #   E2E_AUTOTUNE_MODES           autotune modes exercised by the live-tune check
 #   E2E_AUTOTUNE_WARMUP          seconds the live autotune lets each candidate warm up
 #   E2E_AB_WARMUP                seconds the A/B tune check warms up per side
-#   E2E_PERF_TOLERANCE_PCT       allowed drop vs the committed baseline/best-ever (default 5)
 #   E2E_PERF_RECORD              1 = record the baseline + append history instead of judging
 #   E2E_PERF_TAG                 release tag stamped into the history entry (with E2E_PERF_RECORD)
 #   E2E_UPGRADE_TARGET           vX.Y.Z = permanent explicit target instead of the auto-derived,
@@ -34,6 +33,8 @@ set -Eeuo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RIGFORGE="$HERE/rigforge.sh"
+# shellcheck source=tests/e2e-perf-baselines.sh
+source "$HERE/tests/e2e-perf-baselines.sh"
 # Root may reach this through nested sudo, so every git call pins the operator-owned checkout (#401).
 _hgit() { git -C "$HERE" -c safe.directory="$HERE" "$@"; }
 miner_log() { if [ "${RIGFORGE_APPLIANCE:-0}" = 1 ]; then journalctl -u xmrig --no-pager -o cat -n 5000 | sed -E 's/\x1b\[[0-9;]*m//g'; else cat "$1"; fi; }
@@ -1290,8 +1291,8 @@ perf() {
     esac
     [ "${E2E_PERF_SUBMIT:-0}" != 1 ] || submit=--submit
     class="$(_perf_class)"
-    bl="${E2E_PERF_BASELINE_DIR:-$HERE/tests/perf-baselines}/$(hostname).json"
-    hist="${E2E_PERF_BASELINE_DIR:-$HERE/tests/perf-baselines}/$(hostname).history.jsonl"
+    bl="$(_perf_dir)/$(hostname).json"
+    hist="$(_perf_dir)/$(hostname).history.jsonl"
     "$RIGFORGE" stop >/dev/null 2>&1 || true
     if ! out="$(BENCH=1M "$RIGFORGE" bench ${submit:+"$submit"} 2>&1)"; then
         bad "perf: bench failed"
@@ -1355,6 +1356,7 @@ provision | verify | control | upgrade | watchdog | perf | teardown | all) ;;
 *) die "usage: sudo bash tests/e2e-real.sh {provision|verify|control|upgrade|watchdog|perf|teardown|all}" ;;
 esac
 rig_lock rigforge e2e-real
+_perf_migrate_legacy
 
 case "$1" in
 provision) provision ;;
