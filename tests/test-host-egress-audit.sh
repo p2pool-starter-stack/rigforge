@@ -44,5 +44,7 @@ printf '#!/bin/sh\nexit 1\n' >"$BIN"
 warned=$(_load_host_egress_audit 2>&1) || fail "a failing loader must not fail setup"
 [[ "$warned" == *"did not load"* ]] || fail "a failing loader must warn"
 
-[[ "$(declare -f main)" == *_load_host_egress_audit* ]] || fail "setup does not call the audit loader"
+body=$(declare -f main)
+after_firewall=${body##*install_api_firewall}
+[[ "$after_firewall" == *_load_host_egress_audit*link_cli* ]] || fail "setup must call the audit loader after the final API firewall step and before linking the CLI"
 printf 'host egress audit: PASS\n'
