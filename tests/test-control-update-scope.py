@@ -42,6 +42,13 @@ with tempfile.TemporaryDirectory() as d:
     assert not limited("b", now=110.0)
     assert not limited("a", now=100.0 + mod["FAIL_WINDOW"] + mod["FAIL_LIMIT"])
     assert "a" not in mod["_FAILS"]
+    for i in range(mod["MAX_SOURCES"] + 50):
+        fail("s%d" % i, now=500.0)
+    assert len(mod["_FAILS"]) <= mod["MAX_SOURCES"] + 1
+    for _ in range(mod["FAIL_LIMIT"]):
+        fail("overflow-new", now=500.0)
+    assert limited("overflow-new", now=500.0)
+    assert not limited("overflow-new", now=500.0 + mod["FAIL_WINDOW"] + 1)
 
     ensure = """
 import runpy, sys

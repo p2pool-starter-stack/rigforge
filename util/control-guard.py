@@ -6,19 +6,26 @@ import time
 
 FAIL_LIMIT = 10
 FAIL_WINDOW = 60
+MAX_SOURCES = 1024
 _FAILS = {}
 UPDATE_TOKENS = set()
+
+
+def _key(source):
+    return source if source in _FAILS or len(_FAILS) < MAX_SOURCES else "*"
 
 
 def rate_limited(source, now=None):
     now = time.monotonic() if now is None else now
     for k in [k for k, v in _FAILS.items() if v[-1] <= now - FAIL_WINDOW]:
         del _FAILS[k]
+    source = _key(source)
     return len([t for t in _FAILS.get(source, ()) if t > now - FAIL_WINDOW]) >= FAIL_LIMIT
 
 
 def record_failure(source, now=None):
     now = time.monotonic() if now is None else now
+    source = _key(source)
     _FAILS.setdefault(source, []).append(now)
     del _FAILS[source][:-FAIL_LIMIT]
 

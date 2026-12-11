@@ -825,7 +825,8 @@ How a change flows:
    token). Update-scoped routes, when they arrive, accept only `ACCESS_TOKEN` and the
    `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`: a wrong or derived read token gets `401`,
    an ungranted named token `403`, and a request while an update is staged or running `409`. No
-   update route is exposed yet.
+   update route is exposed yet, and `/upgrade` keeps its current any-configured-token access. At most
+   1024 source addresses are tracked; further ones share one bucket.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead
