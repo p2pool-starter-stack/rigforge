@@ -10,4 +10,4 @@ tests/test-fetch-proxy.sh	416
 tests/test-randomx-mode.sh	402
 tests/test-worker-root-owned.sh	563
 tests/test-xmrig-overlay.sh	413
-util/control-server.py	428
+util/control-server.py	432
