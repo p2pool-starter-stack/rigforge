@@ -248,6 +248,8 @@ for want in \
     grep -qxF "        $want" "$CI" || fail "ci.yml gate weakened: '$want' is no longer the exact step command"
 done
 
+grep -qF 'tail -n 40 "$TEST_DIR/$diagnostic_log"' tests/test-stock-home.sh || fail "test-stock-home.sh no longer prints the tail of each diagnostic log on failure"
+
 for want in \
     'FILE_BUDGET_REQUIRE_BASE: "1"' \
     '          echo "${ACTIONLINT_SHA256}  ${tarball}" | sha256sum -c -' \
