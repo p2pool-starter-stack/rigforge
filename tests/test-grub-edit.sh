@@ -217,6 +217,7 @@ fi
     cd "$TMP/glob" || exit 1
     check "merge does not expand a glob token" "$(grub_merge_cmdline 'hugepages=1' 'quiet *')" 'quiet * hugepages=1'
     check "merge keeps interior spacing of unrelated arguments" "$(grub_merge_cmdline 'hugepages=1' 'a   b hugepages=2 c')" 'a   b c hugepages=1'
+    check "a tab-separated managed token is stripped" "$(grub_strip_managed "$(printf 'a\thugepages=1\tb')")" "$(printf 'a\tb')"
     check "strip does not expand a glob token" "$(grub_strip_managed 'quiet * hugepages=1')" 'quiet *'
     printf 'GRUB_CMDLINE_LINUX_DEFAULT=%s\n' "'a b'" >"$TMP/g1"
     check "editable check refuses a single-quoted line" "$(grub_cmdline_editable "$TMP/g1" 2>/dev/null && echo yes || echo no)" no

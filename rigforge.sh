@@ -1594,7 +1594,7 @@ tune_kernel() {
         else
             local _changed=false _rc=0
             if [ "$CURRENT" = "$MERGED" ]; then
-                log "GRUB is already configured for the required HugePages reservation (no reboot)."
+                log "GRUB is already configured for the required HugePages reservation (no reboot unless the generated config needs repair)."
             else
                 [ -e "$GRUB_DEFAULT.bak" ] || sudo cp "$GRUB_DEFAULT" "$GRUB_DEFAULT.bak"
                 sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$(_sed_escape_replacement "$MERGED")\"|" "$GRUB_DEFAULT"

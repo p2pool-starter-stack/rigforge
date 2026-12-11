@@ -3,7 +3,7 @@
 
 GRUB_DROPIN_NAME="99-rigforge.cfg"
 GRUB_DROPIN_MARKER="# RigForge managed: written by setup, safe to delete"
-GRUB_STRIP_SED='s/(^| )(hugepagesz|hugepages|default_hugepagesz|msr\.allow_writes)=[^ ]*//g; s/^ +//'
+GRUB_STRIP_SED='s/(^|[[:blank:]])(hugepagesz|hugepages|default_hugepagesz|msr\.allow_writes)=[^[:blank:]]*//g; s/^[[:blank:]]+//'
 GRUB_DROPIN_WROTE=false
 
 _grub_managed_tokens() {
