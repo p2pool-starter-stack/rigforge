@@ -37,3 +37,8 @@ node_modules/
 __pycache__/
 *.pyc
 graphify-out/
+
+/target/
+
+/tests/perf-baselines/*.json
+/tests/perf-baselines/*.history.jsonl

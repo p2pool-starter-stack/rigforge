@@ -11,7 +11,8 @@ import urllib.error
 import urllib.request
 
 server = sys.argv[1]
-mod = runpy.run_path(server)
+mod = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(server)), "control-guard.py"))
+mod["hmac"] = __import__("hmac")
 
 with tempfile.TemporaryDirectory() as d:
     cfg = os.path.join(d, "config.json")
@@ -45,12 +46,14 @@ with tempfile.TemporaryDirectory() as d:
     ensure = """
 import runpy, sys
 m = runpy.run_path(sys.argv[1], run_name="not_main")
+m.update(runpy.run_path(sys.argv[1].replace("control-server.py", "control-guard.py")))
 H = m["Handler"]
 def update(self):
-    if self._authed("update") and self._update_slot():
+    if self._authed("update"):
         self._send(200, "OK", {"ok": True})
 H.do_PUT = update
 g = H._authed.__globals__
+g.update(m)
 g["STATE_DIR"], g["TOKENS"], g["UPDATE_TOKENS"] = sys.argv[3], {"master", "tok-g", "tok-p"}, {"master", "tok-g"}
 H.timeout = 10
 m["HTTPServer"](("127.0.0.1", int(sys.argv[2])), H).serve_forever()

@@ -10,12 +10,14 @@ import hmac
 import json
 import os
 import re
+import runpy
 import socket
 import sys
-import time
+import threading
 import urllib.parse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
+globals().update({k: v for k, v in runpy.run_path(os.path.join(os.environ.get("CREDENTIALS_DIRECTORY") or os.path.dirname(os.path.abspath(__file__)), "control-guard.py")).items() if not k.startswith("__")})
 # The keys the control path may change. Operationally-mutable only — identity, trust, filesystem
 # paths, and the control path's own auth are NOT here (remote mutation of those is escalation).
 # Kept in lockstep with control_apply()'s CONTROL_WRITABLE_KEYS in rigforge.sh (a drift test guards it).
@@ -85,48 +87,6 @@ def unsafe_reasons(change):
 
 MAX_BODY = 65536  # a config change is small; cap the body so a large POST can't exhaust memory
 MAX_PENDING = 20  # shared apply+upgrade queue cap; bounds durable bytes while the applier is stalled
-
-
-FAIL_LIMIT = 10
-FAIL_WINDOW = 60
-_FAILS = {}
-
-
-def rate_limited(source, now=None):
-    now = time.monotonic() if now is None else now
-    for k in [k for k, v in _FAILS.items() if v[-1] <= now - FAIL_WINDOW]:
-        del _FAILS[k]
-    return len([t for t in _FAILS.get(source, ()) if t > now - FAIL_WINDOW]) >= FAIL_LIMIT
-
-
-def record_failure(source, now=None):
-    now = time.monotonic() if now is None else now
-    _FAILS.setdefault(source, []).append(now)
-    del _FAILS[source][:-FAIL_LIMIT]
-
-
-def load_update_tokens(cfg_path):
-    try:
-        with open(cfg_path) as f:
-            cfg = json.load(f)
-    except Exception:
-        return set()
-    named = cfg.get("ACCESS_TOKENS") if isinstance(cfg.get("ACCESS_TOKENS"), dict) else {}
-    granted = cfg.get("ACCESS_TOKENS_UPDATE") if isinstance(cfg.get("ACCESS_TOKENS_UPDATE"), list) else []
-    out = {(cfg.get("ACCESS_TOKEN") or "").strip()}
-    out.update(named[n].strip() for n in granted if isinstance(n, str) and isinstance(named.get(n), str))
-    out.discard("")
-    return out
-
-
-def update_in_flight(state_dir):
-    try:
-        if any(n.startswith("upgrade-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
-            return True
-        with open(os.path.join(state_dir, "status.json")) as f:
-            return json.load(f).get("status") == "started"
-    except (OSError, ValueError, AttributeError):
-        return False
 
 
 class SpoolFull(OSError):
@@ -269,11 +229,27 @@ def _with_age(body_bytes):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def handle(self):
+        self._reaper = threading.Timer(self.timeout, self._drop)
+        self._reaper.daemon = True
+        self._reaper.start()
+        try:
+            super().handle()
+        except ConnectionError:
+            pass
+        self._reaper.cancel()
+
+    def _drop(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     def log_message(self, *_):  # quiet by design — a config write must not spill headers to the journal
         pass
 
     def _send(self, code, reason, obj):
-        body = json.dumps(obj).encode()
+        body = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
         self.send_response_only(code, reason)  # no Server/Date banner, same wire discipline as the read API
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -283,32 +259,10 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
     def _authed(self, scope=None):
-        source = self.client_address[0]
-        if TOKENS and rate_limited(source):
-            self._send(429, "Too Many Requests", {"error": "too many failed authentication attempts; retry later"})
-            return False
-        # Fail closed: no token configured means the writable path refuses everyone, never opens.
-        if not TOKENS:
-            self._send(403, "Forbidden", {"error": "control requires ACCESS_TOKEN"})
-            return False
-        auth = (self.headers.get("Authorization") or "").strip()
-        # Any configured token authenticates (#516: master ACCESS_TOKEN or a named ACCESS_TOKENS
-        # entry) — a bench token grants the same control access prod's does, just not prod's secret.
-        if not any(hmac.compare_digest(auth.encode(), ("Bearer " + t).encode()) for t in TOKENS):
-            record_failure(source)
-            print("control auth failed from %s" % source, file=sys.stderr)
-            self._send(401, "Unauthorized", {"error": "unauthorized"})
-            return False
-        if scope == "update" and not any(hmac.compare_digest(auth.encode(), ("Bearer " + t).encode()) for t in UPDATE_TOKENS):
-            self._send(403, "Forbidden", {"error": "this token is not granted the update scope"})
-            return False
-        return True
-
-    def _update_slot(self):
-        if update_in_flight(STATE_DIR):
-            self._send(409, "Conflict", {"error": "an update is already in flight"})
-            return False
-        return True
+        verdict = authorize(self.headers.get("Authorization"), self.client_address[0], TOKENS, UPDATE_TOKENS, scope, STATE_DIR)
+        if verdict:
+            self._send(verdict[0], verdict[1], {"error": verdict[2]})
+        return not verdict
 
     def do_GET(self):
         if not self._authed():
@@ -316,10 +270,6 @@ class Handler(BaseHTTPRequestHandler):
         parts = self.path.split("?", 1)
         if parts[0] != "/status":
             return self._send(404, "Not Found", {"error": "not found"})
-        # #255: ?change_id=<16hex> returns THAT change's recorded outcome (or 404), so a caller whose
-        # confirmation got stepped on by a concurrent change can still read its own result. The no-arg
-        # form stays most-recent for compatibility. Validate the id as 16 hex before it becomes a path
-        # component — never allow traversal.
         cid = urllib.parse.parse_qs(parts[1]).get("change_id", [""])[0] if len(parts) == 2 else ""
         if cid:
             if not re.fullmatch(r"[0-9a-f]{16}", cid):
@@ -343,14 +293,7 @@ class Handler(BaseHTTPRequestHandler):
                     body = f.read()
             except OSError:
                 return self._send(503, "Service Unavailable", {"status": "no change applied yet"})
-        body = _with_age(body)  # #344 (item 3): a recorded-at stamp alone can read as fresh for days
-        self.send_response_only(200, "OK")
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(body)
-        self.close_connection = True
+        self._send(200, "OK", _with_age(body))
 
     def _read_json_body(self):
         """Shared body reader for /apply and /upgrade: enforce content-type, length cap, and JSON.
@@ -372,6 +315,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._send(400, "Bad Request", {"error": "body is not valid JSON"})
             return None
+        self._reaper.cancel()
         return obj
 
     def do_POST(self):
@@ -385,12 +329,6 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, "Not Found", {"error": "not found"})
 
     def _handle_upgrade(self):
-        # #308 (ADR 0002): the remote code-update surface. Gated by control_upgrade — a SECOND opt-in on
-        # top of `control`, so enabling remote tuning does not silently grant remote RCE. The version in
-        # the body IS the target (D4): the dashboard re-derives latest host-side, the rig makes no version
-        # check of its own — the applier bounds the supplied target, refusing anything that is not a real,
-        # reachable release newer than the one installed (D4/D10). We only stage the intent here; the
-        # unprivileged receiver never fetches or runs anything.
         if not UPGRADE_ENABLED:
             return self._send(403, "Forbidden", {"error": "remote upgrade is disabled on this rig; set control_upgrade: \"enabled\" locally to allow it"})
         body = self._read_json_body()
@@ -429,7 +367,6 @@ class Handler(BaseHTTPRequestHandler):
         tor_unsafe = donation_tor_reasons(change)
         if tor_unsafe:
             return self._send(400, "Bad Request", {"error": "refused via the remote control path: %s; change it locally on the rig with rigforge.sh if intended" % "; ".join(tor_unsafe)})
-        # Re-serialize exactly the accepted keys (defence-in-depth: never stage a raw body) and hand off.
         staged = json.dumps({k: change[k] for k in change}).encode()
         warning = None
         try:
@@ -488,4 +425,4 @@ if __name__ == "__main__":
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
             notify.connect("\0" + address[1:] if address.startswith("@") else address)
             notify.sendall(b"READY=1")
-    server.serve_forever()
+    server.serve_forever(poll_interval=30)
