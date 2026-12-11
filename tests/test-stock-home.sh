@@ -21,7 +21,6 @@ run_cli() {
     env HOME="$home_dir" bash -c 'cd "$1" && shift && sudo -n ./rigforge.sh "$@"' bash "$checkout" "$@"
 }
 . "$ROOT/tests/stock-home-report.sh"
-trap 'report_failure "$LINENO"' ERR
 cleanup() {
     local result=$?
     trap - EXIT

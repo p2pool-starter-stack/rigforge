@@ -13,3 +13,4 @@ report_failure() {
     done
     systemctl show rigforge-api.service -p ActiveState -p SubState -p Result -p ExecMainStatus >&2 || true
 }
+trap 'report_failure "$LINENO"' ERR
