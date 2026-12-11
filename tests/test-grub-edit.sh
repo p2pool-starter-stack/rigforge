@@ -47,10 +47,19 @@ edit() {
         HUGEPAGES_RESERVE_EXTRA_MB=0
         HUGEPAGES_POOL_CEILING_MB=0
         _ensure_hugepages() { :; }
-        update-grub() { :; }
+        GRUB_DROPIN_DIR="$TMP/grub.d"
+        GRUB_CFG="$TMP/grub.cfg"
+        update-grub() {
+            (
+                GRUB_CMDLINE_LINUX_DEFAULT=""
+                . "$GRUB_DEFAULT"
+                for f in "$GRUB_DROPIN_DIR"/*.cfg; do [ ! -e "$f" ] || . "$f"; done
+                printf 'menuentry x {\n\tlinux /vmlinuz root=/dev/sda1 ro %s\n}\n' "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"
+            )
+        }
         uname() { if [ "${1:-}" = -m ]; then echo x86_64; else command uname "$@"; fi; }
         sudo() {
-            case "$1" in cp | sed | update-grub) "$@" ;; modprobe) : ;; *) return 1 ;; esac
+            case "$1" in cp | sed | update-grub | mkdir | tee) "$@" ;; modprobe) : ;; *) return 1 ;; esac
         }
         tune_kernel >"$TMP/out" 2>&1
     )
@@ -81,6 +90,27 @@ GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT console=ttyS0"'; do
     printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet console=ttyS0 hugepages=1"\n' >"$TMP/grub"
     edit
     check "a second edit keeps the first backup" "$(cat "$TMP/grub.bak")" 'GRUB_CMDLINE_LINUX_DEFAULT="quiet console=ttyS0"'
+
+    mkdir -p "$TMP/grub.d"
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="console=ttyS0 hugepages=1 msr.allow_writes=off"\n' >"$TMP/grub.d/50-cloudimg-settings.cfg"
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet hugepagesz=1G hugepages=9"\n' >"$TMP/grub"
+    rm -f "$TMP/grub.cfg" "$TMP/grub.d/99-rigforge.cfg"
+    edit
+    check "a drop-in that reassigns the variable gets a RigForge drop-in" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" yes
+    check "the generated config carries the managed tokens" "$(grep -c 'console=ttyS0 default_hugepagesz=2M hugepages=[0-9]* msr.allow_writes=on$' "$TMP/grub.cfg")" 1
+    check "stale managed tokens are merged out of the drop-in result" "$(grep -c 'hugepages=1 \|hugepagesz=1G\|msr.allow_writes=off' "$TMP/grub.cfg")" 0
+    check "setup does not report an unmet reservation" "$(grep -c 'not in effect' "$TMP/out")" 0
+    cp "$TMP/grub.d/99-rigforge.cfg" "$TMP/dropin.1"
+    edit
+    check "a repeat run leaves the drop-in unchanged" "$(cmp "$TMP/dropin.1" "$TMP/grub.d/99-rigforge.cfg" && echo same)" same
+    check "a repeat run does not duplicate tokens" "$(grep -o 'msr.allow_writes=on' "$TMP/grub.cfg" | wc -l | tr -d ' ')" 1
+
+    rm -f "$TMP/grub.d/99-rigforge.cfg"
+    printf "\tlinux /vmlinuz ro quiet\n" >"$TMP/grub.cfg"
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="locked"\n' >"$TMP/grub.d/99-zz.cfg"
+    edit
+    check "a still-missing reservation is warned about, not logged as success" "$(grep -c 'not in effect' "$TMP/out")" 1
+    rm -f "$TMP/grub.d/99-zz.cfg" "$TMP/grub.d/99-rigforge.cfg"
 else
     printf 'SKIP: tune_kernel edit tests need GNU sed\n'
 fi

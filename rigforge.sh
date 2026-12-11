@@ -67,7 +67,7 @@ _pkg_marker="${RIGFORGE_PACKAGE_MARKER:-$(_script_dir)/.rigforge-package}"
 }
 for _v in RIGFORGE_LIB RIGFORGE_STATE; do [ -z "${!_v:-}" ] || [[ ${!_v} =~ ^/[A-Za-z0-9._/-]+$ ]] || exit "$(echo "rigforge: $_v must be a clean absolute path" >&2 && echo 1)"; done
 [ -z "${RIGFORGE_LIB:-}" ] || [ "$(id -u)" != 0 ] || [ -z "$(find -H "$RIGFORGE_LIB" -maxdepth 0 \( ! -user root -o -perm -020 -o -perm -002 \) 2>/dev/null)" ] || exit "$(echo "rigforge: RIGFORGE_LIB must be root-owned and not group/world-writable" >&2 && echo 1)"
-[ "${RIGFORGE_TEST_OVERRIDES:-0}" = 1 ] || unset XMRIG_VERSION XMRIG_COMMIT API_CMD DMIDECODE RDMSR_BIN SERVICE_NAME LOGROTATE_DIR GRUB_DEFAULT FSTAB LIMITS_CONF MODULES_LOAD_DIR MODULES_FILE SYSTEMD_DIR HUGEPAGES_1G_DIR BIN_DIR MEMINFO CPUINFO MSR_MODULE_DIR GOVERNOR_FILE HUGEPAGES_1G_NR NR_HUGEPAGES_FILE CPUFREQ_MAX CPU_SYSFS DMI_DIR SMT_CONTROL LOCKDOWN_FILE RIGFORGE_APPLIANCE_MARKER RIGFORGE_LEGACY_APPLIANCE_UNIT
+[ "${RIGFORGE_TEST_OVERRIDES:-0}" = 1 ] || unset XMRIG_VERSION XMRIG_COMMIT API_CMD DMIDECODE RDMSR_BIN SERVICE_NAME LOGROTATE_DIR GRUB_DEFAULT GRUB_DROPIN_DIR GRUB_CFG FSTAB LIMITS_CONF MODULES_LOAD_DIR MODULES_FILE SYSTEMD_DIR HUGEPAGES_1G_DIR BIN_DIR MEMINFO CPUINFO MSR_MODULE_DIR GOVERNOR_FILE HUGEPAGES_1G_NR NR_HUGEPAGES_FILE CPUFREQ_MAX CPU_SYSFS DMI_DIR SMT_CONTROL LOCKDOWN_FILE RIGFORGE_APPLIANCE_MARKER RIGFORGE_LEGACY_APPLIANCE_UNIT
 # shellcheck source=util/config-apply-state.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/config-apply-state.sh"
 SCRIPT_DIR="${RIGFORGE_HOME:-$(_script_dir)}"
@@ -156,6 +156,8 @@ if [ "${BASH_SOURCE[0]}" != "${0}" ]; then _RIGFORGE_SOURCED=1; fi
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/shared-host.sh"
 # shellcheck source=util/randomx.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/randomx.sh"
+# shellcheck source=util/grub-dropin.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/grub-dropin.sh"
 # shellcheck source=util/control-guards.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-guards.sh"
 # shellcheck source=util/feed-identity.sh
@@ -1605,17 +1607,20 @@ tune_kernel() {
 
         if ! grub_cmdline_editable "$GRUB_DEFAULT"; then
             warn "Kernel parameters RigForge would have set: $MANAGED"
-        elif [ "$CURRENT" = "$MERGED" ]; then
-            log "GRUB is already configured for the required HugePages reservation (no reboot)."
         else
-            [ -e "$GRUB_DEFAULT.bak" ] || sudo cp "$GRUB_DEFAULT" "$GRUB_DEFAULT.bak"
-            sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$(_sed_escape_replacement "$MERGED")\"|" "$GRUB_DEFAULT"
-            if command -v update-grub >/dev/null; then
-                sudo update-grub
-                REBOOT_REQUIRED=true
+            if [ "$CURRENT" = "$MERGED" ]; then
+                log "GRUB is already configured for the required HugePages reservation (no reboot)."
             else
-                warn "'update-grub' not found. Please manually update your bootloader."
+                [ -e "$GRUB_DEFAULT.bak" ] || sudo cp "$GRUB_DEFAULT" "$GRUB_DEFAULT.bak"
+                sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$(_sed_escape_replacement "$MERGED")\"|" "$GRUB_DEFAULT"
+                if command -v update-grub >/dev/null; then
+                    sudo update-grub
+                    REBOOT_REQUIRED=true
+                else
+                    warn "'update-grub' not found. Please manually update your bootloader."
+                fi
             fi
+            if command -v update-grub >/dev/null; then grub_dropin_ensure "$MERGED" || true; fi
         fi
     else
         warn "Skipping GRUB updates (Utility not found or non-GRUB system)."
