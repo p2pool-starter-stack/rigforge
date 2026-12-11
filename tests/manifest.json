@@ -338,6 +338,18 @@
       "needs": []
     },
     {
+      "name": "stock-home-report",
+      "file": "tests/test-stock-home-report.sh",
+      "phases": [],
+      "timeout_seconds": 60,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "docs-replay-unit",
       "file": "tests/test-docs-replay.py",
       "phases": [],
