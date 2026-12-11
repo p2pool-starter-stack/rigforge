@@ -3,7 +3,7 @@
 
 GRUB_DROPIN_NAME="99-rigforge.cfg"
 
-_grub_managed_tokens() { # <cmdline>
+_grub_managed_tokens() {
     local tok out=""
     set -f
     for tok in $1; do
