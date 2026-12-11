@@ -2,6 +2,9 @@
 # shellcheck disable=SC2034
 
 GRUB_DROPIN_NAME="99-rigforge.cfg"
+GRUB_DROPIN_MARKER="# RigForge managed: written by setup, safe to delete"
+GRUB_STRIP_SED='s/(^| )(hugepagesz|hugepages|default_hugepagesz|msr\.allow_writes)=[^ ]*//g; s/^ +//'
+GRUB_DROPIN_WROTE=false
 
 _grub_managed_tokens() {
     local tok out=""
@@ -17,54 +20,80 @@ _grub_managed_tokens() {
     printf '%s' "$out"
 }
 
-_grub_cfg_has_tokens() {
-    awk -v want="$2" 'BEGIN { n = split(want, w, " ") }
-        /^[[:space:]]*linux/ { found = 0; managed = 0; for (j = 1; j <= NF; j++) if ($j ~ /^(hugepagesz|hugepages|default_hugepagesz|msr\.allow_writes)=/) managed++; for (i = 1; i <= n; i++) { ok = 0; for (j = 1; j <= NF; j++) if ($j == w[i]) ok = 1; found += ok } if (found == n && managed == n) { hit = 1; exit } }
-        END { exit hit ? 0 : 1 }' "$1"
+_grub_cfg_default_tokens() {
+    awk '/^[[:space:]]*menuentry[[:space:]]/ { inside = 1; next }
+        inside && /^[[:space:]]*linux(16|efi)?[[:space:]]/ {
+            out = ""
+            for (j = 1; j <= NF; j++) if ($j ~ /^(hugepagesz|hugepages|default_hugepagesz|msr\.allow_writes)=/) out = out (out == "" ? "" : " ") $j
+            print "L:" out
+            exit
+        }' "$1"
 }
 
 _grub_dropin_body() {
-    cat <<BODY
-_rf=""
-set -f
-for _t in \$GRUB_CMDLINE_LINUX_DEFAULT; do
-    case "\$_t" in
-    hugepagesz=* | hugepages=* | default_hugepagesz=* | msr.allow_writes=*) ;;
-    *) _rf="\${_rf:+\$_rf }\$_t" ;;
-    esac
-done
-set +f
-GRUB_CMDLINE_LINUX_DEFAULT="\${_rf:+\$_rf }$1"
-unset _rf _t
+    local body
+    body=$(
+        cat <<'BODY'
+@MARKER@
+_rf=$(printf '%s' "$GRUB_CMDLINE_LINUX_DEFAULT" | sed -E '@STRIP@')
+GRUB_CMDLINE_LINUX_DEFAULT="${_rf:+$_rf }@TOKENS@"
+unset _rf
 BODY
+    )
+    body="${body//@MARKER@/$GRUB_DROPIN_MARKER}"
+    body="${body//@STRIP@/$GRUB_STRIP_SED}"
+    printf '%s' "${body//@TOKENS@/$1}"
+}
+
+_grub_selected_is_first() {
+    local sel
+    sel=$(sed -n 's/^GRUB_DEFAULT=//p' "$GRUB_DEFAULT" 2>/dev/null | tail -n1 | tr -d "\"' ")
+    [ -z "$sel" ] || [ "$sel" = 0 ]
 }
 
 grub_dropin_ensure() {
-    local tokens dir="${GRUB_DROPIN_DIR:-/etc/default/grub.d}" cfg="${GRUB_CFG:-/boot/grub/grub.cfg}" file body
+    local tokens dir cfg file body entry
+    GRUB_DROPIN_WROTE=false
     tokens=$(_grub_managed_tokens "$1")
     [ -n "$tokens" ] || return 0
+    dir="${GRUB_DROPIN_DIR:-${GRUB_DEFAULT%/*}/grub.d}"
+    cfg="${GRUB_CFG:-}"
+    if [ -z "$cfg" ]; then
+        if [ "$GRUB_DEFAULT" = /etc/default/grub ]; then cfg=/boot/grub/grub.cfg; else cfg="${GRUB_DEFAULT%/*}/grub.cfg"; fi
+    fi
     if [ ! -r "$cfg" ]; then
-        warn "Cannot read $cfg to verify the HugePages reservation; check it holds: $tokens"
-        return 0
+        warn "Cannot read $cfg to verify the HugePages reservation; check the default entry holds: $tokens"
+        return 2
     fi
+    if ! _grub_selected_is_first; then
+        warn "GRUB_DEFAULT in $GRUB_DEFAULT does not select the first menu entry; cannot verify the HugePages reservation. Check the booted entry holds: $tokens"
+        return 2
+    fi
+    entry=$(_grub_cfg_default_tokens "$cfg")
+    if [ -z "$entry" ]; then
+        warn "No kernel entry found in $cfg; cannot verify the HugePages reservation. Check it holds: $tokens"
+        return 2
+    fi
+    [ "$entry" != "L:$tokens" ] || return 0
     file="$dir/$GRUB_DROPIN_NAME"
-    body=$(_grub_dropin_body "$tokens")
-    if _grub_cfg_has_tokens "$cfg" "$tokens" && { [ ! -e "$file" ] || [ "$(cat "$file")" = "$body" ]; }; then
-        return 0
+    if [ -L "$file" ] || { [ -e "$file" ] && [ "$(head -n1 "$file" 2>/dev/null)" != "$GRUB_DROPIN_MARKER" ]; }; then
+        warn "$file exists and is not RigForge's; left untouched. The HugePages reservation is not in effect in the default GRUB entry: $tokens"
+        return 1
     fi
-    if ! { sudo mkdir -p "$dir" && printf '%s\n' "$body" | sudo tee "$file" >/dev/null; }; then
+    body=$(_grub_dropin_body "$tokens")
+    if ! { sudo mkdir -p "$dir" && sudo rm -f "$file.new" && printf '%s\n' "$body" | sudo tee "$file.new" >/dev/null && sudo mv -f "$file.new" "$file"; }; then
         warn "Could not write $file: the HugePages reservation is not in effect in the generated GRUB config."
         return 1
     fi
+    GRUB_DROPIN_WROTE=true
     command -v update-grub >/dev/null && sudo update-grub || {
         warn "'update-grub' failed after writing $file; the HugePages reservation is not in effect yet."
         return 1
     }
-    REBOOT_REQUIRED=true
-    if _grub_cfg_has_tokens "$cfg" "$tokens"; then
+    if [ "$(_grub_cfg_default_tokens "$cfg")" = "L:$tokens" ]; then
         log "A GRUB drop-in overrode GRUB_CMDLINE_LINUX_DEFAULT; $file re-applies the HugePages parameters."
         return 0
     fi
-    warn "The generated GRUB config still lacks '$tokens' after $file: the HugePages reservation is not in effect. Set the kernel parameters by hand."
+    warn "The default GRUB entry in $cfg still lacks '$tokens' after $file: the HugePages reservation is not in effect. Set the kernel parameters by hand."
     return 1
 }

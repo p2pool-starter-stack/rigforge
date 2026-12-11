@@ -224,29 +224,13 @@ grub_cmdline_editable() {
 }
 
 grub_merge_cmdline() {
-    local managed="$1" current="$2" preserved="" tok
-    set -f
-    for tok in $current; do
-        case "$tok" in
-        hugepagesz=* | hugepages=* | default_hugepagesz=* | msr.allow_writes=*) ;;
-        *) preserved="${preserved:+$preserved }$tok" ;;
-        esac
-    done
-    set +f
+    local managed="$1" preserved
+    preserved=$(grub_strip_managed "$2")
     echo "${preserved:+$preserved }$managed"
 }
 
 grub_strip_managed() { # <current cmdline>
-    local current="$1" preserved="" tok
-    set -f
-    for tok in $current; do
-        case "$tok" in
-        hugepagesz=* | hugepages=* | default_hugepagesz=* | msr.allow_writes=*) ;;
-        *) preserved="${preserved:+$preserved }$tok" ;;
-        esac
-    done
-    set +f
-    printf '%s' "$preserved"
+    printf '%s' "$1" | sed -E "$GRUB_STRIP_SED"
 }
 
 # Escape a value for use as the REPLACEMENT text of a `sed "s|pat|repl|"` command: backslash-prefix
@@ -1608,19 +1592,23 @@ tune_kernel() {
         if ! grub_cmdline_editable "$GRUB_DEFAULT"; then
             warn "Kernel parameters RigForge would have set: $MANAGED"
         else
+            local _changed=false _rc=0
             if [ "$CURRENT" = "$MERGED" ]; then
                 log "GRUB is already configured for the required HugePages reservation (no reboot)."
             else
                 [ -e "$GRUB_DEFAULT.bak" ] || sudo cp "$GRUB_DEFAULT" "$GRUB_DEFAULT.bak"
                 sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$(_sed_escape_replacement "$MERGED")\"|" "$GRUB_DEFAULT"
-                if command -v update-grub >/dev/null; then
-                    sudo update-grub
+                _changed=true
+            fi
+            if ! command -v update-grub >/dev/null; then
+                [ "$_changed" != true ] || warn "'update-grub' not found. Please manually update your bootloader."
+            else
+                [ "$_changed" != true ] || sudo update-grub
+                grub_dropin_ensure "$MERGED" || _rc=$?
+                if [ "$_rc" != 1 ] && { [ "$_changed" = true ] || [ "$GRUB_DROPIN_WROTE" = true ]; }; then
                     REBOOT_REQUIRED=true
-                else
-                    warn "'update-grub' not found. Please manually update your bootloader."
                 fi
             fi
-            if command -v update-grub >/dev/null; then grub_dropin_ensure "$MERGED" || true; fi
         fi
     else
         warn "Skipping GRUB updates (Utility not found or non-GRUB system)."

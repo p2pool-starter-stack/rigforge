@@ -30,6 +30,23 @@ if sed --version >/dev/null 2>&1; then SED="sed"; else SED=$(command -v gsed || 
 printf 'flags : aes avx2\n' >"$TMP/cpuinfo-2m"
 printf '0\n' >"$TMP/nr-1g-zero"
 
+host_stubs() {
+    GRUB_DROPIN_DIR="$TMP/grub.d"
+    GRUB_CFG="$TMP/grub.cfg"
+    update-grub() {
+        GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_DROPIN_DIR="$GRUB_DROPIN_DIR" GRUB_CFG="$GRUB_CFG" sh -c '
+            GRUB_CMDLINE_LINUX_DEFAULT=""
+            . "$GRUB_DEFAULT"
+            for f in "$GRUB_DROPIN_DIR"/*.cfg; do [ ! -e "$f" ] || . "$f"; done
+            printf "menuentry x {\n\tlinux /vmlinuz root=/dev/sda1 ro %s\n}\n" "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"
+        '
+    }
+    uname() { if [ "${1:-}" = -m ]; then echo x86_64; else command uname "$@"; fi; }
+    sudo() {
+        case "$1" in cp | sed | update-grub | mkdir | tee | mv | rm) "$@" ;; modprobe) : ;; *) return 1 ;; esac
+    }
+}
+
 edit() {
     (
         export PATH="$TMP/bin:$PATH" CPUINFO="$TMP/cpuinfo-2m"
@@ -47,21 +64,11 @@ edit() {
         HUGEPAGES_RESERVE_EXTRA_MB=0
         HUGEPAGES_POOL_CEILING_MB=0
         _ensure_hugepages() { :; }
-        GRUB_DROPIN_DIR="$TMP/grub.d"
-        GRUB_CFG="$TMP/grub.cfg"
-        update-grub() {
-            GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_DROPIN_DIR="$GRUB_DROPIN_DIR" GRUB_CFG="$GRUB_CFG" sh -c '
-                GRUB_CMDLINE_LINUX_DEFAULT=""
-                . "$GRUB_DEFAULT"
-                for f in "$GRUB_DROPIN_DIR"/*.cfg; do [ ! -e "$f" ] || . "$f"; done
-                printf "menuentry x {\n\tlinux /vmlinuz root=/dev/sda1 ro %s\n}\n" "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"
-            '
-        }
-        uname() { if [ "${1:-}" = -m ]; then echo x86_64; else command uname "$@"; fi; }
-        sudo() {
-            case "$1" in cp | sed | update-grub | mkdir | tee) "$@" ;; modprobe) : ;; *) return 1 ;; esac
-        }
+        host_stubs
         tune_kernel >"$TMP/out" 2>&1
+        echo "REBOOT=$REBOOT_REQUIRED" >>"$TMP/out"
+        SERVICE_INSTALLED=false
+        finish_deployment >>"$TMP/out" 2>&1
     )
 }
 
@@ -105,21 +112,102 @@ GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT console=ttyS0"'; do
     check "a repeat run leaves the drop-in unchanged" "$(cmp "$TMP/dropin.1" "$TMP/grub.d/99-rigforge.cfg" && echo same)" same
     check "a repeat run does not duplicate tokens" "$(grep -o 'msr.allow_writes=on' "$TMP/grub.cfg" | wc -l | tr -d ' ')" 1
 
-    rm -f "$TMP/grub.d/99-rigforge.cfg"
-    printf "\tlinux /vmlinuz ro quiet\n" >"$TMP/grub.cfg"
+    ensure() {
+        (
+            source "$ROOT/rigforge.sh"
+            GRUB_DEFAULT="$TMP/grub"
+            warn() { echo "WARN: $*"; }
+            log() { :; }
+            host_stubs
+            rc=0
+            grub_dropin_ensure "$1" || rc=$?
+            echo "rc=$rc wrote=$GRUB_DROPIN_WROTE"
+        ) 2>&1
+    }
+    entry_cfg() {
+        printf 'menuentry "Ubuntu" {\n\tlinux /vmlinuz root=/dev/sda1 ro quiet %s\n}\nmenuentry "Ubuntu, with recovery" {\n\tlinux /vmlinuz root=/dev/sda1 ro single\n}\n' "$1" >"$TMP/grub.cfg"
+    }
+    clean() {
+        rm -rf "$TMP/grub.d" "$TMP/grub.cfg" "$TMP/target"
+        mkdir -p "$TMP/grub.d"
+    }
+    WANT='hugepagesz=1G hugepages=3 hugepagesz=2M hugepages=64'
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+
+    clean
+    entry_cfg 'hugepagesz=1G hugepages=64 hugepagesz=2M hugepages=3'
+    check "swapped page counts are not accepted" "$(ensure "$WANT" | grep -c 'wrote=true')" 1
+    check "the swapped config is corrected to the requested counts" "$(grep -c "ro quiet $WANT\$" "$TMP/grub.cfg")" 1
+
+    clean
+    printf 'menuentry "Ubuntu" {\n\tlinux /vmlinuz ro quiet\n}\nmenuentry "Alt" {\n\tlinux /vmlinuz ro quiet %s\n}\n' "$WANT" >"$TMP/grub.cfg"
+    check "a matching alternate entry does not hide a stale default" "$(ensure "$WANT" | grep -c 'wrote=true')" 1
+    printf 'GRUB_DEFAULT=saved\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+    check "an unverifiable boot selection is reported, not repaired" "$(ensure "$WANT" | grep -c 'rc=2 wrote=false')" 1
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+
+    clean
+    entry_cfg ''
+    printf 'admin\n' >"$TMP/grub.d/99-rigforge.cfg"
+    ensure "$WANT" >"$TMP/ens"
+    check "an administrator-owned drop-in is left untouched" "$(cat "$TMP/grub.d/99-rigforge.cfg")" admin
+    check "the collision fails verification with a warning" "$(grep -c 'rc=1 wrote=false' "$TMP/ens")" 1
+    entry_cfg "$WANT"
+    ensure "$WANT" >/dev/null
+    check "a verified config does not touch an existing drop-in" "$(cat "$TMP/grub.d/99-rigforge.cfg")" admin
+
+    clean
+    entry_cfg ''
+    printf 'precious\n' >"$TMP/target"
+    ln -s "$TMP/target" "$TMP/grub.d/99-rigforge.cfg"
+    ensure "$WANT" >"$TMP/ens"
+    check "a linked destination is refused" "$(grep -c 'rc=1 wrote=false' "$TMP/ens")" 1
+    check "the link target is not truncated" "$(cat "$TMP/target")" precious
+
+    clean
+    printf "GRUB_CMDLINE_LINUX_DEFAULT='name=\"two   words\" hugepages=1 other'\\n" >"$TMP/grub.d/50-cloudimg-settings.cfg"
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+    edit
+    check "unrelated quoted arguments keep their spacing" "$(grep -c 'name="two   words" other default_hugepagesz=2M' "$TMP/grub.cfg")" 1
+
+    clean
     printf 'GRUB_CMDLINE_LINUX_DEFAULT="locked"\n' >"$TMP/grub.d/99-zz.cfg"
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
     edit
     check "a still-missing reservation is warned about, not logged as success" "$(grep -c 'not in effect' "$TMP/out")" 1
-    rm -f "$TMP/grub.d/99-zz.cfg" "$TMP/grub.d/99-rigforge.cfg"
+    check "a failed verification does not require a reboot" "$(grep -c '^REBOOT=false' "$TMP/out")" 1
+    check "the operator is not told to reboot into the unverified config" "$(grep -c 'sudo reboot' "$TMP/out")" 0
 
+    clean
     printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT hugepages=0"\n' >"$TMP/grub.d/80-append.cfg"
-    printf "\tlinux /vmlinuz ro quiet\n" >"$TMP/grub.cfg"
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
     edit
-    check "a drop-in that appends a conflicting managed token is overridden" "$(grep -c 'hugepages=0' "$TMP/grub.cfg")" 0
-    check "the overriding drop-in is written for an appending drop-in" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" yes
-    rm -f "$TMP/grub.d/80-append.cfg" "$TMP/grub.d/99-rigforge.cfg" "$TMP/grub.cfg"
+    first=$(sed -n 's/.*ro //p' "$TMP/grub.cfg" | head -n1)
+    printf 'menuentry x {\n\tlinux /vmlinuz ro %s hugepages=0\n}\n' "$first" >"$TMP/grub.cfg"
+    rm -f "$TMP/grub.d/99-rigforge.cfg"
     edit
-    check "an unreadable generated config is warned about" "$(grep -c 'Cannot read' "$TMP/out")" 1
+    check "a conflicting appended token is overridden when every requested token is already present" "$(grep -c 'hugepages=0' "$TMP/grub.cfg")" 0
+    check "the drop-in is written for it" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" yes
+    check "a verified repair requires the reboot" "$(grep -c '^REBOOT=true' "$TMP/out")" 1
+
+    clean
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet hugepages=1"\n' >"$TMP/grub"
+    check "an unreadable generated config is warned about" "$(ensure "$WANT" | grep -c 'Cannot read.*rc=2\|rc=2')" 1
+    (
+        source "$ROOT/rigforge.sh"
+        GRUB_DEFAULT="$TMP/iso/grub"
+        mkdir -p "$TMP/iso"
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$GRUB_DEFAULT"
+        printf 'menuentry x {\n\tlinux /vmlinuz ro quiet\n}\n' >"$TMP/iso/grub.cfg"
+        warn() { :; }
+        log() { :; }
+        unset GRUB_CFG GRUB_DROPIN_DIR
+        sudo() { "$@"; }
+        update-grub() { :; }
+        grub_dropin_ensure 'hugepages=3' >/dev/null || true
+        [ -e "$TMP/iso/grub.d/99-rigforge.cfg" ] && echo ISOLATED >"$TMP/iso.out"
+    )
+    check "paths follow a relocated GRUB_DEFAULT, never the host" "$(cat "$TMP/iso.out" 2>/dev/null)" ISOLATED
 else
     printf 'SKIP: tune_kernel edit tests need GNU sed\n'
 fi
@@ -128,6 +216,7 @@ fi
     source "$ROOT/rigforge.sh"
     cd "$TMP/glob" || exit 1
     check "merge does not expand a glob token" "$(grub_merge_cmdline 'hugepages=1' 'quiet *')" 'quiet * hugepages=1'
+    check "merge keeps interior spacing of unrelated arguments" "$(grub_merge_cmdline 'hugepages=1' 'a   b hugepages=2 c')" 'a   b c hugepages=1'
     check "strip does not expand a glob token" "$(grub_strip_managed 'quiet * hugepages=1')" 'quiet *'
     printf 'GRUB_CMDLINE_LINUX_DEFAULT=%s\n' "'a b'" >"$TMP/g1"
     check "editable check refuses a single-quoted line" "$(grub_cmdline_editable "$TMP/g1" 2>/dev/null && echo yes || echo no)" no
