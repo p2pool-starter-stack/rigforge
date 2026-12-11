@@ -72,7 +72,7 @@ if [ "$expect" = broken ]; then
     stage=historical-setup-failure
     [ "$http_code" = 000 ]
     ! systemctl is-active --quiet rigforge-api.service
-    sudo journalctl -u rigforge-api.service --no-pager | tee "$TEST_DIR/journal.log" >/dev/null
+    capture_journal
     grep -q 'Permission denied' "$TEST_DIR/journal.log"
     grep -q 'api-server.py' "$TEST_DIR/journal.log"
     printf 'stock-home setup historical RED: real setup completed but the sister entrypoint was denied and port 8081 unavailable\n'

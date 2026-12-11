@@ -19,19 +19,42 @@ cat >"$WORK/harness.sh" <<'HARNESS'
 set -Eeuo pipefail
 TEST_DIR=$1 stage=setup setup_rc=100 apply_rc=not-run http_code=not-probed
 systemctl() { echo 'systemctl status'; }
-if [ "$2" = fail-read ]; then
+case "$2" in
+fail-read)
     tail() {
         case "$3" in
         */setup.log)
-            echo 'tail: setup.log read attempted' >&2
+            echo "tail: cannot open '$3' for reading: Permission denied" >&2
             return 1
             ;;
         esac
         command tail "$@"
     }
-fi
+    ;;
+fail-token | direct-fail-token)
+    od() { return 1; }
+    ;;
+journal)
+    sudo() { "$@"; }
+    journalctl() {
+        case " $* " in
+        *" --no-hostname "*) echo 'Dec 11 10:00:00 python3[123]: PermissionError: [Errno 13] Permission denied: sister entrypoint' ;;
+        *) echo 'Dec 11 10:00:00 fixture-runner-host python3[123]: PermissionError: [Errno 13] Permission denied: sister entrypoint' ;;
+        esac
+    }
+    ;;
+esac
 . "$ROOT/tests/stock-home-report.sh"
-if [ "$2" = pass ]; then true; else [ "$setup_rc" = 0 ]; fi
+case "$2" in
+pass) true ;;
+direct-fail-token) report_failure 99 ;;
+journal)
+    capture_journal
+    grep -q 'Permission denied' "$TEST_DIR/journal.log"
+    grep -q 'api-server.py' "$TEST_DIR/journal.log"
+    ;;
+*) [ "$setup_rc" = 0 ] ;;
+esac
 HARNESS
 run_harness() {
     rc=0
@@ -47,7 +70,10 @@ setup_line() {
     esac
 }
 expected_setup_line() {
-    setup_line "$1" | sed "s|$WORK/runner temp|<runner-temp>|"
+    case "$1" in
+    50) echo 'See also <runner-temp>/rigforge-home.abc/home/rigforge/data/worker/xmrig/build/CMakeFiles/CMakeError.log.' ;;
+    *) setup_line "$1" ;;
+    esac
 }
 
 for n in $(seq 1 60); do setup_line "$n"; done >"$WORK/setup.log"
@@ -91,9 +117,37 @@ ok "a successful run exits 0 and stays quiet with the same logs"
 
 run_harness "$WORK" fail-read
 [ "$rc" = 1 ] || fail "a failure with an unreadable log exited $rc, not 1"
-grep -qx 'tail: setup.log read attempted' "$WORK/stderr" || fail "the report did not attempt to read setup.log"
+grep -qx 'setup.log tail unreadable' "$WORK/stderr" || fail "the report did not name the unreadable setup.log"
+! grep -qF "$WORK" "$WORK/stderr" || fail "a read error published the log's absolute path"
 grep -qx 'apply line 3' "$WORK/stderr" || fail "a failed setup.log read suppressed the remaining diagnostics"
 grep -qx "::$(sed -n '2s/^::stop-commands:://p' "$WORK/stderr")::" "$WORK/stderr" || fail "a failed setup.log read skipped the resume token"
-ok "a failed log read does not suppress the later diagnostics or the resume token"
+ok "a failed log read names only the log and does not suppress the later diagnostics or the resume token"
+
+withheld_expected() {
+    {
+        echo 'diagnostic log tails withheld: no workflow-command token'
+        echo 'setup.log diagnostic: Unable to locate package'
+        echo 'setup.log diagnostic: CMake Error'
+        echo 'systemctl status'
+    } >"$WORK/expected"
+}
+withheld_expected
+run_harness "$WORK" fail-token
+[ "$rc" = 1 ] || fail "a setup failure with no token exited $rc, not 1"
+grep -q '^stock-home failure: stage=setup line=[0-9]* setup_rc=100 ' <(head -n 1 "$WORK/stderr") || fail "a token failure dropped the failure header"
+tail -n +2 "$WORK/stderr" | diff "$WORK/expected" - || fail "a token failure did not withhold the tails while keeping the markers and status"
+ok "a token failure on the ERR trap keeps the exit status, markers and status and withholds the tails"
+run_harness "$WORK" direct-fail-token
+grep -q '^stock-home failure: stage=setup line=99 ' <(head -n 1 "$WORK/stderr") || fail "a direct call with no token dropped the failure header"
+tail -n +2 "$WORK/stderr" | diff "$WORK/expected" - || fail "a direct call with no token replayed log text without a delimiter"
+ok "a token failure on a direct call withholds the tails and keeps the markers and status"
+
+mkdir "$WORK/journal"
+run_harness "$WORK/journal" journal
+[ "$rc" = 1 ] || fail "a failed journal assertion exited $rc, not 1"
+grep -qx 'Dec 11 10:00:00 python3\[123\]: PermissionError: \[Errno 13\] Permission denied: sister entrypoint' "$WORK/journal/stderr" || fail "the journal diagnostic message is missing from the report"
+! grep -qF 'fixture-runner-host' "$WORK/journal/stderr" || fail "the report published the journal hostname"
+grep -qx 'journal.log diagnostic: Permission denied' "$WORK/journal/stderr" || fail "the journal marker summary is missing"
+ok "a failed historical journal assertion reports the message without the hostname"
 
 printf 'stock-home report tests: %s passed, 0 failed\n' "$pass"

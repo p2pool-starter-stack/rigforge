@@ -85,7 +85,9 @@ The historical case requires setup to complete while its denied sister entrypoin
 8081 before any apply, then tests failed apply and recovery. HOME permissions remain `0750`.
 Both tests uninstall through the real CLI on exit. On failure, `tests/stock-home-report.sh` prints
 the last 40 lines of each diagnostic log and the matched markers between a fresh `::stop-commands::`
-token and its resume line, with the runner-temp prefix replaced by `<runner-temp>`;
+token and its resume line, with the runner-temp prefix replaced by `<runner-temp>`. An unreadable log
+is named only by its log name. If no token can be generated, the tails are withheld and the markers
+and service status still print. The journal is captured without the hostname.
 `tests/test-stock-home-report.sh` pins that output. Reboot persistence, a live pool and hardware
 performance are outside this proof. The real-rig `control` contract phase covers both
 network services against the coordinator.
