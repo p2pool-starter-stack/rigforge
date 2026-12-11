@@ -50,12 +50,12 @@ edit() {
         GRUB_DROPIN_DIR="$TMP/grub.d"
         GRUB_CFG="$TMP/grub.cfg"
         update-grub() {
-            (
+            GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_DROPIN_DIR="$GRUB_DROPIN_DIR" GRUB_CFG="$GRUB_CFG" sh -c '
                 GRUB_CMDLINE_LINUX_DEFAULT=""
                 . "$GRUB_DEFAULT"
                 for f in "$GRUB_DROPIN_DIR"/*.cfg; do [ ! -e "$f" ] || . "$f"; done
-                printf 'menuentry x {\n\tlinux /vmlinuz root=/dev/sda1 ro %s\n}\n' "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"
-            )
+                printf "menuentry x {\n\tlinux /vmlinuz root=/dev/sda1 ro %s\n}\n" "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"
+            '
         }
         uname() { if [ "${1:-}" = -m ]; then echo x86_64; else command uname "$@"; fi; }
         sudo() {
@@ -111,6 +111,15 @@ GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT console=ttyS0"'; do
     edit
     check "a still-missing reservation is warned about, not logged as success" "$(grep -c 'not in effect' "$TMP/out")" 1
     rm -f "$TMP/grub.d/99-zz.cfg" "$TMP/grub.d/99-rigforge.cfg"
+
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT hugepages=0"\n' >"$TMP/grub.d/80-append.cfg"
+    printf "\tlinux /vmlinuz ro quiet\n" >"$TMP/grub.cfg"
+    edit
+    check "a drop-in that appends a conflicting managed token is overridden" "$(grep -c 'hugepages=0' "$TMP/grub.cfg")" 0
+    check "the overriding drop-in is written for an appending drop-in" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" yes
+    rm -f "$TMP/grub.d/80-append.cfg" "$TMP/grub.d/99-rigforge.cfg" "$TMP/grub.cfg"
+    edit
+    check "an unreadable generated config is warned about" "$(grep -c 'Cannot read' "$TMP/out")" 1
 else
     printf 'SKIP: tune_kernel edit tests need GNU sed\n'
 fi

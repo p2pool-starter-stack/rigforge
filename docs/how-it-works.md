@@ -241,11 +241,11 @@ These are why a reboot is needed on Linux:
   `GRUB_CMDLINE_LINUX_DEFAULT=` line or a value containing an escaped double quote is refused: setup
   and uninstall leave the file untouched and setup prints the parameters to add by hand. RigForge
   writes `/etc/default/grub.bak` only if none exists, so the original is kept. After `update-grub`,
-  setup checks that the generated `/boot/grub/grub.cfg` carries the parameters. When a
-  `/etc/default/grub.d/*.cfg` drop-in (Ubuntu cloud images) reassigns the variable and they are missing,
-  setup writes `/etc/default/grub.d/99-rigforge.cfg`, which strips stale managed tokens from the
+  setup checks that the generated `/boot/grub/grub.cfg` carries the parameters. When they
+  are missing or a conflicting managed value is present (a `/etc/default/grub.d/*.cfg` drop-in on Ubuntu
+  cloud images reassigns the variable), setup writes `/etc/default/grub.d/99-rigforge.cfg`, which strips stale managed tokens from the
   inherited value and appends the managed ones, then re-runs `update-grub`. If they are still absent it
-  warns that the reservation is not in effect.
+  warns that the reservation is not in effect; it also warns when `grub.cfg` cannot be read.
 - MSR access. Loads the `msr` module and sets the hardware-prefetcher / cache model-specific
   registers XMRig recommends for the CPU. (Blocked by Secure Boot; see
   [troubleshooting](operations.md#troubleshooting).)

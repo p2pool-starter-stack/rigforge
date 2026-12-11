@@ -19,7 +19,7 @@ _grub_managed_tokens() {
 
 _grub_cfg_has_tokens() {
     awk -v want="$2" 'BEGIN { n = split(want, w, " ") }
-        /^[[:space:]]*linux/ { found = 0; for (i = 1; i <= n; i++) { ok = 0; for (j = 1; j <= NF; j++) if ($j == w[i]) ok = 1; found += ok } if (found == n) { hit = 1; exit } }
+        /^[[:space:]]*linux/ { found = 0; managed = 0; for (j = 1; j <= NF; j++) if ($j ~ /^(hugepagesz|hugepages|default_hugepagesz|msr\.allow_writes)=/) managed++; for (i = 1; i <= n; i++) { ok = 0; for (j = 1; j <= NF; j++) if ($j == w[i]) ok = 1; found += ok } if (found == n && managed == n) { hit = 1; exit } }
         END { exit hit ? 0 : 1 }' "$1"
 }
 
@@ -43,7 +43,10 @@ grub_dropin_ensure() {
     local tokens dir="${GRUB_DROPIN_DIR:-/etc/default/grub.d}" cfg="${GRUB_CFG:-/boot/grub/grub.cfg}" file body
     tokens=$(_grub_managed_tokens "$1")
     [ -n "$tokens" ] || return 0
-    [ -r "$cfg" ] || return 0
+    if [ ! -r "$cfg" ]; then
+        warn "Cannot read $cfg to verify the HugePages reservation; check it holds: $tokens"
+        return 0
+    fi
     file="$dir/$GRUB_DROPIN_NAME"
     body=$(_grub_dropin_body "$tokens")
     if _grub_cfg_has_tokens "$cfg" "$tokens" && { [ ! -e "$file" ] || [ "$(cat "$file")" = "$body" ]; }; then
