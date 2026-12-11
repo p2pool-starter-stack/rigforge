@@ -17,13 +17,13 @@ _grub_managed_tokens() { # <cmdline>
     printf '%s' "$out"
 }
 
-_grub_cfg_has_tokens() { # <grub.cfg> <tokens>
+_grub_cfg_has_tokens() {
     awk -v want="$2" 'BEGIN { n = split(want, w, " ") }
         /^[[:space:]]*linux/ { found = 0; for (i = 1; i <= n; i++) { ok = 0; for (j = 1; j <= NF; j++) if ($j == w[i]) ok = 1; found += ok } if (found == n) { hit = 1; exit } }
         END { exit hit ? 0 : 1 }' "$1"
 }
 
-_grub_dropin_body() { # <tokens>
+_grub_dropin_body() {
     cat <<BODY
 _rf=""
 set -f
@@ -39,7 +39,7 @@ unset _rf _t
 BODY
 }
 
-grub_dropin_ensure() { # <merged cmdline>; returns 1 and warns when the reservation is not in the generated config
+grub_dropin_ensure() {
     local tokens dir="${GRUB_DROPIN_DIR:-/etc/default/grub.d}" cfg="${GRUB_CFG:-/boot/grub/grub.cfg}" file body
     tokens=$(_grub_managed_tokens "$1")
     [ -n "$tokens" ] || return 0
