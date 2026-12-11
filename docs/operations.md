@@ -727,6 +727,13 @@ How a change flows:
    queue returns retryable `503` without staging another file. The token is write-capable and travels
    in cleartext HTTP —
    isolate the mining LAN (#256; see [Security](../SECURITY.md#what-rigforge-exposes-and-what-it-doesnt)).
+   **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
+   within 60 seconds, every request from that address gets `429` until its oldest failure ages out
+   of the window, and each failure is logged to the journal with the source address (never the
+   token). Update-scoped routes, when they arrive, accept only `ACCESS_TOKEN` and the
+   `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`: a wrong or derived read token gets `401`,
+   an ungranted named token `403`, and a request while an update is staged or running `409`. No
+   update route is exposed yet.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead

@@ -12,6 +12,7 @@ import os
 import re
 import socket
 import sys
+import time
 import urllib.parse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -84,6 +85,48 @@ def unsafe_reasons(change):
 
 MAX_BODY = 65536  # a config change is small; cap the body so a large POST can't exhaust memory
 MAX_PENDING = 20  # shared apply+upgrade queue cap; bounds durable bytes while the applier is stalled
+
+
+FAIL_LIMIT = 10
+FAIL_WINDOW = 60
+_FAILS = {}
+
+
+def rate_limited(source, now=None):
+    now = time.monotonic() if now is None else now
+    for k in [k for k, v in _FAILS.items() if v[-1] <= now - FAIL_WINDOW]:
+        del _FAILS[k]
+    return len([t for t in _FAILS.get(source, ()) if t > now - FAIL_WINDOW]) >= FAIL_LIMIT
+
+
+def record_failure(source, now=None):
+    now = time.monotonic() if now is None else now
+    _FAILS.setdefault(source, []).append(now)
+    del _FAILS[source][:-FAIL_LIMIT]
+
+
+def load_update_tokens(cfg_path):
+    try:
+        with open(cfg_path) as f:
+            cfg = json.load(f)
+    except Exception:
+        return set()
+    named = cfg.get("ACCESS_TOKENS") if isinstance(cfg.get("ACCESS_TOKENS"), dict) else {}
+    granted = cfg.get("ACCESS_TOKENS_UPDATE") if isinstance(cfg.get("ACCESS_TOKENS_UPDATE"), list) else []
+    out = {(cfg.get("ACCESS_TOKEN") or "").strip()}
+    out.update(named[n].strip() for n in granted if isinstance(n, str) and isinstance(named.get(n), str))
+    out.discard("")
+    return out
+
+
+def update_in_flight(state_dir):
+    try:
+        if any(n.startswith("upgrade-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
+            return True
+        with open(os.path.join(state_dir, "status.json")) as f:
+            return json.load(f).get("status") == "started"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 class SpoolFull(OSError):
@@ -239,7 +282,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
         self.close_connection = True
 
-    def _authed(self):
+    def _authed(self, scope=None):
+        source = self.client_address[0]
+        if TOKENS and rate_limited(source):
+            self._send(429, "Too Many Requests", {"error": "too many failed authentication attempts; retry later"})
+            return False
         # Fail closed: no token configured means the writable path refuses everyone, never opens.
         if not TOKENS:
             self._send(403, "Forbidden", {"error": "control requires ACCESS_TOKEN"})
@@ -248,7 +295,18 @@ class Handler(BaseHTTPRequestHandler):
         # Any configured token authenticates (#516: master ACCESS_TOKEN or a named ACCESS_TOKENS
         # entry) — a bench token grants the same control access prod's does, just not prod's secret.
         if not any(hmac.compare_digest(auth.encode(), ("Bearer " + t).encode()) for t in TOKENS):
+            record_failure(source)
+            print("control auth failed from %s" % source, file=sys.stderr)
             self._send(401, "Unauthorized", {"error": "unauthorized"})
+            return False
+        if scope == "update" and not any(hmac.compare_digest(auth.encode(), ("Bearer " + t).encode()) for t in UPDATE_TOKENS):
+            self._send(403, "Forbidden", {"error": "this token is not granted the update scope"})
+            return False
+        return True
+
+    def _update_slot(self):
+        if update_in_flight(STATE_DIR):
+            self._send(409, "Conflict", {"error": "an update is already in flight"})
             return False
         return True
 
@@ -408,6 +466,7 @@ if __name__ == "__main__":
     bind, port, STATE_DIR, cfg = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     CFG_PATH = cfg
     TOKENS = load_tokens(cfg)
+    UPDATE_TOKENS = load_update_tokens(cfg)
     UPGRADE_ENABLED = load_upgrade_enabled(cfg)
     os.makedirs(os.path.join(STATE_DIR, "spool"), exist_ok=True)
     Handler.timeout = 10
