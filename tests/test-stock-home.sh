@@ -20,16 +20,7 @@ setup_attempted=0
 run_cli() {
     env HOME="$home_dir" bash -c 'cd "$1" && shift && sudo -n ./rigforge.sh "$@"' bash "$checkout" "$@"
 }
-report_failure() {
-    printf 'stock-home failure: stage=%s line=%s setup_rc=%s apply_rc=%s http_code=%s\n' "$stage" "$1" "$setup_rc" "$apply_rc" "$http_code" >&2
-    for diagnostic_log in setup.log apply.log failed-apply.log recovered-apply.log control-enable.log control-disable.log journal.log cleanup.log; do
-        [ ! -s "$TEST_DIR/$diagnostic_log" ] || { printf '%s tail:\n' "$diagnostic_log" >&2 && tail -n 40 "$TEST_DIR/$diagnostic_log" >&2; }
-        for marker in 'Permission denied' 'command not found' 'rigforge aborted' 'Failed to' 'does not exist' 'Could not resolve' 'Unable to locate package' 'CMake Error' 'fatal:'; do
-            if grep -Fq "$marker" "$TEST_DIR/$diagnostic_log" 2>/dev/null; then printf '%s diagnostic: %s\n' "$diagnostic_log" "$marker" >&2; fi
-        done
-    done
-    systemctl show rigforge-api.service -p ActiveState -p SubState -p Result -p ExecMainStatus >&2 || true
-}
+. "$ROOT/tests/stock-home-report.sh"
 trap 'report_failure "$LINENO"' ERR
 cleanup() {
     local result=$?
