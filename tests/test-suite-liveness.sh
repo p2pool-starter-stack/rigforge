@@ -103,6 +103,7 @@ if command -v python3 >/dev/null 2>&1; then
     fi
     run_parallel_case 'worker killed by a signal fails closed' 1 'ok "a"' 'kill -9 $$'
     grep -q 'worker 2 (second) was killed by signal 9 before its summary' "$TASK_TMP/errors"
+    grep -q 'worker 2 (second) leaked its sandbox' "$TASK_TMP/errors"
 else
     printf 'SKIP: python3 not present; the aggregated-summary cases run in the other CI jobs\n'
 fi

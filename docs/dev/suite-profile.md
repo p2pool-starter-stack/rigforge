@@ -44,10 +44,11 @@ stays the serial run, and `tests/coverage.sh` (kcov) keeps measuring the serial
 `tests/run.sh`. `--workers 1` runs `tests/run.sh` itself.
 
 The driver reads `tests/suite-groups.tsv`, four tab-separated columns per row:
-the worker name, `only` or `shared`, a start anchor and an end anchor (a literal
-line prefix each; the range runs from the first line starting with the start anchor
-to the first line at or after it starting with the end anchor, and each anchor must
-match exactly one line).
+the worker name, `only`, `shared` or `section`, a start anchor and an end anchor
+(a literal line prefix each). The start anchor must match exactly one line; the range
+runs from it to the first line at or after it that starts with the end anchor, so an
+end anchor such as `done` closes the nearest block, and a range that ends early leaves
+assertion lines in the shared part of the preamble, which `--check` refuses (below).
 
 - `only` rows give a range to the named worker alone. `main` owns the
   assertion-bearing lines of the preamble; `heavy` owns the black-box appliance
@@ -57,6 +58,8 @@ match exactly one line).
   (`main_steps`, `HOST_OS` with `e2e_setup` and `e2e_run`, `WDR`, `wd_calls`, `ST`
   with `run_status`). A range that needs more of an earlier section's state either
   gets another shared row or stays in `main`.
+- `section` rows give the whole `echo "== ... =="` section with that exact header
+  text (end anchor empty) to the named worker.
 - Every other preamble line (stubs, helpers, hardware fixture variables) runs in
   every worker. Everything else runs in `main`, in file order. The
   `SUITE_COMPLETE=1` summary runs in every worker.
@@ -73,7 +76,8 @@ and the serial default is the old 20000 to 39999. A resource that two sections s
 (a fixed path, a port, a mutated global) belongs in one worker: keep both sections in
 the same group.
 
-The driver fails closed, each with a named line on stderr and no pass summary:
+An interrupt or termination of the driver kills both workers' process groups and
+removes the work folder. The driver fails closed, each with a named line on stderr and no pass summary:
 
 | Fault | Diagnostic |
 |---|---|
@@ -87,8 +91,10 @@ When every worker finishes cleanly the driver prints each worker's output withou
 own summary, then `suite-parallel: worker N (name): P passed, F failed in T s` per
 worker, the wall time, and one `rigforge tests: P passed, F failed` line with the
 summed counts. `python3 tests/suite-parallel.py --check` resolves the groups against
-`tests/run.sh`, parses every generated worker script with `bash -n` and requires each
-section header in exactly one worker. A group anchor that no longer matches exactly
+`tests/run.sh`, parses every generated worker script with `bash -n`, requires each
+section header in exactly one worker and refuses a worker script, other than
+`main`'s, that still holds an assertion or suite call outside its own ranges (the
+line that would count twice). A start anchor that no longer matches exactly
 one line stops the run with status 2, so editing `tests/run.sh` around an anchor is
 caught before a run.
 

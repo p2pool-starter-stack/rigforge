@@ -119,8 +119,27 @@ def strip_ansi(text):
     return re.sub(r"\x1b\[[0-9;]*m", "", text)
 
 
+def stop_all(procs):
+    for p in procs:
+        kill_group(p["proc"])
+        p["proc"].wait()
+        p["log"].close()
+
+
+def on_signal(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
 def run_worker_set(scripts, workdir, timeout):
     procs = []
+    try:
+        return start_and_wait(scripts, workdir, timeout, procs)
+    except BaseException:
+        stop_all(procs)
+        raise
+
+
+def start_and_wait(scripts, workdir, timeout, procs):
     for slot, (name, script) in enumerate(scripts, 1):
         wdir = os.path.join(workdir, "w%d" % slot)
         tmp = os.path.join(wdir, "tmp")
@@ -210,9 +229,31 @@ def emit(procs):
     sys.stdout.flush()
 
 
-def check(lines, scripts):
+ASSERTION = re.compile(r'(^|[;&|({]\s*)(assert_[a-z]+|ok|bad)\s+"|\b(bash|source)\s+"\$ROOT/tests/|^\s*\.\s+"\$ROOT/tests/')
+
+
+def stray_assertions(lines, claims, name, script):
+    owned = set()
+    for first, last, owner in claims:
+        if owner == name:
+            owned.update(lines[first:last + 1])
+    found = []
+    for line in script.split("\n"):
+        if line in owned or "() {" in line or line.lstrip().startswith("#"):
+            continue
+        if ASSERTION.search(line):
+            found.append(line.strip())
+    return found
+
+
+def check(lines, claims, scripts):
     seen = {}
     for name, script in scripts:
+        if name != "main":
+            stray = stray_assertions(lines, claims, name, script)
+            if stray:
+                sys.stderr.write("suite-parallel: worker %s would also run assertion lines that main owns: %s\n" % (name, stray[0][:120]))
+                return 1
         syntax = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
         if syntax.returncode != 0:
             sys.stderr.write("suite-parallel: worker %s script does not parse: %s\n" % (name, syntax.stderr.strip()))
@@ -257,11 +298,13 @@ def main(argv):
         sys.stderr.write("suite-parallel: %s\n" % err)
         return 2
     if args.check:
-        return check(lines, scripts)
+        return check(lines, claims, scripts)
     if len(scripts) > args.workers:
         sys.stderr.write("suite-parallel: the group file names %d workers, at most %d allowed\n" % (len(scripts), args.workers))
         return 2
     workdir = tempfile.mkdtemp(prefix="rigforge-suite-parallel.")
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGHUP, on_signal)
     try:
         started = time.monotonic()
         procs = run_worker_set(scripts, workdir, args.timeout)

@@ -52,7 +52,7 @@ ok "beta two"
 case "${FAULT:-}" in
 kill) kill -9 $$ ;;
 exit3) exit 3 ;;
-hang) sleep 60 ;;
+hang) echo $$ >"${HANGPID:-/dev/null}"; sleep 60 ;;
 silent) exit 0 ;;
 stray) mkdir "$TMPDIR/stray" ;;
 bad) bad "beta bad" "injected" ;;
@@ -108,6 +108,15 @@ assert_contains "a killed worker is named with its signal" "$(cat "$T/err")" "wo
 assert_contains "a killed worker aborts the summary" "$(cat "$T/err")" "rigforge tests: aborted before final summary"
 assert_absent "no pass summary is printed after a kill" "$(plain)" "rigforge tests:"
 
+HANGPID="$T/hang.pid" FAULT=hang python3 -I "$DRIVER" --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/groups.tsv" --root "$T/fx" >"$T/out" 2>"$T/err" &
+driver_pid=$!
+sleep 2
+kill -TERM "$driver_pid"
+wait "$driver_pid"
+assert_rc "a terminated driver exits with the signal status" "$?" 143
+sleep 1
+if kill -0 "$(cat "$T/hang.pid")" 2>/dev/null; then bad "a terminated driver leaves no worker running" "worker still alive"; else ok "a terminated driver leaves no worker running"; fi
+
 drive_with main-kill
 assert_rc "the main worker killed before its summary fails the suite" "$?" 1
 assert_contains "the killed main worker is named" "$(cat "$T/err")" "worker 1 (main) was killed by signal 9 before its summary"
@@ -139,6 +148,12 @@ assert_contains "the missing anchor is named" "$(cat "$T/err")" "matched 0 lines
 printf 'a\tsection\talpha\t\nb\tsection\tbeta\t\nc\tsection\tgamma\t\n' >"$T/fx/three.tsv"
 python3 -I "$DRIVER" --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/three.tsv" --root "$T/fx" >"$T/out" 2>"$T/err"
 assert_rc "a third worker is refused" "$?" 2
+printf 'second\tsection\tbeta\t\n' >"$T/fx/nomain.tsv"
+python3 -I "$DRIVER" --check --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/nomain.tsv" --root "$T/fx" >"$T/out" 2>"$T/err"
+assert_rc "a preamble assertion that main does not own is refused by --check" "$?" 1
+assert_contains "the double-counted line is named" "$(cat "$T/err")" "would also run assertion lines that main owns: ok \"preamble assertion\""
+python3 -I "$DRIVER" --check --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/groups.tsv" --root "$T/fx" >"$T/out" 2>"$T/err"
+assert_rc "the fixture groups pass --check" "$?" 0
 python3 -I "$DRIVER" --workers 3 >"$T/out" 2>"$T/err"
 assert_rc "--workers above two is refused" "$?" 2
 
