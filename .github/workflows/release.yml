@@ -134,6 +134,26 @@ jobs:
           sha256sum "$deb" >> SHA256SUMS
           echo "--- SHA256SUMS (with .deb) ---"; cat SHA256SUMS
 
+      - name: Verify the .deb from a local file:// feed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils
+          prev=""
+          prevtag=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+          if [[ -n $prevtag && $prevtag != "$TAG" ]]; then
+            mkdir previous
+            if gh release download "$prevtag" --dir previous --pattern 'rigforge_*_all.deb'; then
+              prev=$(ls previous/rigforge_*_all.deb)
+            fi
+          fi
+          bash scripts/verify-apt-channel.sh local "rigforge_${TAG#v}_all.deb" ${prev:+"$prev"}
+
+      - name: Verify the Homebrew formula from a local tap
+        run: bash scripts/verify-brew-channel.sh local "$TAG" SHA256SUMS "rigforge-$TAG.tar.gz"
+
       - name: Extract release notes from CHANGELOG.md
         run: |
           set -euo pipefail

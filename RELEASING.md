@@ -320,6 +320,45 @@ Owner-only steps before the first bump (one time): create a GitHub App with cont
 requests write access on this repository only, install it here, then add the repository variable
 `FORMULA_BOT_APP_ID` and the secret `FORMULA_BOT_PRIVATE_KEY`.
 
+## Verifying both install channels
+
+A package that builds is not one that installs. Two stages prove it, and both run without
+secrets beyond the workflow token.
+
+Before publishing, the `release` job installs the `.deb` from an unsigned `file://` feed
+(`scripts/verify-apt-channel.sh local`) and the formula from a local tap pointed at the release
+tarball (`scripts/verify-brew-channel.sh local`). The apt run installs, checks `rigforge --version`
+and `rigforge doctor`, upgrades from the previous published release when it shipped a `.deb`,
+removes (keeping `/var/lib/rigforge/config.json`) and purges (nothing left under `/var/lib/rigforge`,
+`/usr/lib/rigforge` or the rendered units). A failure stops the job before the draft release exists.
+The same apt run executes on every pull request as the `apt-channel` CI job, against packages built
+from the checkout.
+
+After publishing, `Verify install channels` (`verify-channel.yml`) checks the real channels:
+
+- The apt legs start when `Publish APT feed` completes. They add the live feed, download the real
+  key into `/etc/apt/keyrings`, assert its fingerprint equals `packaging/apt/fingerprint` on `main`,
+  then run the lifecycle, upgrading from the previous version in `apt/versions`. `rigforge doctor`
+  must run its checks; on a fresh install it exits 1 until a config exists, which counts as a pass.
+- The Homebrew legs run on `ubuntu-24.04` and `macos-15`. When the release is published they install
+  the `rigforge.rb` release asset from a local tap (the formula is live in the repository tap only
+  after the bump PR merges). When that PR merges to `main`, they tap the repository by URL, install,
+  test and uninstall. Each leg ends with `brew audit --strict --online`.
+- Every leg runs twice: direct, and behind Tor. The Tor leg starts a local SOCKS5 proxy
+  (`scripts/socks5-proxy.py`) and fails unless the proxy carried the install traffic. For apt the
+  runner blocks direct egress for root and the apt user with nftables and sets
+  `Acquire::https::Proxy` to `socks5h://`. For brew, which runs as the runner user, direct egress is
+  not blocked: `ALL_PROXY` and a git `http.proxy` carry the install and the tap clone, and the leg
+  first proves that a dead proxy stops both a git and a curl fetch, so a fetch cannot fall back to
+  clearnet. Ubuntu 26.04 joins the apt `os` matrix when #733 ships.
+- A failed run opens (or comments on) a `Release verification failed: <tag>` issue. A failed apt leg
+  that followed a release publish also redispatches `Publish APT feed` with the previous version
+  from `apt/versions`, which redeploys the previous good feed; the redeploy is verified in turn but
+  never reverted again. A failed Homebrew leg changes nothing: the bump PR is the owner's to hold or
+  close.
+
+To re-check a release by hand, run `Verify install channels` with **Run workflow** and the tag.
+
 ## Notes
 
 - Keep `VERSION` and the latest `CHANGELOG.md` heading in lock-step; the test suite checks `VERSION`

@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+
+APT=scripts/verify-apt-channel.sh
+BREW=scripts/verify-brew-channel.sh
+PROXY=scripts/socks5-proxy.py
+REL=.github/workflows/release.yml
+VER=.github/workflows/verify-channel.yml
+
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    exit 1
+}
+
+for f in "$APT" "$BREW" "$PROXY" "$REL" "$VER"; do
+    [ -f "$f" ] || fail "$f is missing"
+done
+
+for s in "$APT" "$BREW"; do
+    rc=0
+    bash "$s" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 2 ] || fail "$s without arguments exited $rc, not 2"
+    rc=0
+    bash "$s" nonsense >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 2 ] || fail "$s with an unknown subcommand exited $rc, not 2"
+done
+printf 'PASS: both verifiers refuse no arguments and unknown subcommands with usage\n'
+
+rc=0
+bash "$APT" local "$T/missing.deb" >/dev/null 2>"$T/err" || rc=$?
+[ "$rc" = 1 ] && grep -q 'no such .deb' "$T/err" || fail "a missing .deb was not refused for that reason"
+printf 'x\n' >"$T/fp"
+for bad in 1.2.3 v1.2 v1.2.3-rc1; do
+    rc=0
+    bash "$APT" real "$bad" "$T/fp" >/dev/null 2>"$T/err" || rc=$?
+    [ "$rc" = 1 ] && grep -q 'stable vX.Y.Z' "$T/err" || fail "apt real accepted tag $bad"
+done
+printf 'PASS: the apt verifier refuses a missing .deb and non-stable tags\n'
+
+rc=0
+bash "$BREW" local v1.2.3 "$T/SHA256SUMS" "$T/missing.tar.gz" >/dev/null 2>"$T/err" || rc=$?
+[ "$rc" = 1 ] && grep -q 'no such tarball' "$T/err" || fail "a missing tarball was not refused for that reason"
+printf 'PASS: the brew verifier refuses a missing tarball\n'
+
+python3 -I - "$PROXY" "$T" <<'PY' || fail "the SOCKS5 proxy did not carry or log a domain-name CONNECT"
+import os
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+proxy, scratch = sys.argv[1], sys.argv[2]
+log = os.path.join(scratch, "proxy.log")
+
+echo = socket.socket()
+echo.bind(("127.0.0.1", 0))
+echo.listen(1)
+target_port = echo.getsockname()[1]
+
+
+def serve():
+    conn, _ = echo.accept()
+    conn.sendall(conn.recv(64).upper())
+    conn.close()
+
+
+threading.Thread(target=serve, daemon=True).start()
+
+probe = socket.socket()
+probe.bind(("127.0.0.1", 0))
+port = probe.getsockname()[1]
+probe.close()
+p = subprocess.Popen([sys.executable, "-I", proxy, str(port), log])
+try:
+    for _ in range(50):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            break
+        except OSError:
+            time.sleep(0.1)
+    else:
+        raise SystemExit("proxy did not start")
+
+    def connect(host, tport):
+        c = socket.create_connection(("127.0.0.1", port), timeout=10)
+        c.sendall(b"\x05\x01\x00")
+        assert c.recv(2) == b"\x05\x00"
+        name = host.encode()
+        c.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + struct.pack("!H", tport))
+        return c, c.recv(10)
+
+    c, reply = connect("localhost", target_port)
+    assert reply[1] == 0, reply
+    c.sendall(b"ping")
+    assert c.recv(16) == b"PING"
+    c.close()
+    assert open(log).read().strip() == "CONNECT localhost:%d atyp=3" % target_port, open(log).read()
+
+    dead = socket.socket()
+    dead.bind(("127.0.0.1", 0))
+    dead_port = dead.getsockname()[1]
+    dead.close()
+    c, reply = connect("localhost", dead_port)
+    assert reply[1] != 0, reply
+    c.close()
+    assert "%d" % dead_port not in open(log).read()
+finally:
+    p.terminate()
+    p.wait()
+PY
+printf 'PASS: the SOCKS5 proxy carries a domain-name CONNECT, logs it, and refuses an unreachable target\n'
+
+pub=$(grep -n 'Publish the GitHub Release' "$REL" | head -1 | cut -d: -f1)
+for need in 'verify-apt-channel.sh local' 'verify-brew-channel.sh local'; do
+    at=$(grep -n "$need" "$REL" | head -1 | cut -d: -f1)
+    [ -n "$at" ] && [ "$at" -lt "$pub" ] || fail "release.yml does not run '$need' before it publishes"
+done
+printf 'PASS: release.yml verifies the .deb and the formula locally before publishing\n'
+
+grep -q 'workflows: \["Publish APT feed"\]' "$VER" || fail "verify-channel.yml does not follow the apt feed publish"
+grep -q 'paths: \[Formula/rigforge.rb\]' "$VER" || fail "verify-channel.yml does not run when the formula bump merges"
+grep -q 'route: \[direct, tor\]' "$VER" || fail "verify-channel.yml lacks the tor route"
+[ "$(grep -c 'route: \[direct, tor\]' "$VER")" = 3 ] || fail "each of the apt, brew-asset and brew-tap jobs must run both routes"
+grep -q 'verify-apt-channel.sh real "\$TAG" packaging/apt/fingerprint' "$VER" || fail "the real apt leg does not compare against the committed fingerprint"
+grep -q 'ref: main' "$VER" || fail "the fingerprint is not read from main"
+grep -q 'gh workflow run apt-feed.yml' "$VER" && grep -q 'gh issue create' "$VER" || fail "a failure does not revert the feed and open an issue"
+grep -q "github.event.workflow_run.event == 'release'" "$VER" || fail "the revert is not limited to a release-triggered publish"
+printf 'PASS: verify-channel.yml covers both routes, the pinned fingerprint, the tap merge and failure handling\n'

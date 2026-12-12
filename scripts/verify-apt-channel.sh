@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROG=${0##*/}
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PAGES_URL=${PAGES_URL:-https://p2pool-starter-stack.github.io/rigforge}
+PROXY_PORT=${PROXY_PORT:-1080}
+KEYRING=/etc/apt/keyrings/rigforge.asc
+SOURCES=/etc/apt/sources.list.d/rigforge-verify.sources
+PROXY_CONF=/etc/apt/apt.conf.d/99rigforge-verify-proxy
+NFT_TABLE=rigforge_verify
+SCRATCH=$(mktemp -d)
+chmod 755 "$SCRATCH"
+PROXY_PID=""
+BLOCKED=0
+SUDO=()
+[[ $(id -u) -eq 0 ]] || SUDO=(sudo)
+
+die() {
+    printf '%s: %s\n' "$PROG" "$1" >&2
+    exit 1
+}
+
+ok() { printf 'ok: %s\n' "$1"; }
+
+usage() {
+    printf 'usage:\n  %s local <deb> [<previous-deb>]\n  %s selftest\n  %s real <tag> <committed-fingerprint-file> [--tor]\n' "$PROG" "$PROG" "$PROG" >&2
+    printf 'selftest builds two consecutive packages from this checkout and runs local on them.\n' >&2
+    printf 'local installs the .deb from an unsigned file:// feed and runs the lifecycle.\nreal adds the published feed and key, asserts the key fingerprint equals the committed one,\nupgrades from the previous published release and runs the lifecycle; --tor repeats it with\ndirect egress for root and apt blocked and only a local SOCKS5 proxy reachable.\n' >&2
+    exit 2
+}
+
+cleanup() {
+    local rc=$?
+    set +e
+    if [[ $BLOCKED -eq 1 ]]; then "${SUDO[@]}" nft delete table inet "$NFT_TABLE" 2>/dev/null; fi
+    "${SUDO[@]}" rm -f "$PROXY_CONF" "$SOURCES"
+    "${SUDO[@]}" systemctl unmask rigforge-upgrade.service >/dev/null 2>&1
+    [[ -z $PROXY_PID ]] || kill "$PROXY_PID" 2>/dev/null
+    rm -rf "$SCRATCH"
+    return $rc
+}
+trap cleanup EXIT
+
+apt_quiet() { "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get -y -qq "$@"; }
+
+deb_version() { dpkg-deb -f "$1" Version; }
+
+local_feed() {
+    local dir=$1
+    shift
+    mkdir -p "$dir"
+    cp -- "$@" "$dir/"
+    chmod -R a+rX "$dir"
+    (cd "$dir" && apt-ftparchive packages . >Packages && apt-ftparchive release . >Release)
+}
+
+use_source() {
+    local uri=$1 signed=${2:-}
+    {
+        printf 'Types: deb\nURIs: %s\nSuites: ./\n' "$uri"
+        if [[ -n $signed ]]; then printf 'Signed-By: %s\n' "$signed"; else printf 'Trusted: yes\n'; fi
+    } | "${SUDO[@]}" tee "$SOURCES" >/dev/null
+    apt_quiet update -o "Dir::Etc::sourcelist=/dev/null" -o "Dir::Etc::sourceparts=/etc/apt/sources.list.d" \
+        -o "APT::Get::List-Cleanup=0" >/dev/null
+}
+
+doctor_runs() {
+    local rc out
+    set +e
+    out=$(rigforge doctor 2>&1)
+    rc=$?
+    set -e
+    case $rc in 0 | 1) ;; *) die "doctor exited $rc: $out" ;; esac
+    grep -q 'Checking the worker' <<<"$out" || die "doctor did not run its checks: $out"
+    ok "doctor ran its checks (exit $rc)"
+}
+
+assert_version() {
+    local want=$1 got
+    got=$(rigforge --version)
+    [[ $got == "RigForge $want" ]] || die "rigforge --version is '$got', wanted 'RigForge $want'"
+    ok "rigforge --version is $want"
+}
+
+mask_upgrade_unit() {
+    if [[ -d /run/systemd/system ]]; then "${SUDO[@]}" systemctl mask rigforge-upgrade.service >/dev/null 2>&1 || true; fi
+}
+
+seed_state() {
+    "${SUDO[@]}" cp /usr/lib/rigforge/config.minimal.json /var/lib/rigforge/config.json
+    "${SUDO[@]}" mkdir -p /etc/systemd/system
+    printf '[Service]\nEnvironment=RIGFORGE_STATE=/var/lib/rigforge\nExecStart=/var/lib/rigforge/data/worker/xmrig/build/xmrig\n' |
+        "${SUDO[@]}" tee /etc/systemd/system/xmrig.service >/dev/null
+    printf '[Service]\nExecStart=/usr/lib/rigforge/rigforge.sh autotune\n' |
+        "${SUDO[@]}" tee /etc/systemd/system/rigforge-autotune.service >/dev/null
+}
+
+remove_and_purge() {
+    apt_quiet remove rigforge >/dev/null
+    [[ ! -e /usr/bin/rigforge && ! -e /usr/lib/rigforge ]] || die 'remove left the code installed'
+    [[ -f /var/lib/rigforge/config.json ]] || die 'remove deleted /var/lib/rigforge/config.json'
+    [[ -f /etc/systemd/system/xmrig.service ]] || die 'remove deleted a rendered unit'
+    ok 'remove deletes the code and keeps /var/lib/rigforge/config.json'
+    "${SUDO[@]}" systemctl unmask rigforge-upgrade.service >/dev/null 2>&1 || true
+    apt_quiet purge rigforge >/dev/null
+    local residue
+    residue=$(
+        for p in /var/lib/rigforge /usr/lib/rigforge /etc/systemd/system/xmrig.service /etc/systemd/system/rigforge-autotune.service /etc/systemd/system/rigforge-upgrade.service; do
+            [[ ! -e $p && ! -L $p ]] || printf '%s ' "$p"
+        done
+    )
+    [[ -z $residue ]] || die "purge left: $residue"
+    if dpkg -s rigforge >/dev/null 2>&1; then die 'dpkg still knows rigforge after purge'; fi
+    ok 'purge leaves nothing under /var/lib/rigforge, /usr/lib/rigforge or rendered units'
+}
+
+lifecycle() {
+    local want=$1 prev=${2:-} prev_source_fn=${3:-} cur_source_fn=$4
+    if [[ -n $prev ]]; then
+        "$prev_source_fn"
+        mask_upgrade_unit
+        apt_quiet install "rigforge=$prev" >/dev/null
+        assert_version "$prev"
+        seed_state
+        "$cur_source_fn"
+        apt_quiet install --only-upgrade rigforge >/dev/null
+        assert_version "$want"
+        [[ -f /var/lib/rigforge/config.json ]] || die "upgrade from $prev lost config.json"
+        [[ $("${SUDO[@]}" cat /var/lib/rigforge/upgrade-pending 2>/dev/null) == "$want" ]] ||
+            die "upgrade from $prev did not queue the package upgrade for $want"
+        ok "upgrade $prev -> $want keeps config.json and queues the package upgrade"
+    else
+        "$cur_source_fn"
+        mask_upgrade_unit
+        apt_quiet install rigforge >/dev/null
+        assert_version "$want"
+        seed_state
+        printf 'note: no previous release to upgrade from; upgrade leg skipped\n'
+    fi
+    [[ $(cat /usr/lib/rigforge/.rigforge-package) == apt ]] || die 'the package marker is not apt'
+    doctor_runs
+    remove_and_purge
+}
+
+cmd_local() {
+    [[ $# -ge 1 && $# -le 2 ]] || usage
+    local deb=$1 prev_deb=${2:-}
+    [[ -f $deb ]] || die "no such .deb: $deb"
+    command -v apt-ftparchive >/dev/null || die 'apt-ftparchive is required (apt-utils)'
+    local want prev=""
+    want=$(deb_version "$deb")
+    local_feed "$SCRATCH/current" "$deb"
+    cur() { use_source "file:$SCRATCH/current/"; }
+    prv() { use_source "file:$SCRATCH/previous/"; }
+    if [[ -n $prev_deb ]]; then
+        [[ -f $prev_deb ]] || die "no such previous .deb: $prev_deb"
+        prev=$(deb_version "$prev_deb")
+        local_feed "$SCRATCH/previous" "$prev_deb"
+    fi
+    lifecycle "$want" "$prev" prv cur
+    printf '%s: local file:// feed lifecycle passed for %s\n' "$PROG" "$want"
+}
+
+cmd_selftest() {
+    local root a b v stage
+    root=$(cd "$HERE/.." && pwd)
+    a=$(tr -d '[:space:]' <"$root/VERSION")
+    b="${a%.*}.$((${a##*.} + 1))"
+    mkdir -p "$SCRATCH/debs"
+    for v in "$a" "$b"; do
+        stage="$SCRATCH/rigforge-v$v"
+        mkdir -p "$stage"
+        (cd "$root" && cp -a rigforge.sh util systemd config.minimal.json config.reference.json README.md docs images LICENSE VERSION "$stage/")
+        printf '%s\n' "$v" >"$stage/VERSION"
+        tar -czf "$SCRATCH/rigforge-v$v.tar.gz" -C "$SCRATCH" "rigforge-v$v"
+        (cd "$SCRATCH/debs" && bash "$HERE/build-deb.sh" "$SCRATCH/rigforge-v$v.tar.gz" "v$v" >/dev/null)
+    done
+    cmd_local "$SCRATCH/debs/rigforge_${b}_all.deb" "$SCRATCH/debs/rigforge_${a}_all.deb"
+}
+
+start_proxy() {
+    command -v python3 >/dev/null || die 'python3 is required for the SOCKS5 proxy'
+    : >"$SCRATCH/proxy.log"
+    python3 -I "$HERE/socks5-proxy.py" "$PROXY_PORT" "$SCRATCH/proxy.log" &
+    PROXY_PID=$!
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        (exec 3<>"/dev/tcp/127.0.0.1/$PROXY_PORT") 2>/dev/null && return 0
+        sleep 0.5
+    done
+    die 'the SOCKS5 proxy did not start'
+}
+
+block_direct_egress() {
+    command -v nft >/dev/null || apt_quiet install nftables >/dev/null
+    local apt_uid
+    apt_uid=$(id -u _apt)
+    "${SUDO[@]}" nft -f - <<NFT
+table inet $NFT_TABLE {
+  chain out {
+    type filter hook output priority 0; policy accept;
+    oifname "lo" accept
+    meta skuid 0 drop
+    meta skuid $apt_uid drop
+  }
+}
+NFT
+    BLOCKED=1
+    if "${SUDO[@]}" curl -sS -o /dev/null --max-time 8 https://github.com 2>/dev/null; then
+        die 'direct egress as root is not blocked'
+    fi
+    if "${SUDO[@]}" -u _apt curl -sS -o /dev/null --max-time 8 "$PAGES_URL/apt/versions" 2>/dev/null; then
+        die 'direct egress as _apt is not blocked'
+    fi
+    ok 'direct egress for root and apt is blocked'
+}
+
+install_real_key() {
+    local fpr_file=$1 want got
+    want=$(tr -d '[:space:]' <"$fpr_file" | tr '[:lower:]' '[:upper:]')
+    [[ $want =~ ^[0-9A-F]{40}$ ]] || die "the committed fingerprint is not a 40-hex fingerprint: $want"
+    curl_real "$PAGES_URL/apt/rigforge.asc" "$SCRATCH/rigforge.asc"
+    got=$(gpg --batch --show-keys --with-colons "$SCRATCH/rigforge.asc" | awk -F: '$1 == "fpr" { print $10; exit }')
+    [[ $got == "$want" ]] || die "the published key fingerprint $got differs from the committed $want"
+    "${SUDO[@]}" install -d -m 0755 /etc/apt/keyrings
+    "${SUDO[@]}" install -m 0644 "$SCRATCH/rigforge.asc" "$KEYRING"
+    ok "the key in $KEYRING has the committed fingerprint"
+}
+
+CURL_PROXY=()
+curl_real() {
+    curl -fsSL --retry 3 --max-time 60 "${CURL_PROXY[@]}" -o "$2" "$1"
+}
+
+cmd_real() {
+    [[ $# -ge 2 && $# -le 3 ]] || usage
+    local tag=$1 fpr_file=$2 tor=0
+    [[ ${3:-} == --tor ]] && tor=1
+    [[ -z ${3:-} || $tor -eq 1 ]] || usage
+    [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "tag must be a stable vX.Y.Z version: $tag"
+    local want=${tag#v}
+    if [[ $tor -eq 1 ]]; then
+        start_proxy
+        CURL_PROXY=(--proxy "socks5h://127.0.0.1:$PROXY_PORT")
+        printf 'Acquire::http::Proxy "socks5h://127.0.0.1:%s";\nAcquire::https::Proxy "socks5h://127.0.0.1:%s";\n' "$PROXY_PORT" "$PROXY_PORT" |
+            "${SUDO[@]}" tee "$PROXY_CONF" >/dev/null
+        block_direct_egress
+    fi
+    install_real_key "$fpr_file"
+    curl_real "$PAGES_URL/apt/versions" "$SCRATCH/versions"
+    awk -v v="$want" '$1 == v { found = 1 } END { exit !found }' "$SCRATCH/versions" ||
+        die "the published feed does not list $want"
+    local prev
+    prev=$(awk '{ print $1 }' "$SCRATCH/versions" | sort -V | awk -v v="$want" '$1 == v { print last; exit } { last = $1 }')
+    cur() { use_source "$PAGES_URL/apt/" "$KEYRING"; }
+    prv() { use_source "$PAGES_URL/apt/$prev/" "$KEYRING"; }
+    lifecycle "$want" "$prev" prv cur
+    if [[ $tor -eq 1 ]]; then
+        local host=${PAGES_URL#https://}
+        grep -q "CONNECT ${host%%/*}:443" "$SCRATCH/proxy.log" || die 'the SOCKS5 proxy saw no connection to the feed host'
+        ok "the SOCKS5 proxy carried $(wc -l <"$SCRATCH/proxy.log" | tr -d ' ') connections"
+    fi
+    printf '%s: real feed lifecycle%s passed for %s\n' "$PROG" "$([[ $tor -eq 1 ]] && printf ' behind SOCKS5')" "$tag"
+}
+
+[[ $# -ge 1 ]] || usage
+sub=$1
+shift
+case $sub in
+local) cmd_local "$@" ;;
+selftest) cmd_selftest ;;
+real) cmd_real "$@" ;;
+*) usage ;;
+esac
