@@ -88,11 +88,14 @@ printf 'stock-home setup GREEN: real setup built XMRig, installed its unit, and 
 stage=grub-reservation
 [ -f /etc/default/grub ]
 command -v update-grub >/dev/null
-! grep -Eq 'not in effect|cannot verify|Cannot read|Skipping GRUB' "$TEST_DIR/setup.log"
+if grep -En 'not in effect|cannot verify|Cannot read|Skipping GRUB|would have set|left untouched' "$TEST_DIR/setup.log" >&2; then
+    report_failure "$LINENO"
+    exit 1
+fi
 grub_line=$(sudo awk '/^[[:space:]]*menuentry[[:space:]]/ { inside = 1; next } inside && /^[[:space:]]*linux(16|efi)?[[:space:]]/ { print; exit }' /boot/grub/grub.cfg)
 grep -Eq '(^|[[:blank:]])msr\.allow_writes=on([[:blank:]]|$)' <<<"$grub_line"
 grep -Eq '(^|[[:blank:]])hugepages=[1-9][0-9]*([[:blank:]]|$)' <<<"$grub_line"
-reassigning=$(grep -l '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub.d/*.cfg 2>/dev/null | grep -v '/99-rigforge\.cfg$' | xargs -r -n1 basename | tr '\n' ' ')
+reassigning=$(grep -l '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub.d/*.cfg 2>/dev/null | grep -v '/99-rigforge\.cfg$' | xargs -r -n1 basename | tr '\n' ' ') || reassigning=
 rigforge_dropin=absent
 [ ! -f /etc/default/grub.d/99-rigforge.cfg ] || rigforge_dropin=written
 printf 'stock-home GRUB GREEN: the default entry of the generated grub.cfg carries the HugePages and MSR parameters; drop-ins reassigning the variable: %s; RigForge drop-in: %s\n' "${reassigning:-none}" "$rigforge_dropin"

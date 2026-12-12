@@ -66,7 +66,7 @@ grub_dropin_ensure() {
         return 2
     fi
     if ! _grub_selected_is_first "$dir"; then
-        warn "GRUB_DEFAULT in $GRUB_DEFAULT does not select the first menu entry; cannot verify the HugePages reservation. Check the booted entry holds: $tokens"
+        warn "GRUB_DEFAULT (in $GRUB_DEFAULT or a $dir drop-in) does not select the first menu entry; cannot verify the HugePages reservation. Check the booted entry holds: $tokens"
         return 2
     fi
     entry=$(sudo cat "$cfg" | _grub_cfg_default_tokens)

@@ -169,6 +169,10 @@ GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT console=ttyS0"'; do
     check "a boot selection set in a drop-in is reported, not verified" "$(ensure "$WANT" | grep -c 'rc=2 wrote=false')" 1
     printf 'export GRUB_DEFAULT="1"\n' >"$TMP/grub.d/40-select.cfg"
     check "an exported drop-in selection is reported, not verified" "$(ensure "$WANT" | grep -c 'rc=2 wrote=false')" 1
+    printf 'GRUB_DEFAULT=saved\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+    printf 'GRUB_DEFAULT=0\n' >"$TMP/grub.d/40-select.cfg"
+    check "the last GRUB_DEFAULT assignment, in a drop-in, wins" "$(ensure "$WANT" | grep -c 'rc=0 wrote=false')" 1
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
     rm -f "$TMP/grub.d/40-select.cfg"
 
     clean
