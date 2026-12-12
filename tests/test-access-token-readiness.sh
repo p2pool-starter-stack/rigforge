@@ -211,7 +211,8 @@ SECONDS=0
 probes=0
 slow_never() {
     probes=$((probes + 1))
-    SECONDS=$((SECONDS + 4)); return 1
+    SECONDS=$((SECONDS + 4))
+    return 1
 }
 rc=0
 wait_for 10 3 slow_never || rc=$?
