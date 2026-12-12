@@ -53,6 +53,7 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-suite-inventory.sh
 	bash tests/test-suite-inventory-generate.sh
 	bash tests/test-suite-profile.sh
+	bash tests/test-suite-manifest.sh
 
 test-e2e: ## Full end-to-end run in disposable Linux containers (needs Docker)
 	bash tests/e2e/linux.sh

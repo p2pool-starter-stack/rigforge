@@ -705,6 +705,31 @@
         "2": "usage"
       },
       "needs": []
+    },
+    {
+      "name": "suite-manifest",
+      "file": "tests/test-suite-manifest.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-manifest-tool",
+      "file": "tests/suite-manifest.py",
+      "phases": [],
+      "timeout_seconds": 3600,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail",
+        "2": "usage"
+      },
+      "needs": []
     }
   ]
 }
