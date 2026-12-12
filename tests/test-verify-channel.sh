@@ -46,6 +46,20 @@ bash "$BREW" local v1.2.3 "$T/SHA256SUMS" "$T/missing.tar.gz" >/dev/null 2>"$T/e
 [ "$rc" = 1 ] && grep -q 'no such tarball' "$T/err" || fail "a missing tarball was not refused for that reason"
 printf 'PASS: the brew verifier refuses a missing tarball\n'
 
+mkdir -p "$T/bin"
+for tool in sudo brew; do
+    printf '#!/bin/sh\necho "%s $*" >>"%s/host-calls"\nexit 1\n' "$tool" "$T" >"$T/bin/$tool"
+    chmod +x "$T/bin/$tool"
+done
+: >"$T/host-calls"
+PATH="$T/bin:$PATH" bash "$APT" >/dev/null 2>&1 || true
+PATH="$T/bin:$PATH" bash "$APT" local "$T/missing.deb" >/dev/null 2>&1 || true
+PATH="$T/bin:$PATH" bash "$APT" real 1.2.3 "$T/fp" >/dev/null 2>&1 || true
+PATH="$T/bin:$PATH" bash "$BREW" >/dev/null 2>&1 || true
+PATH="$T/bin:$PATH" bash "$BREW" local v1.2.3 "$T/SHA256SUMS" "$T/missing.tar.gz" >/dev/null 2>&1 || true
+[ ! -s "$T/host-calls" ] || fail "an argument error touched the host: $(cat "$T/host-calls")"
+printf 'PASS: argument errors leave sudo and brew untouched\n'
+
 python3 -I - "$PROXY" "$T" <<'PY' || fail "the SOCKS5 proxy did not carry or log a domain-name CONNECT"
 import os
 import socket

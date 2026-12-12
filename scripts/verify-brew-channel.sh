@@ -11,6 +11,7 @@ PROXY_PORT=${PROXY_PORT:-1080}
 SCRATCH=$(mktemp -d)
 PROXY_PID=""
 GIT_PROXY_SET=0
+ARMED=0
 
 die() {
     printf '%s: %s\n' "$PROG" "$1" >&2
@@ -28,7 +29,7 @@ usage() {
 cleanup() {
     local rc=$?
     set +e
-    if command -v brew >/dev/null 2>&1; then
+    if [[ $ARMED -eq 1 ]] && command -v brew >/dev/null 2>&1; then
         brew uninstall --force rigforge >/dev/null 2>&1
         brew untap "$LOCAL_TAP" >/dev/null 2>&1
         brew untap "$TAP" >/dev/null 2>&1
@@ -120,6 +121,7 @@ cmd_local() {
     local tag=$1 sums=$2 tarball=$3
     [[ -f $tarball ]] || die "no such tarball: $tarball"
     load_brew
+    ARMED=1
     bash "$HERE/build-homebrew-formula.sh" "$tag" "$sums" "$SCRATCH/formula.rb" "$tarball"
     local abs
     abs=$(cd "$(dirname "$tarball")" && pwd)/$(basename "$tarball")
@@ -145,6 +147,7 @@ cmd_remote() {
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "tag must be a stable vX.Y.Z version: $tag"
     [[ -z $tor || $tor == --tor ]] || usage
     load_brew
+    ARMED=1
     [[ -z $tor ]] || route_through_proxy
     local ref
     if [[ $mode == asset ]]; then

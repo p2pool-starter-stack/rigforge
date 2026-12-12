@@ -15,6 +15,7 @@ PROXY_PID=""
 BLOCKED=0
 SUDO=()
 UNITS_SEEDED=
+ARMED=0
 [[ $(id -u) -eq 0 ]] || SUDO=(sudo)
 
 die() {
@@ -34,9 +35,11 @@ usage() {
 cleanup() {
     local rc=$?
     set +e
-    if [[ $BLOCKED -eq 1 ]]; then "${SUDO[@]}" nft delete table inet "$NFT_TABLE" 2>/dev/null; fi
-    "${SUDO[@]}" rm -f "$PROXY_CONF" "$SOURCES"
-    "${SUDO[@]}" systemctl unmask rigforge-upgrade.service >/dev/null 2>&1
+    if [[ $ARMED -eq 1 ]]; then
+        if [[ $BLOCKED -eq 1 ]]; then "${SUDO[@]}" nft delete table inet "$NFT_TABLE" 2>/dev/null; fi
+        "${SUDO[@]}" rm -f "$PROXY_CONF" "$SOURCES"
+        "${SUDO[@]}" systemctl unmask rigforge-upgrade.service >/dev/null 2>&1
+    fi
     [[ -z $PROXY_PID ]] || kill "$PROXY_PID" 2>/dev/null
     rm -rf "$SCRATCH"
     return $rc
@@ -120,7 +123,7 @@ seed_state() {
 }
 
 remove_and_purge() {
-    UNITS_SEEDED=$(package_units)
+    UNITS_SEEDED=$(package_units | tr ' ' '\n' | grep -vx rigforge-upgrade.service | tr '\n' ' ')
     apt_quiet remove rigforge >/dev/null
     [[ ! -e /usr/bin/rigforge && ! -e /usr/lib/rigforge ]] || die 'remove left the code installed'
     [[ -f /var/lib/rigforge/config.json ]] || die 'remove deleted /var/lib/rigforge/config.json'
@@ -132,6 +135,9 @@ remove_and_purge() {
     for p in /var/lib/rigforge /usr/lib/rigforge $(for u in $UNITS_SEEDED; do printf '/etc/systemd/system/%s ' "$u"; done); do
         [[ ! -e $p && ! -L $p ]] || residue="$residue$p "
     done
+    for p in /lib/systemd/system/rigforge-upgrade.service /usr/lib/systemd/system/rigforge-upgrade.service; do
+        [[ ! -e $p ]] || residue="$residue$p "
+    done
     [[ -z $residue ]] || die "purge left: $residue"
     if dpkg -s rigforge >/dev/null 2>&1; then die 'dpkg still knows rigforge after purge'; fi
     ok 'purge leaves nothing under /var/lib/rigforge, /usr/lib/rigforge or rendered units'
@@ -139,6 +145,7 @@ remove_and_purge() {
 
 lifecycle() {
     local want=$1 prev=${2:-} prev_source_fn=${3:-} cur_source_fn=$4
+    ARMED=1
     if [[ -n $prev ]]; then
         "$prev_source_fn"
         mask_upgrade_unit
@@ -231,7 +238,9 @@ NFT
     if "${SUDO[@]}" curl -sS -o /dev/null --max-time 8 https://github.com 2>/dev/null; then
         die 'direct egress as root is not blocked'
     fi
-    if "${SUDO[@]}" -u _apt curl -sS -o /dev/null --max-time 8 "$PAGES_URL/apt/versions" 2>/dev/null; then
+    local -a as_apt=(sudo -u _apt)
+    [[ $(id -u) -ne 0 ]] || as_apt=(runuser -u _apt --)
+    if "${as_apt[@]}" curl -sS -o /dev/null --max-time 8 "$PAGES_URL/apt/versions" 2>/dev/null; then
         die 'direct egress as _apt is not blocked'
     fi
     ok 'direct egress for root and apt is blocked'
@@ -261,6 +270,7 @@ cmd_real() {
     [[ -z ${3:-} || $tor -eq 1 ]] || usage
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "tag must be a stable vX.Y.Z version: $tag"
     local want=${tag#v}
+    ARMED=1
     if [[ $tor -eq 1 ]]; then
         start_proxy
         CURL_PROXY=(--proxy "socks5h://127.0.0.1:$PROXY_PORT")
