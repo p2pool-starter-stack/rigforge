@@ -136,3 +136,17 @@ jobs:
       - name: Deploy the signed APT feed
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  verify:
+    name: Verify the published feed
+    needs: publish
+    if: needs.publish.result == 'success'
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    uses: ./.github/workflows/verify-channel.yml
+    with:
+      tag: ${{ inputs.tag || github.event.release.tag_name }}
+      scope: apt
+      revert: ${{ github.event_name == 'release' }}

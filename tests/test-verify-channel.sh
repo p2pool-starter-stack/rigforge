@@ -123,12 +123,13 @@ for need in 'verify-apt-channel.sh local' 'verify-brew-channel.sh local'; do
 done
 printf 'PASS: release.yml verifies the .deb and the formula locally before publishing\n'
 
-grep -q 'workflows: \["Publish APT feed"\]' "$VER" || fail "verify-channel.yml does not follow the apt feed publish"
+grep -q 'uses: ./.github/workflows/verify-channel.yml' .github/workflows/apt-feed.yml || fail "apt-feed.yml does not call the verification after publishing"
+grep -q 'workflow_run' "$VER" && fail "verify-channel.yml must not use the workflow_run trigger"
 grep -q 'paths: \[Formula/rigforge.rb\]' "$VER" || fail "verify-channel.yml does not run when the formula bump merges"
 grep -q 'route: \[direct, tor\]' "$VER" || fail "verify-channel.yml lacks the tor route"
 [ "$(grep -c 'route: \[direct, tor\]' "$VER")" = 3 ] || fail "each of the apt, brew-asset and brew-tap jobs must run both routes"
 grep -q 'verify-apt-channel.sh real "\$TAG" packaging/apt/fingerprint' "$VER" || fail "the real apt leg does not compare against the committed fingerprint"
 grep -q 'ref: main' "$VER" || fail "the fingerprint is not read from main"
 grep -q 'gh workflow run apt-feed.yml' "$VER" && grep -q 'gh issue create' "$VER" || fail "a failure does not revert the feed and open an issue"
-grep -q "github.event.workflow_run.event == 'release'" "$VER" || fail "the revert is not limited to a release-triggered publish"
+grep -q 'inputs.revert' "$VER" && grep -q "revert: \${{ github.event_name == 'release' }}" .github/workflows/apt-feed.yml || fail "the revert is not limited to a release-triggered publish"
 printf 'PASS: verify-channel.yml covers both routes, the pinned fingerprint, the tap merge and failure handling\n'

@@ -336,7 +336,7 @@ from the checkout.
 
 After publishing, `Verify install channels` (`verify-channel.yml`) checks the real channels:
 
-- The apt legs start when `Publish APT feed` completes. They add the live feed, download the real
+- The apt legs run as the last job of `Publish APT feed` (a reusable-workflow call, so a rollback dispatch is verified too). They add the live feed, download the real
   key into `/etc/apt/keyrings`, assert its fingerprint equals `packaging/apt/fingerprint` on `main`,
   then run the lifecycle, upgrading from the previous version in `apt/versions`. `rigforge doctor`
   must run its checks; on a fresh install it exits 1 until a config exists, which counts as a pass.
