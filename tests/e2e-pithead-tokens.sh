@@ -1,11 +1,6 @@
 # shellcheck shell=bash
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-wait.sh"
-# ACCESS_TOKENS phase for e2e-pithead.sh (#516), split out to stay under e2e-pithead.sh's file
-# budget (docs/dev/file-budget.tsv) — same convention as e2e-pithead-control.sh. Sourced by
-# e2e-pithead.sh AFTER phase()/ok()/bad()/set_cfg()/$CFG are defined; must not be run standalone.
-# Probe without a bearer or a write: HTTP 401 establishes a listening, gated service,
-# not successful revocation. The revoked bearer must still get its own HTTP 401 below.
-_access_tokens_ready() { # <api|control> <port> <setup|revocation>
+_access_tokens_ready() {
     local service="$1" port="$2" stage="$3" path=health started=$SECONDS code=000 rc=0 active=0 remaining
     [ "$service" != control ] || path=status
     while [ "$((SECONDS - started))" -lt 30 ]; do

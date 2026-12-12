@@ -211,7 +211,7 @@ phase_connect() {
 
 phase_worker_api() {
     phase "worker-api — the :8080 contract (open read-only by default; Bearer when ACCESS_TOKEN set)"
-    set_cfg '.control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = ""' # #514: the rig may arrive with control (+ control_upgrade) and its token already on from pithead's own tests; leaving control_upgrade enabled while control clears trips control_upgrade's OWN fail-closed guard
+    set_cfg '.control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = ""'
     wait_for 30 1 _http_answers http://127.0.0.1:8080/2/summary || true
     local body code
     body=$(curl -fsS --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
@@ -232,7 +232,6 @@ phase_worker_api() {
     else
         bad "restricted NOT enforced: PUT /1/config answered $code"
     fi
-    # Custom-token pairing (worker half of pithead#171): unauthed read fails, matching Bearer works.
     set_cfg '.ACCESS_TOKEN = "tok-114"'
     wait_for 30 1 _http_answers http://127.0.0.1:8080/2/summary || true
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
