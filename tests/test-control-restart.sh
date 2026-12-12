@@ -9,7 +9,7 @@ if ! command -v flock >/dev/null; then
 else
     HAVE_FLOCK=1
 fi
-cr_run() { # <staged:yes|no> <do:ok|down|hardexit> <lock:free|held> -> status.json; restart count in $d/count
+cr_run() {
     local d mode="$2" lockm="$3"
     d="$SANDBOX/cr-run"
     rm -rf "$d"
