@@ -207,8 +207,9 @@ printf 'PASS: deadline tick before curl\n'
         probes=$((probes + 1))
         [ "$probes" -ge 3 ]
     }
-    wait_for 30 1 ready_on_third
+    wait_for 30 1 ready_on_third >"$TASK_TMP/wait-ready.log"
     check "$probes|$SECONDS" "3|2" 'wait_for returns at the first success without a fixed settle'
+    check "$(cat "$TASK_TMP/wait-ready.log")" '  wait_for: ready after 2s: ready_on_third' 'wait_for logs the observed readiness time'
     SECONDS=0
     probes=0
     slow_never() {
@@ -217,8 +218,9 @@ printf 'PASS: deadline tick before curl\n'
         return 1
     }
     rc=0
-    wait_for 10 3 slow_never || rc=$?
+    wait_for 10 3 slow_never >"$TASK_TMP/wait-never.log" || rc=$?
     check "$rc" 1 'wait_for fails when the deadline passes'
+    check "$(cat "$TASK_TMP/wait-never.log")" '  wait_for: not ready after 11s: slow_never' 'wait_for logs the elapsed time when it gives up'
     check "$SECONDS" 11 'probe transport time counts toward the deadline'
     check "$probes" 2 'wait_for stops after the elapsed deadline, not a sleep tally'
     printf 'PASS: wait_for elapsed deadline\n'

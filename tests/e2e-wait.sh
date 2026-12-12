@@ -3,9 +3,15 @@ wait_for() {
     local deadline="$1" interval="$2" started=$SECONDS left
     shift 2
     while :; do
-        "$@" >/dev/null 2>&1 && return 0
+        if "$@" >/dev/null 2>&1; then
+            printf '  wait_for: ready after %ss: %s\n' "$((SECONDS - started))" "$*"
+            return 0
+        fi
         left=$((deadline - (SECONDS - started)))
-        [ "$left" -gt 0 ] || return 1
+        if [ "$left" -le 0 ]; then
+            printf '  wait_for: not ready after %ss: %s\n' "$((SECONDS - started))" "$*"
+            return 1
+        fi
         [ "$interval" -le "$left" ] || interval=$left
         sleep "$interval"
     done
