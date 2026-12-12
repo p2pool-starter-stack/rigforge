@@ -350,7 +350,7 @@ phase_network() {
     wait_for 30 1 _port_listening 8081 || true
     ss -Htln 2>/dev/null | grep -q ':8081 ' && ok ":8081 listening from control alone, api never set (#507)" || bad ":8081 not listening though control implies api (#507)"
     set_cfg '.api = "enabled"'
-    wait_for 30 1 _port_listening 8081 || true
+    sleep 3
     if phase_api_allowlist; then ok "API allowlist rejects a second source while mining"; else bad "API allowlist live probe failed"; fi
     if ss -Htln 2>/dev/null | grep -q ':8081 '; then
         ok ":8081 listening while api enabled"

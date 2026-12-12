@@ -661,6 +661,7 @@ control() {
 
     control_port=$(jq -r '.control_port // 8082' "$HERE/config.json" 2>/dev/null || echo 8082)
     wait_for 30 1 _port_listening "$control_port" || true
+    wait_for 30 1 systemctl is-active --quiet xmrig || true
     api_port=$(jq -r '.api_port // 8081' "$HERE/config.json" 2>/dev/null || echo 8081)
     read_tok=$(printf '%s' "$tok" | python3 -c 'import hashlib,hmac,sys; print(hmac.new(sys.stdin.buffer.read(),b"rigforge:api-read:v1",hashlib.sha256).hexdigest())')
     # Capture after enabling control; those keys do not move the writable-config revision.
@@ -938,6 +939,7 @@ upgrade() {
         bad "apply failed while enabling control_upgrade (see /tmp/e2e-upgrade-enable.log)"
     control_port=$(jq -r '.control_port // 8082' "$HERE/config.json" 2>/dev/null || echo 8082)
     wait_for 30 1 _port_listening "$control_port" || true
+    wait_for 30 1 systemctl is-active --quiet xmrig || true
     systemctl is-active --quiet rigforge-control &&
         ok "rigforge-control.service is active" ||
         bad "rigforge-control.service is not active after enabling control_upgrade"

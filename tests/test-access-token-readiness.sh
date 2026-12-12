@@ -216,6 +216,6 @@ slow_never() {
 rc=0
 wait_for 10 3 slow_never || rc=$?
 check "$rc" 1 'wait_for fails when the deadline passes'
-[ "$SECONDS" -le 13 ] || check "$SECONDS" 13 'probe transport time counts toward the deadline'
+check "$SECONDS" 11 'probe transport time counts toward the deadline'
 check "$probes" 2 'wait_for stops after the elapsed deadline, not a sleep tally'
 printf 'PASS: wait_for elapsed deadline\n'
