@@ -23,6 +23,7 @@ def load(script, **settings):
     with open(os.path.join(ROOT, "util", script)) as f:
         source = f.read().split("if __name__")[0]
     module = types.ModuleType(script)
+    module.__file__ = os.path.join(ROOT, "util", script)
     exec(compile(source, script, "exec"), module.__dict__)
     module.__dict__.update(settings)
     module.Handler.timeout = DEADLINE

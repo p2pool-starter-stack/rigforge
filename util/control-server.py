@@ -10,12 +10,18 @@ import hmac
 import json
 import os
 import re
+import runpy
 import socket
 import sys
 import threading
 import urllib.parse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
+try:
+    globals().update({k: v for k, v in runpy.run_path(os.path.join(os.environ.get("CREDENTIALS_DIRECTORY") or os.path.dirname(os.path.abspath(__file__)), "control-guard.py")).items() if not k.startswith("__")})
+except OSError:
+    print("control-server: control-guard.py was not supplied by this unit; no update scope or failed-auth limit until rigforge.sh apply re-renders it", file=sys.stderr)
+    load_update_tokens, authorize = lambda _: set(), lambda h, s, t, u, sc=None, sd="": (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc == "update" else None
 # The keys the control path may change. Operationally-mutable only — identity, trust, filesystem
 # paths, and the control path's own auth are NOT here (remote mutation of those is escalation).
 # Kept in lockstep with control_apply()'s CONTROL_WRITABLE_KEYS in rigforge.sh (a drift test guards it).
@@ -256,18 +262,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
         self.close_connection = True
 
-    def _authed(self):
-        # Fail closed: no token configured means the writable path refuses everyone, never opens.
-        if not TOKENS:
-            self._send(403, "Forbidden", {"error": "control requires ACCESS_TOKEN"})
-            return False
-        auth = (self.headers.get("Authorization") or "").strip()
-        # Any configured token authenticates (#516: master ACCESS_TOKEN or a named ACCESS_TOKENS
-        # entry) — a bench token grants the same control access prod's does, just not prod's secret.
-        if not any(hmac.compare_digest(auth.encode(), ("Bearer " + t).encode()) for t in TOKENS):
-            self._send(401, "Unauthorized", {"error": "unauthorized"})
-            return False
-        return True
+    def _authed(self, scope=None):
+        verdict = authorize(self.headers.get("Authorization"), self.client_address[0], TOKENS, UPDATE_TOKENS, scope, STATE_DIR)
+        if verdict:
+            self._send(verdict[0], verdict[1], {"error": verdict[2]})
+        return not verdict
 
     def do_GET(self):
         if not self._authed():
@@ -408,6 +407,7 @@ if __name__ == "__main__":
     bind, port, STATE_DIR, cfg = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     CFG_PATH = cfg
     TOKENS = load_tokens(cfg)
+    UPDATE_TOKENS = load_update_tokens(cfg)
     UPGRADE_ENABLED = load_upgrade_enabled(cfg)
     os.makedirs(os.path.join(STATE_DIR, "spool"), exist_ok=True)
     Handler.timeout = 10
