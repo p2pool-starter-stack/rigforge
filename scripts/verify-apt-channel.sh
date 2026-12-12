@@ -25,7 +25,7 @@ die() {
 ok() { printf 'ok: %s\n' "$1"; }
 
 usage() {
-    printf 'usage:\n  %s local <deb> [<previous-deb>]\n  %s selftest\n  %s real <tag> <committed-fingerprint-file> [--tor]\n' "$PROG" "$PROG" "$PROG" >&2
+    printf 'usage:\n  %s local <deb> [<previous-deb>]\n  %s selftest\n  %s doctor-assert <doctor-json-file>\n  %s real <tag> <committed-fingerprint-file> [--tor]\n' "$PROG" "$PROG" "$PROG" "$PROG" >&2
     printf 'selftest builds two consecutive packages from this checkout and runs local on them.\n' >&2
     printf 'local installs the .deb from an unsigned file:// feed and runs the lifecycle.\nreal adds the published feed and key, asserts the key fingerprint equals the committed one,\nupgrades from the previous published release and runs the lifecycle; --tor repeats it with\ndirect egress for root and apt blocked and only a local SOCKS5 proxy reachable.\n' >&2
     exit 2
@@ -66,15 +66,27 @@ use_source() {
         -o "APT::Get::List-Cleanup=0" >/dev/null
 }
 
+assert_doctor_json() {
+    [[ -f ${1:-} ]] || die "no doctor report: ${1:-}"
+    jq -e '
+        (.checks | type == "array" and length > 0)
+        and ([.checks[] | select(.id == "config-mode")] | length == 1 and all(.status == "ok"))
+        and ([.checks[] | select(.id == "config-apply")] | length == 1 and all(.status != "warn"))
+    ' "$1" >/dev/null || die "doctor did not report config-mode ok and config-apply not warn: $(jq -c '[.checks[]? | {id, status}]' "$1" 2>/dev/null)"
+}
+
 doctor_runs() {
-    local rc out
+    local rc
+    command -v rigforge >/dev/null || die 'rigforge does not resolve on PATH'
+    [[ $(readlink -f "$(command -v rigforge)") == /usr/lib/rigforge/* || $(command -v rigforge) == /usr/bin/rigforge ]] ||
+        die "rigforge resolves to $(command -v rigforge), not the packaged command"
     set +e
-    out=$(rigforge doctor 2>&1)
+    "${SUDO[@]}" rigforge doctor --json >"$SCRATCH/doctor.json" 2>"$SCRATCH/doctor.err"
     rc=$?
     set -e
-    case $rc in 0 | 1) ;; *) die "doctor exited $rc: $out" ;; esac
-    grep -q 'Checking the worker' <<<"$out" || die "doctor did not run its checks: $out"
-    ok "doctor ran its checks (exit $rc)"
+    case $rc in 0 | 1) ;; *) die "doctor exited $rc: $(cat "$SCRATCH/doctor.err")" ;; esac
+    assert_doctor_json "$SCRATCH/doctor.json"
+    ok "doctor ran (exit $rc); the packaged command resolves, config-mode is ok and config-apply is not a warning"
 }
 
 assert_version() {
@@ -94,6 +106,7 @@ package_units() {
 
 seed_state() {
     "${SUDO[@]}" cp /usr/lib/rigforge/config.minimal.json /var/lib/rigforge/config.json
+    "${SUDO[@]}" chmod 600 /var/lib/rigforge/config.json
     "${SUDO[@]}" mkdir -p /etc/systemd/system
     local unit
     for unit in $(package_units); do
@@ -282,6 +295,7 @@ shift
 case $sub in
 local) cmd_local "$@" ;;
 selftest) cmd_selftest ;;
+doctor-assert) assert_doctor_json "$@" ;;
 real) cmd_real "$@" ;;
 *) usage ;;
 esac

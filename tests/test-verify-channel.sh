@@ -116,6 +116,21 @@ finally:
 PY
 printf 'PASS: the SOCKS5 proxy carries a domain-name CONNECT, logs it, and refuses an unreachable target\n'
 
+good='{"checks":[{"id":"config-mode","status":"ok","message":"m"},{"id":"config-apply","status":"info","message":"m"},{"id":"service","status":"warn","message":"m"}]}'
+printf '%s' "$good" >"$T/doctor-good.json"
+bash "$APT" doctor-assert "$T/doctor-good.json" >/dev/null 2>&1 || fail "a doctor report with config-mode ok and config-apply info was refused"
+for broken in \
+    's/"config-mode","status":"ok"/"config-mode","status":"warn"/' \
+    's/"config-apply","status":"info"/"config-apply","status":"warn"/' \
+    's/"id":"config-mode"/"id":"other"/' \
+    's/"checks":\[.*\]/"checks":[]/'; do
+    printf '%s' "$good" | sed "$broken" >"$T/doctor-bad.json"
+    rc=0
+    bash "$APT" doctor-assert "$T/doctor-bad.json" >/dev/null 2>"$T/err" || rc=$?
+    [ "$rc" = 1 ] || fail "a broken doctor report ($broken) was accepted"
+done
+printf 'PASS: the doctor assertion accepts a healthy fresh-install report and goes red when config-mode, config-apply or the checks are broken\n'
+
 pub=$(grep -n 'Publish the GitHub Release' "$REL" | head -1 | cut -d: -f1)
 for need in 'verify-apt-channel.sh local' 'verify-brew-channel.sh local'; do
     at=$(grep -n "$need" "$REL" | head -1 | cut -d: -f1)
@@ -123,7 +138,7 @@ for need in 'verify-apt-channel.sh local' 'verify-brew-channel.sh local'; do
 done
 printf 'PASS: release.yml verifies the .deb and the formula locally before publishing\n'
 
-grep -qF 'uses: $/.github/workflows/verify-channel.yml' .github/workflows/apt-feed.yml || fail "apt-feed.yml does not call the verification after publishing"
+grep -qF 'uses: ./.github/workflows/verify-channel.yml' .github/workflows/apt-feed.yml || fail "apt-feed.yml does not call the verification after publishing"
 grep -q 'workflow_run' "$VER" && fail "verify-channel.yml must not use the workflow_run trigger"
 grep -q 'paths: \[Formula/rigforge.rb\]' "$VER" || fail "verify-channel.yml does not run when the formula bump merges"
 grep -q 'route: \[direct, tor\]' "$VER" || fail "verify-channel.yml lacks the tor route"

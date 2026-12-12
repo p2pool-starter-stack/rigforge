@@ -145,7 +145,7 @@ jobs:
       contents: read
       issues: write
       actions: write
-    uses: $/.github/workflows/verify-channel.yml
+    uses: ./.github/workflows/verify-channel.yml # zizmor: ignore[self-repository]
     with:
       tag: ${{ inputs.tag || github.event.release.tag_name }}
       scope: apt
