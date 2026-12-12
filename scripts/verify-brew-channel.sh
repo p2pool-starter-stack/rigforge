@@ -43,7 +43,7 @@ trap cleanup EXIT
 load_brew() {
     if ! command -v brew >/dev/null 2>&1; then
         local linuxbrew
-        for linuxbrew in /home/linuxbrew/.linuxbrew/bin/brew /home/*/.linuxbrew/bin/brew /opt/homebrew/bin/brew /usr/local/bin/brew; do
+        for linuxbrew in /home/*/.linuxbrew/bin/brew /opt/homebrew/bin/brew /usr/local/bin/brew; do
             [[ -x $linuxbrew ]] || continue
             eval "$("$linuxbrew" shellenv)"
             break
