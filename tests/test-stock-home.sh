@@ -85,6 +85,17 @@ stage=authenticated-setup-health
 code=$(printf '%s\n' 'header = "Authorization: Bearer fixture-only-token"' | curl -q --noproxy '*' --config - -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8081/health)
 [ "$code" = 200 ]
 printf 'stock-home setup GREEN: real setup built XMRig, installed its unit, and served authenticated port 8081 beneath a 0750 HOME\n'
+stage=grub-reservation
+[ -f /etc/default/grub ]
+command -v update-grub >/dev/null
+! grep -Eq 'not in effect|cannot verify|Cannot read|Skipping GRUB' "$TEST_DIR/setup.log"
+grub_line=$(sudo awk '/^[[:space:]]*menuentry[[:space:]]/ { inside = 1; next } inside && /^[[:space:]]*linux(16|efi)?[[:space:]]/ { print; exit }' /boot/grub/grub.cfg)
+grep -Eq '(^|[[:blank:]])msr\.allow_writes=on([[:blank:]]|$)' <<<"$grub_line"
+grep -Eq '(^|[[:blank:]])hugepages=[1-9][0-9]*([[:blank:]]|$)' <<<"$grub_line"
+reassigning=$(grep -l '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub.d/*.cfg 2>/dev/null | grep -v '/99-rigforge\.cfg$' | xargs -r -n1 basename | tr '\n' ' ')
+rigforge_dropin=absent
+[ ! -f /etc/default/grub.d/99-rigforge.cfg ] || rigforge_dropin=written
+printf 'stock-home GRUB GREEN: the default entry of the generated grub.cfg carries the HugePages and MSR parameters; drop-ins reassigning the variable: %s; RigForge drop-in: %s\n' "${reassigning:-none}" "$rigforge_dropin"
 stage=apply
 if run_cli apply >"$TEST_DIR/apply.log" 2>&1; then apply_rc=0; else apply_rc=$?; fi
 [ "$apply_rc" = 0 ]

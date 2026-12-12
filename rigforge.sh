@@ -229,7 +229,7 @@ grub_merge_cmdline() {
     echo "${preserved:+$preserved }$managed"
 }
 
-grub_strip_managed() { # <current cmdline>
+grub_strip_managed() {
     printf '%s' "$1" | sed -E "$GRUB_STRIP_SED"
 }
 

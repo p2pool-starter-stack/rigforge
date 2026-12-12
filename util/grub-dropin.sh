@@ -47,7 +47,7 @@ BODY
 
 _grub_selected_is_first() {
     local sel
-    sel=$(sed -n 's/^GRUB_DEFAULT=//p' "$GRUB_DEFAULT" 2>/dev/null | tail -n1 | tr -d "\"' ")
+    sel=$(sed -n 's/^[[:blank:]]*\(export[[:blank:]]\{1,\}\)\{0,1\}GRUB_DEFAULT=//p' "$GRUB_DEFAULT" "$1"/*.cfg 2>/dev/null | tail -n1 | tr -d "\"' ")
     [ -z "$sel" ] || [ "$sel" = 0 ]
 }
 
@@ -65,7 +65,7 @@ grub_dropin_ensure() {
         warn "Cannot read $cfg to verify the HugePages reservation; check the default entry holds: $tokens"
         return 2
     fi
-    if ! _grub_selected_is_first; then
+    if ! _grub_selected_is_first "$dir"; then
         warn "GRUB_DEFAULT in $GRUB_DEFAULT does not select the first menu entry; cannot verify the HugePages reservation. Check the booted entry holds: $tokens"
         return 2
     fi
