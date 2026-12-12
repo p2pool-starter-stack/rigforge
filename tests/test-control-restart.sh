@@ -21,7 +21,8 @@ cr_run() {
     printf '{"pools":[{"url":"h:3333"}]}\n' >"$d/config.json"
     [ "$1" = yes ] && printf '{"restart":true}\n' >"$d/state/spool/restart-abc123def4567890.json"
     mkdir -p "$d/state/pending"
-    printf '{"verb":"restart","status":"pending","change_id":"abc123def4567890","accepted_at":"%s"}\n' "$(date -u -d "@$(($(date +%s) - ${CR_AGE:-0}))" +%Y-%m-%dT%H:%M:%SZ)" >"$d/state/pending/abc123def4567890.json"
+    [ -n "${CR_NOPEND:-}" ] ||
+        printf '{"verb":"restart","status":"pending","change_id":"abc123def4567890","accepted_at":"%s"}\n' "$(date -u -d "@$(($(date +%s) - ${CR_AGE:-0}))" +%Y-%m-%dT%H:%M:%SZ)" >"$d/state/pending/abc123def4567890.json"
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -105,6 +106,8 @@ assert_contains "restart: the temperature refusal names the reading" "$s" "temp 
 s="$(CR_AGE=3600 cr_run yes ok free)"
 assert_eq "restart: a request accepted more than ten minutes ago is refused as expired, never restarted" "$(st "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)")|$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected||0"
 assert_contains "restart: the expiry says why" "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)" "expired after waiting more than 600 seconds"
+s="$(CR_NOPEND=1 cr_run yes ok free)"
+assert_eq "restart: a request with no readable accepted record is refused, never restarted" "$(st "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected|0"
 s="$(cr_run yes hold free)"
 assert_eq "restart: a thermal hold taken while the miner restarts stops it again and fails the restart" "$(st "$s")|$(grep -c 'systemctl stop xmrig' "$SANDBOX/cr-run/sudo" 2>/dev/null)" "failed|1"
 assert_contains "restart: the post-restart hold is named" "$s" "the watchdog took a thermal hold during the restart"
@@ -133,6 +136,6 @@ crr_run() {
     ) >/dev/null 2>&1
 }
 crr_run old
-assert_eq "unit: after a rollback to a release without the restart verb, the watcher is disabled, both units removed and nothing is run" "$(grep -c 'disable --now rigforge-control-restart.path' "$SANDBOX/crr/systemctl")|$(grep -c daemon-reload "$SANDBOX/crr/systemctl")|$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/crr/ran" ] && echo ran || echo idle)" "1|1|0|idle"
+assert_eq "unit: after a rollback to a release without the restart verb, the watcher is disabled, both units removed and nothing is run" "$(grep -c 'disable --now rigforge-control-restart.path' "$SANDBOX/crr/systemctl")|$(grep -c daemon-reload "$SANDBOX/crr/systemctl")|$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/crr/ran" ] && echo ran || echo idle)" "2|1|0|idle"
 crr_run new
 assert_eq "unit: a release that ships the restart verb runs control-restart and keeps its units" "$(cat "$SANDBOX/crr/ran" 2>/dev/null)|$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/crr/systemctl" ] && echo touched || echo untouched)" "control-restart|2|untouched"

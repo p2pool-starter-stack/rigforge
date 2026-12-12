@@ -880,8 +880,14 @@ How a change flows:
    because that release does not know them. The restart oneshot checks the checkout it runs from:
    when that release does not ship the restart unit, the oneshot disables
    `rigforge-control-restart.path`, removes both restart units and reloads systemd instead of
-   running anything. A restart still staged then stays in the spool, unread, and is refused as
-   expired if a later upgrade reinstalls the units.
+   running anything. That happens the next time the path unit fires, so with nothing staged the
+   inert units stay installed; remove them by hand if you stay on the older release:
+   `sudo systemctl disable --now rigforge-control-restart.path`, delete
+   `rigforge-control-restart.path` and `rigforge-control-restart.service` from the systemd unit
+   directory, then `sudo systemctl daemon-reload`. A restart still staged stays in the spool,
+   unread, and polls as `pending` with a growing `age_seconds` until a later upgrade reinstalls
+   the units and the oneshot refuses it as expired. The oneshot also refuses a request whose
+   `pending` record is missing or unreadable, since the receiver always writes one first.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead

@@ -80,10 +80,11 @@ control_restart() {
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$refused" "$cid" "" "the restart run ended before recording an outcome (aborted, killed, or the config did not parse); check the miner with status")
     trap _control_run_incomplete EXIT
-    pend="$state/pending/$cid.json"
-    if [ -f "$pend" ] && [ ! -L "$pend" ] && acc=$(timeout 5 jq -r '.accepted_at // empty' "$pend" 2>/dev/null) && acc=$(date -u -d "$acc" +%s 2>/dev/null) &&
-        [ $(($(date +%s) - acc)) -gt "${CONTROL_RESTART_MAX_AGE:-600}" ]; then
-        _control_status "$refused" rejected "$cid" "" "refused: the restart request expired after waiting more than ${CONTROL_RESTART_MAX_AGE:-600} seconds; nothing was restarted" ""
+    pend="$state/pending/$cid.json" acc=""
+    [ -f "$pend" ] && [ ! -L "$pend" ] && acc=$(timeout 5 jq -r '.accepted_at // empty' "$pend" 2>/dev/null) &&
+        [[ "$acc" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && acc=$(date -u -d "$acc" +%s 2>/dev/null) || acc=""
+    if [ -z "$acc" ] || [ $(($(date +%s) - acc)) -gt "${CONTROL_RESTART_MAX_AGE:-600}" ]; then
+        _control_status "$refused" rejected "$cid" "" "refused: the restart request expired after waiting more than ${CONTROL_RESTART_MAX_AGE:-600} seconds, or has no readable accepted record; nothing was restarted" ""
         warn "control-restart: $cid refused — expired."
         return 0
     fi
