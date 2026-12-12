@@ -123,7 +123,7 @@ for need in 'verify-apt-channel.sh local' 'verify-brew-channel.sh local'; do
 done
 printf 'PASS: release.yml verifies the .deb and the formula locally before publishing\n'
 
-grep -q 'uses: ./.github/workflows/verify-channel.yml' .github/workflows/apt-feed.yml || fail "apt-feed.yml does not call the verification after publishing"
+grep -qF 'uses: $/.github/workflows/verify-channel.yml' .github/workflows/apt-feed.yml || fail "apt-feed.yml does not call the verification after publishing"
 grep -q 'workflow_run' "$VER" && fail "verify-channel.yml must not use the workflow_run trigger"
 grep -q 'paths: \[Formula/rigforge.rb\]' "$VER" || fail "verify-channel.yml does not run when the formula bump merges"
 grep -q 'route: \[direct, tor\]' "$VER" || fail "verify-channel.yml lacks the tor route"
