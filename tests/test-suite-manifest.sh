@@ -9,6 +9,7 @@ fail() {
     exit 1
 }
 manifest() { python3 -I "$TOOL" "$@"; }
+unset EXTRA
 
 {
     printf 'PASS=0\nFAIL=0\n'
@@ -16,7 +17,9 @@ manifest() { python3 -I "$TOOL" "$@"; }
     cat <<'LIB'
 section() { printf '== %s ==\n' "$1"; }
 LIB
-    awk '/^printf .rigforge tests:/ {s=1} s' "$ROOT/tests/run.sh" | sed '1i finish() {' | sed '$a }'
+    printf 'finish() {\n'
+    awk '/^printf .rigforge tests:/ {s=1} s' "$ROOT/tests/run.sh"
+    printf '}\n'
 } >"$WORK/lib.sh"
 [ "$(grep -c '^ok()\|^bad()' "$WORK/lib.sh")" = 2 ] || fail "run.sh no longer defines ok and bad as the manifest reader expects"
 
@@ -57,7 +60,7 @@ run_manifest() {
 run_manifest "$WORK/serial.m" group_a group_b group_c
 grep -q '^pass	macos: huge-pages off$' "$WORK/serial.m" || fail "a pass row is missing"
 grep -q '^section	config-gen: AMD EPYC (server)$' "$WORK/serial.m" || fail "a section row is missing"
-grep -q '^skip	python3 not present (kcov container)$' "$WORK/serial.m" || fail "the explicit skip row is missing"
+grep -q '^skip	python3 not present (kcov container)	unit: parse_config$' "$WORK/serial.m" || fail "the explicit skip row is missing"
 grep -q '^platform	macos	2$' "$WORK/serial.m" || fail "the macOS variant count is missing"
 grep -q '^platform	epyc	1$' "$WORK/serial.m" || fail "the EPYC variant count is missing"
 grep -q '^summary	6	0$' "$WORK/serial.m" || fail "the summary row is missing"
@@ -147,7 +150,9 @@ group_b_once() {
     echo "  SKIP: python3 not present (kcov container)"
 }
 group_b_extra() {
-    group_b_once
+    section "unit: parse_config"
+    ok "pool url used verbatim"
+    echo "  SKIP: python3 not present (kcov container)"
     ok "an extra assertion"
 }
 printf '# rigforge-suite-manifest 1\npass\tx\nbroken\nend\t4\n' >"$WORK/malformed.m"
@@ -162,7 +167,7 @@ group_b_dup() {
 }
 run_manifest "$WORK/child-bdup.m" group_b_dup
 manifest merge "$WORK/child-a.m" "$WORK/child-bdup.m" "$WORK/child-c.m" >"$WORK/dupskip.m"
-expect_refusal "a duplicated skip fails" "skip differs without an allowed reason: python3 not present .kcov container. (1 -> 2)" \
+expect_refusal "a duplicated skip fails" "skip differs without an allowed reason: python3 not present .kcov container. in section unit: parse_config (1 -> 2)" \
     manifest compare "$WORK/serial.m" "$WORK/dupskip.m"
 run_manifest "$WORK/child-b1.m" group_b_once
 run_manifest "$WORK/child-b3.m" group_b_extra
@@ -204,6 +209,51 @@ manifest run "$WORK/cov-c.m" --covered "$WORK/absent.xml" -- bash "$WORK/fixture
 [ "$rc" = 1 ] || fail "an unreadable coverage report exited $rc"
 grep -q 'cannot be read' "$WORK/stderr" || fail "an unreadable coverage report was not named"
 printf 'PASS: covered files are compared and an unreadable report is refused\n'
+
+group_nested() {
+    section "black-box: nested suite"
+    ok "own assertion"
+    bash -c 'printf "  \033[1;32m✓\033[0m nested suite assertion\n"'
+}
+run_manifest "$WORK/nested.m" group_nested
+grep -q '^pass	nested suite assertion$' "$WORK/nested.m" || fail "a nested suite tick is missing"
+grep -q '^summary	1	0$' "$WORK/nested.m" || fail "the nested run's own summary changed"
+manifest compare "$WORK/nested.m" "$WORK/nested.m" >/dev/null 2>&1 || fail "a run with a nested suite cannot settle"
+printf 'PASS: nested suite ticks beyond the suite counter do not fail a real-shaped run\n'
+
+fixture_for group_a
+manifest run "$WORK/cov-one.m" --covered "$WORK/cobertura-a.xml" -- bash "$WORK/fixture.sh" >/dev/null
+fixture_for group_c
+manifest run "$WORK/cov-two.m" --covered "$WORK/cobertura-a.xml" -- bash "$WORK/fixture.sh" >/dev/null
+fixture_for group_a group_c
+manifest run "$WORK/cov-serial.m" --covered "$WORK/cobertura-a.xml" -- bash "$WORK/fixture.sh" >/dev/null
+manifest merge "$WORK/cov-one.m" "$WORK/cov-two.m" >"$WORK/cov-merged.m"
+manifest compare "$WORK/cov-serial.m" "$WORK/cov-merged.m" >/dev/null 2>&1 || fail "children sharing covered files fail the comparison"
+printf 'PASS: children that cover the same files merge to the serial covered set\n'
+
+group_skip_early() {
+    section "unit: one"
+    ok "first"
+    echo "  SKIP: needs python3"
+    section "unit: two"
+    ok "second"
+}
+group_skip_late() {
+    section "unit: one"
+    ok "first"
+    section "unit: two"
+    ok "second"
+    echo "  SKIP: needs python3"
+}
+run_manifest "$WORK/skip-early.m" group_skip_early
+run_manifest "$WORK/skip-late.m" group_skip_late
+expect_refusal "a skip that moves to another section fails" "skip differs without an allowed reason: needs python3 in section unit: one (1 -> 0)" \
+    manifest compare "$WORK/skip-early.m" "$WORK/skip-late.m"
+
+awk -F'\t' 'NR == 1 {print; next} $1 == "exit" {print "fail\tsmuggled"} $1 != "end" {print}' "$WORK/child-a.m" >"$WORK/smuggled.m"
+printf 'end\t%s\n' "$(($(wc -l <"$WORK/smuggled.m")))" >>"$WORK/smuggled.m"
+expect_refusal "a fail row under a zero count is caught" "smuggled.m: the count row says" \
+    manifest merge "$WORK/smuggled.m"
 
 rc=0
 manifest compare "$WORK/serial.m" >/dev/null 2>&1 || rc=$?

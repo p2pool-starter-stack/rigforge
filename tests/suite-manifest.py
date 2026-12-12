@@ -23,11 +23,13 @@ def clean(text):
 def scan(lines):
     rows = []
     summary = None
+    section = "(preamble)"
     for raw in lines:
         line = raw.rstrip("\n")
         match = HEADER.match(line)
         if match:
-            rows.append(("section", clean(match.group(1))))
+            section = clean(match.group(1))
+            rows.append(("section", section))
             continue
         match = PASS_LINE.match(line)
         if match:
@@ -42,7 +44,7 @@ def scan(lines):
             reason = clean(match.group(1))
             if not reason:
                 raise ManifestError("a SKIP line without a reason: %r" % line)
-            rows.append(("skip", reason))
+            rows.append(("skip", "%s\t%s" % (reason, section)))
             continue
         match = SUMMARY.search(line)
         if match:
@@ -126,17 +128,21 @@ def settle(rows, label):
     for need in ("exit", "summary", "count"):
         if need not in table:
             raise ManifestError("%s: the child died before its summary (no %s row, exit %s)" % (label, need, table.get("exit", "unknown")))
+    passed = sum(1 for kind, _ in rows if kind == "pass")
+    failed = sum(1 for kind, _ in rows if kind == "fail")
     try:
-        passed, failed = (int(x) for x in table["count"].split("\t"))
+        declared = tuple(int(x) for x in table["count"].split("\t"))
         sum_pass, sum_fail = (int(x) for x in table["summary"].split("\t"))
     except ValueError:
         raise ManifestError("%s: manifest has a malformed count or summary row" % label)
+    if declared != (passed, failed):
+        raise ManifestError("%s: the count row says %s but the rows hold %d passed, %d failed" % (label, declared, passed, failed))
     if failed:
         names = [text for kind, text in rows if kind == "fail"]
         raise ManifestError("%s: %d failed assertion(s): %s" % (label, failed, "; ".join(names[:5])))
     if table["exit"] != "0":
         raise ManifestError("%s: the child exited %s" % (label, table["exit"]))
-    if sum_fail or sum_pass != passed:
+    if sum_fail or sum_pass > passed:
         raise ManifestError("%s: the summary says %d passed, %d failed but the rows hold %d passed" % (label, sum_pass, sum_fail, passed))
     return rows
 
@@ -145,14 +151,19 @@ def merge(paths):
     if not paths:
         raise ManifestError("merge: no child manifests were given")
     merged = []
+    covered = set()
     passed = 0
+    summed = 0
     for path in paths:
         rows = settle(load(path, path), path)
         passed += sum(1 for kind, _ in rows if kind == "pass")
-        merged += [row for row in rows if row[0] in ("section", "pass", "skip", "covered")]
+        summed += int(dict(rows)["summary"].split("\t")[0])
+        merged += [row for row in rows if row[0] in ("section", "pass", "skip")]
+        covered.update(text for kind, text in rows if kind == "covered")
     merged += platform_rows(merged)
+    merged += [("covered", name) for name in sorted(covered)]
     merged.append(("exit", "0"))
-    merged.append(("summary", "%d\t0" % passed))
+    merged.append(("summary", "%d\t0" % summed))
     merged.append(("count", "%d\t0" % passed))
     return seal(merged)
 
@@ -187,6 +198,10 @@ def compare(path_a, path_b, allow_skips=()):
                 problems.append("count changed %d -> %d: %s %s" % (left[row], right[row], row[0], row[1]))
         if not problems:
             problems.append("reordered: the same rows appear in a different order")
+    sum_a = dict(rows_a)["summary"]
+    sum_b = dict(rows_b)["summary"]
+    if sum_a != sum_b:
+        problems.append("summary differs: %s vs %s" % (sum_a.replace("\t", "/"), sum_b.replace("\t", "/")))
     plat_a = sequence(rows_a, ("platform",))
     plat_b = sequence(rows_b, ("platform",))
     if plat_a != plat_b:
@@ -200,8 +215,8 @@ def compare(path_a, path_b, allow_skips=()):
     if skips_a != skips_b:
         left, right = tally(skips_a), tally(skips_b)
         for row in sorted(set(left) | set(right)):
-            if left.get(row, 0) != right.get(row, 0) and not any(re.search(pattern, row[1]) for pattern in allow_skips):
-                problems.append("skip differs without an allowed reason: %s (%d -> %d)" % (row[1], left.get(row, 0), right.get(row, 0)))
+            if left.get(row, 0) != right.get(row, 0) and not any(re.search(pattern, row[1].split("\t")[0]) for pattern in allow_skips):
+                problems.append("skip differs without an allowed reason: %s in section %s (%d -> %d)" % (row[1].split("\t")[0], row[1].split("\t")[1], left.get(row, 0), right.get(row, 0)))
         if not problems and sorted(skips_a) == sorted(skips_b):
             problems.append("skips reordered")
     return problems
