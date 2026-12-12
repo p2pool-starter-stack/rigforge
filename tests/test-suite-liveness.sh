@@ -32,6 +32,25 @@ CHILD
     printf 'PASS: %s\n' "$name"
 }
 
+run_parallel_case() {
+    local name="$1" expected="$2" alpha="$3" beta="$4" rc=0
+    {
+        cat "$TASK_TMP/bootstrap"
+        printf '\nPASS=0\nFAIL=0\n'
+        printf 'ok() { PASS=$((PASS + 1)); }\nbad() { FAIL=$((FAIL + 1)); }\n'
+        printf 'echo "== alpha =="\n%s\necho "== beta =="\n%s\n' "$alpha" "$beta"
+        cat "$TASK_TMP/summary"
+    } >"$TASK_TMP/parallel-run.sh"
+    printf 'second\tsection\tbeta\t\n' >"$TASK_TMP/parallel-groups.tsv"
+    python3 -I "$ROOT/tests/suite-parallel.py" --run-sh "$TASK_TMP/parallel-run.sh" --groups "$TASK_TMP/parallel-groups.tsv" --root "$ROOT" >"$TASK_TMP/output" 2>"$TASK_TMP/errors" || rc=$?
+    if [ "$rc" != "$expected" ]; then
+        cat "$TASK_TMP/output" "$TASK_TMP/errors" >&2
+        printf 'FAIL: %s: expected exit %s, got %s\n' "$name" "$expected" "$rc" >&2
+        exit 1
+    fi
+    printf 'PASS: %s\n' "$name"
+}
+
 run_case 'early zero exit fails closed' 1 <<'CHILD'
 exit 0
 CHILD
@@ -64,4 +83,27 @@ grep -q '1 failed' "$TASK_TMP/output"
     printf 'assert_eq "all bounded refresh assertions ran" "$PASS" 27\n'
     cat "$TASK_TMP/summary"
 } | run_case 'actual timer-refresh fixtures reach their assertions' 0
+if command -v python3 >/dev/null 2>&1; then
+    run_parallel_case 'aggregated two-worker summary succeeds' 0 'ok "a"' 'ok "b"'
+    grep -q 'rigforge tests: .*2 passed.*, 0 failed' "$TASK_TMP/output"
+    [ "$(grep -c '^rigforge tests:' "$TASK_TMP/output")" = 1 ]
+    run_parallel_case 'aggregated assertion failure fails' 1 'ok "a"' 'bad "b" "x"'
+    grep -q '1 failed' "$TASK_TMP/output"
+    run_parallel_case 'worker exiting zero before its summary fails closed' 1 'ok "a"' 'exit 0'
+    grep -q 'worker 2 (second) exited 1 without a final summary line' "$TASK_TMP/errors"
+    if grep -q 'leaked its sandbox' "$TASK_TMP/errors"; then
+        echo 'FAIL: sandbox leaked' >&2
+        exit 1
+    fi
+    run_parallel_case 'worker nonzero exit is named and preserved as failure' 1 'exit 7' 'ok "b"'
+    grep -q 'worker 1 (main) exited 7 without a final summary line' "$TASK_TMP/errors"
+    if grep -q 'leaked its sandbox' "$TASK_TMP/errors"; then
+        echo 'FAIL: sandbox leaked' >&2
+        exit 1
+    fi
+    run_parallel_case 'worker killed by a signal fails closed' 1 'ok "a"' 'kill -9 $$'
+    grep -q 'worker 2 (second) was killed by signal 9 before its summary' "$TASK_TMP/errors"
+else
+    printf 'SKIP: python3 not present; the aggregated-summary cases run in the other CI jobs\n'
+fi
 printf 'suite liveness regressions: PASS\n'

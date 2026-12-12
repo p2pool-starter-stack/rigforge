@@ -1,0 +1,4 @@
+main	only	command -v python3 >/dev/null 2>&1 && { python3 "$ROOT/tests/test-thread-profile.py"	done
+main	only	assert_rc "privileged consumers reject unsafe processing	)" "0"
+main	only	assert_rc "appliance pool policy rejects edits	)" "0"
+heavy	section	black-box: appliance mode (pithead#797 R1)	

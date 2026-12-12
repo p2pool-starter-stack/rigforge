@@ -36,6 +36,59 @@ on the pipe, so it includes the standalone suites that run inside it. Sections t
 a sourced suite prints for itself (for example `tests/test-control-upgrade.sh`) are
 rows of their own.
 
+## Running the suite in two workers
+
+`make test-suite-parallel` (or `python3 tests/suite-parallel.py`) runs the same
+`tests/run.sh` across two isolated worker processes. It is opt-in: `make test-suite`
+stays the serial run, and `tests/coverage.sh` (kcov) keeps measuring the serial
+`tests/run.sh`. `--workers 1` runs `tests/run.sh` itself.
+
+The driver reads `tests/suite-groups.tsv`, four tab-separated columns per row:
+the worker name, `section` or `only`, a start anchor and an end anchor.
+
+- `section` rows hand one `echo "== ... =="` section of `tests/run.sh` (matched by
+  its exact header text, up to the next section) to a named worker.
+- `only` rows keep the lines from one literal line prefix to the first line that
+  starts with the end anchor in the `main` worker. They are the assertion-bearing
+  lines of the preamble; every other preamble line (stubs, helpers, hardware
+  fixture variables) is shared and runs in every worker.
+- Everything not claimed runs in `main`, in file order. The `SUITE_COMPLETE=1`
+  summary runs in every worker.
+
+Each worker is a generated copy of `tests/run.sh` with the other workers' lines
+removed and `ROOT` pinned to the checkout. It runs as its own bash process group
+with its own `mktemp` sandbox (so its own `RIGFORGE_CONTROL_LOCK` and
+`RIGFORGE_REVISION_KEY`, exported hardware-fixture variables, `PASS` and `FAIL`
+counters, background PIDs and `EXIT` trap) under its own `TMPDIR`. Test servers pick
+their port from `RIGFORGE_SUITE_PORT_BASE` plus `RANDOM` modulo
+`RIGFORGE_SUITE_PORT_SPAN`; worker 1 gets 20000 to 29999 and worker 2 30000 to 39999,
+and the serial default is the old 20000 to 39999. A resource that two sections share
+(a fixed path, a port, a mutated global) belongs in one worker: keep both sections in
+the same group.
+
+The driver fails closed, each with a named line on stderr and no pass summary:
+
+| Fault | Diagnostic |
+|---|---|
+| a worker killed by a signal | `worker N (name) was killed by signal S before its summary` |
+| a worker that exits without its summary line, with any status | `worker N (name) exited S without a final summary line` |
+| a worker still running after `RIGFORGE_SUITE_WORKER_TIMEOUT` (default 1800 s) | `worker N (name) timed out after Ts without finishing` |
+| a worker whose exit status disagrees with its summary | `exited S although its summary reports ...` |
+| a sandbox left in a worker's `TMPDIR` | `worker N (name) leaked its sandbox: ...` |
+
+When every worker finishes cleanly the driver prints each worker's output without its
+own summary, then `suite-parallel: worker N (name): P passed, F failed in T s` per
+worker, the wall time, and one `rigforge tests: P passed, F failed` line with the
+summed counts. `python3 tests/suite-parallel.py --check` resolves the groups against
+`tests/run.sh`, parses every generated worker script with `bash -n` and requires each
+section header in exactly one worker. A group anchor that no longer matches exactly
+one line stops the run with status 2, so editing `tests/run.sh` around an anchor is
+caught before a run.
+
+`tests/test-suite-parallel.sh` injects each fault into a fixture suite, and
+`tests/test-suite-liveness.sh` runs the real bootstrap and summary of `tests/run.sh`
+through the driver for the aggregated path.
+
 ## Baseline
 
 Three runs of the CI `Test suite` job (`make test-suite` with
