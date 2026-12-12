@@ -147,6 +147,51 @@ for broken in \
 done
 printf 'PASS: the doctor assertion accepts a healthy fresh-install report and goes red when config-mode, config-apply or the checks are broken\n'
 
+bash "$APT" doctor-assert "$T/doctor-good.json" warn >/dev/null 2>&1 && fail "a report with config-mode ok was accepted when warn was expected"
+printf '%s' "$good" | sed 's/"config-mode","status":"ok"/"config-mode","status":"warn"/' >"$T/doctor-warn.json"
+bash "$APT" doctor-assert "$T/doctor-warn.json" warn >/dev/null 2>&1 || fail "a report with config-mode warn was refused when warn was expected"
+printf 'PASS: the doctor assertion distinguishes config-mode ok from warn, so it tracks the packaged config file\n'
+
+if command -v gpg >/dev/null 2>&1; then
+    export GNUPGHOME="$T/gnupg"
+    mkdir -p "$GNUPGHOME"
+    chmod 700 "$GNUPGHOME"
+    for who in one two; do
+        gpg --batch --quiet --passphrase '' --quick-generate-key "key $who <$who@example.invalid>" ed25519 sign never >/dev/null 2>&1
+    done
+    fprs=$(gpg --batch --with-colons --list-keys 2>/dev/null | awk -F: '$1 == "fpr" { print $10 }')
+    first=$(printf '%s\n' "$fprs" | sed -n 1p)
+    second=$(printf '%s\n' "$fprs" | sed -n 2p)
+    printf '%s\n' "$first" >"$T/fpr-first"
+    gpg --batch --armor --export "$first" >"$T/one.asc"
+    gpg --batch --armor --export "$first" "$second" >"$T/two.asc"
+    bash "$APT" key-check "$T/one.asc" "$T/fpr-first" >/dev/null 2>&1 || fail "the committed single key was refused"
+    rc=0
+    bash "$APT" key-check "$T/two.asc" "$T/fpr-first" >/dev/null 2>"$T/err" || rc=$?
+    [ "$rc" = 1 ] && grep -q 'not exactly one' "$T/err" || fail "a key file with an extra key behind the committed key was accepted"
+    printf '%s\n' "$second" >"$T/fpr-second"
+    bash "$APT" key-check "$T/one.asc" "$T/fpr-second" >/dev/null 2>&1 && fail "a key with a different fingerprint was accepted"
+    unset GNUPGHOME
+    printf 'PASS: the key check accepts exactly the committed key and refuses an extra key or a different fingerprint\n'
+else
+    printf 'SKIP: the key check test needs gpg\n'
+fi
+
+python3 -I - "$VER" <<'PY' || fail "the failure-issue step can be skipped when the revert step fails"
+import sys
+import yaml
+
+wf = yaml.safe_load(open(sys.argv[1]))
+steps = wf["jobs"]["report"]["steps"]
+names = [s["name"] for s in steps]
+revert = steps[names.index("Revert the apt feed pointer to the previous good version")]
+issue = steps[names.index("Open the failure issue")]
+assert revert.get("id") == "revert"
+assert "always()" in str(issue.get("if")), issue.get("if")
+assert "steps.revert.outcome" in str(issue["env"]), issue["env"]
+PY
+printf 'PASS: the failure issue is opened even when the revert step fails\n'
+
 pub=$(grep -n 'Publish the GitHub Release' "$REL" | head -1 | cut -d: -f1)
 for need in 'verify-apt-channel.sh local' 'verify-brew-channel.sh local'; do
     at=$(grep -n "$need" "$REL" | head -1 | cut -d: -f1)

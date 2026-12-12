@@ -26,7 +26,7 @@ die() {
 ok() { printf 'ok: %s\n' "$1"; }
 
 usage() {
-    printf 'usage:\n  %s local <deb> [<previous-deb>]\n  %s selftest\n  %s doctor-assert <doctor-json-file>\n  %s real <tag> <committed-fingerprint-file> [--tor]\n' "$PROG" "$PROG" "$PROG" "$PROG" >&2
+    printf 'usage:\n  %s local <deb> [<previous-deb>]\n  %s selftest\n  %s doctor-assert <doctor-json-file> [ok|warn]\n  %s key-check <key-file> <fingerprint-file>\n  %s real <tag> <committed-fingerprint-file> [--tor]\n' "$PROG" "$PROG" "$PROG" "$PROG" "$PROG" >&2
     printf 'selftest builds two consecutive packages from this checkout and runs local on them.\n' >&2
     printf 'local installs the .deb from an unsigned file:// feed and runs the lifecycle.\nreal adds the published feed and key, asserts the key fingerprint equals the committed one,\nupgrades from the previous published release and runs the lifecycle; --tor repeats it with\ndirect egress for root and apt blocked and only a local SOCKS5 proxy reachable.\n' >&2
     exit 2
@@ -70,26 +70,37 @@ use_source() {
 }
 
 assert_doctor_json() {
+    local mode=${2:-ok}
     [[ -f ${1:-} ]] || die "no doctor report: ${1:-}"
-    jq -e '
+    [[ $mode == ok || $mode == warn ]] || die "config-mode expectation must be ok or warn: $mode"
+    jq -e --arg mode "$mode" '
         (.checks | type == "array" and length > 0)
-        and ([.checks[] | select(.id == "config-mode")] | length == 1 and all(.status == "ok"))
+        and ([.checks[] | select(.id == "config-mode")] | length == 1 and all(.status == $mode))
         and ([.checks[] | select(.id == "config-apply")] | length == 1 and all(.status != "warn"))
-    ' "$1" >/dev/null || die "doctor did not report config-mode ok and config-apply not warn: $(jq -c '[.checks[]? | {id, status}]' "$1" 2>/dev/null)"
+    ' "$1" >/dev/null || die "doctor did not report config-mode $mode and config-apply not warn: $(jq -c '[.checks[]? | {id, status}]' "$1" 2>/dev/null)"
 }
 
-doctor_runs() {
+run_doctor_json() {
     local rc
-    command -v rigforge >/dev/null || die 'rigforge does not resolve on PATH'
-    [[ $(readlink -f "$(command -v rigforge)") == /usr/lib/rigforge/* || $(command -v rigforge) == /usr/bin/rigforge ]] ||
-        die "rigforge resolves to $(command -v rigforge), not the packaged command"
     set +e
     "${SUDO[@]}" rigforge doctor --json >"$SCRATCH/doctor.json" 2>"$SCRATCH/doctor.err"
     rc=$?
     set -e
     case $rc in 0 | 1) ;; *) die "doctor exited $rc: $(cat "$SCRATCH/doctor.err")" ;; esac
-    assert_doctor_json "$SCRATCH/doctor.json"
-    ok "doctor ran (exit $rc); the packaged command resolves, config-mode is ok and config-apply is not a warning"
+    DOCTOR_RC=$rc
+}
+
+doctor_runs() {
+    command -v rigforge >/dev/null || die 'rigforge does not resolve on PATH'
+    [[ $(readlink -f "$(command -v rigforge)") == /usr/lib/rigforge/* || $(command -v rigforge) == /usr/bin/rigforge ]] ||
+        die "rigforge resolves to $(command -v rigforge), not the packaged command"
+    "${SUDO[@]}" chmod 644 /var/lib/rigforge/config.json
+    run_doctor_json
+    assert_doctor_json "$SCRATCH/doctor.json" warn
+    "${SUDO[@]}" chmod 600 /var/lib/rigforge/config.json
+    run_doctor_json
+    assert_doctor_json "$SCRATCH/doctor.json" ok
+    ok "doctor ran (exit $DOCTOR_RC); it reads the packaged /var/lib/rigforge/config.json (config-mode follows the file mode: warn at 644, ok at 600) and config-apply is not a warning"
 }
 
 assert_version() {
@@ -147,6 +158,29 @@ remove_and_purge() {
     ok 'purge leaves nothing under /var/lib/rigforge, /usr/lib/rigforge or rendered units'
 }
 
+rerender_units() {
+    local want=$1 root=/var/lib/rigforge/data/worker commit log=$SCRATCH/package-upgrade.log
+    commit=$(sed -n 's/^XMRIG_COMMIT="${XMRIG_COMMIT:-\([0-9a-f]*\)}"$/\1/p' /usr/lib/rigforge/rigforge.sh)
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || die 'could not read the pinned XMRig commit from the installed package'
+    "${SUDO[@]}" mkdir -p "$root/xmrig/build"
+    printf '#!/bin/sh\nexit 0\n' | "${SUDO[@]}" tee "$root/xmrig/build/xmrig" >/dev/null
+    "${SUDO[@]}" chmod 755 "$root/xmrig/build/xmrig"
+    printf '%s\n' "$commit" | "${SUDO[@]}" tee "$root/xmrig/.rigforge-commit" >/dev/null
+    printf '0\n' | "${SUDO[@]}" tee "$root/xmrig/.rigforge-donate-min" >/dev/null
+    printf '{"pools":[{"url":"localhost:3333"}]}\n' | "${SUDO[@]}" tee /var/lib/rigforge/config.json >/dev/null
+    "${SUDO[@]}" chmod 600 /var/lib/rigforge/config.json
+    grep -q 'ExecStart=/usr/lib/rigforge/rigforge.sh unit' /etc/systemd/system/xmrig.service || die 'the seeded unit is missing before the upgrade'
+    if ! "${SUDO[@]}" rigforge package-upgrade >"$log" 2>&1; then
+        die "rigforge package-upgrade failed: $(tail -n 25 "$log")"
+    fi
+    [[ ! -e /var/lib/rigforge/upgrade-pending ]] || die "package-upgrade left upgrade-pending behind: $(tail -n 25 "$log")"
+    if grep -q 'ExecStart=/usr/lib/rigforge/rigforge.sh unit' /etc/systemd/system/xmrig.service; then
+        die "package-upgrade did not re-render xmrig.service: $(tail -n 25 "$log")"
+    fi
+    grep -q '/usr/lib/rigforge/' /etc/systemd/system/xmrig.service || die 'the re-rendered xmrig.service does not run the packaged code'
+    ok "package-upgrade to $want ran, cleared the pending marker and re-rendered xmrig.service from the packaged code"
+}
+
 lifecycle() {
     local want=$1 prev=${2:-} prev_source_fn=${3:-} cur_source_fn=$4
     ARMED=1
@@ -163,6 +197,7 @@ lifecycle() {
         [[ $("${SUDO[@]}" cat /var/lib/rigforge/upgrade-pending 2>/dev/null) == "$want" ]] ||
             die "upgrade from $prev did not queue the package upgrade for $want"
         ok "upgrade $prev -> $want keeps config.json and queues the package upgrade"
+        rerender_units "$want"
     else
         "$cur_source_fn"
         mask_upgrade_unit
@@ -250,16 +285,23 @@ NFT
     ok 'direct egress for root and apt is blocked'
 }
 
-install_real_key() {
-    local fpr_file=$1 want got
+check_key_file() {
+    local asc=$1 fpr_file=$2 want pubs got
     want=$(tr -d '[:space:]' <"$fpr_file" | tr '[:lower:]' '[:upper:]')
     [[ $want =~ ^[0-9A-F]{40}$ ]] || die "the committed fingerprint is not a 40-hex fingerprint: $want"
-    curl_real "$PAGES_URL/apt/rigforge.asc" "$SCRATCH/rigforge.asc"
-    got=$(gpg --batch --show-keys --with-colons "$SCRATCH/rigforge.asc" | awk -F: '$1 == "fpr" { print $10; exit }')
+    pubs=$(gpg --batch --show-keys --with-colons "$asc" | awk -F: '$1 == "pub" { n++ } END { print n + 0 }')
+    [[ $pubs -eq 1 ]] || die "the key file holds $pubs public keys, not exactly one"
+    got=$(gpg --batch --show-keys --with-colons "$asc" | awk -F: '$1 == "fpr" { print $10; exit }')
     [[ $got == "$want" ]] || die "the published key fingerprint $got differs from the committed $want"
+}
+
+install_real_key() {
+    local fpr_file=$1
+    curl_real "$PAGES_URL/apt/rigforge.asc" "$SCRATCH/rigforge.asc"
+    check_key_file "$SCRATCH/rigforge.asc" "$fpr_file"
     "${SUDO[@]}" install -d -m 0755 /etc/apt/keyrings
     "${SUDO[@]}" install -m 0644 "$SCRATCH/rigforge.asc" "$KEYRING"
-    ok "the key in $KEYRING has the committed fingerprint"
+    ok "the key in $KEYRING is exactly the committed key"
 }
 
 CURL_PROXY=()
@@ -311,6 +353,7 @@ case $sub in
 local) cmd_local "$@" ;;
 selftest) cmd_selftest ;;
 doctor-assert) assert_doctor_json "$@" ;;
+key-check) check_key_file "$@" ;;
 real) cmd_real "$@" ;;
 *) usage ;;
 esac

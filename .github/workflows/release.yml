@@ -145,8 +145,9 @@ jobs:
           prevtag=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
           if [[ -n $prevtag && $prevtag != "$TAG" ]]; then
             mkdir previous
-            if gh release download "$prevtag" --dir previous --pattern 'rigforge_*_all.deb'; then
+            if gh release download "$prevtag" --dir previous --pattern 'rigforge_*_all.deb' --pattern SHA256SUMS; then
               prev=$(ls previous/rigforge_*_all.deb)
+              (cd previous && grep " $(basename "$prev")\$" SHA256SUMS | sha256sum -c -)
             fi
           fi
           bash scripts/verify-apt-channel.sh local "rigforge_${TAG#v}_all.deb" ${prev:+"$prev"}

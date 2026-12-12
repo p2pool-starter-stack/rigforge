@@ -328,7 +328,7 @@ secrets beyond the workflow token.
 Before publishing, the `release` job installs the `.deb` from an unsigned `file://` feed
 (`scripts/verify-apt-channel.sh local`) and the formula from a local tap pointed at the release
 tarball (`scripts/verify-brew-channel.sh local`). The apt run installs, checks `rigforge --version`
-and `rigforge doctor`, upgrades from the previous published release when it shipped a `.deb`,
+and `rigforge doctor`, upgrades from the previous published release when it shipped a `.deb` (checked against that release's `SHA256SUMS` first, then `rigforge package-upgrade` is run against a seeded already-built worker so the units are re-rendered, and the check fails unless the pending marker clears and `xmrig.service` is re-rendered from the packaged code),
 removes (keeping `/var/lib/rigforge/config.json`) and purges (nothing left under `/var/lib/rigforge`,
 `/usr/lib/rigforge` or the rendered units). A failure stops the job before the draft release exists.
 The same apt run executes on every pull request as the `apt-channel` CI job, against packages built
@@ -337,10 +337,12 @@ from the checkout.
 After publishing, `Verify install channels` (`verify-channel.yml`) checks the real channels:
 
 - The apt legs run as the last job of `Publish APT feed` (a reusable-workflow call, so a rollback dispatch is verified too). They add the live feed, download the real
-  key into `/etc/apt/keyrings`, assert its fingerprint equals `packaging/apt/fingerprint` on `main`,
-  then run the lifecycle, upgrading from the previous version in `apt/versions`. `rigforge doctor`
-  must run its checks; its exit status may be 0 or 1 because a freshly installed host has no built
-  worker yet, as `tests/test-deb-install.sh` also accepts.
+  key into `/etc/apt/keyrings`, assert the file holds exactly one key and that its fingerprint equals `packaging/apt/fingerprint` on `main`,
+  then run the lifecycle, upgrading from the previous version in `apt/versions`. `rigforge doctor --json`
+  must run; its exit status may be 0 or 1 because a freshly installed host has no built worker yet,
+  as `tests/test-deb-install.sh` also accepts. The legs assert on the report: `config-mode` is `warn`
+  with a mode 644 config and `ok` at mode 600 (so doctor reads the packaged state directory), and
+  `config-apply` is not a warning.
 - The Homebrew legs run on `ubuntu-24.04` and `macos-15`. When the release is published they install
   the `rigforge.rb` release asset from a local tap (the formula is live in the repository tap only
   after the bump PR merges). When that PR merges to `main`, they tap the repository by URL, install,
@@ -354,11 +356,15 @@ After publishing, `Verify install channels` (`verify-channel.yml`) checks the re
   clearnet. Ubuntu 26.04 joins the apt `os` matrix when #733 ships.
 - A failed run opens (or comments on) a `Release verification failed: <tag>` issue. A failed apt leg
   that followed a release publish also redispatches `Publish APT feed` with the previous version
-  from `apt/versions`, which redeploys the previous good feed; the redeploy is verified in turn but
-  never reverted again. A failed Homebrew leg changes nothing: the bump PR is the owner's to hold or
+  from `apt/versions`, which restores the feed pointer to that version; the redeploy is verified in turn but
+  never reverted again. The failed version stays in `apt/versions` and `apt/<version>/` until it
+  ages out, so withdraw it by hand if it must not be an upgrade baseline. The issue is opened even
+  when the revert step itself fails. A failed Homebrew leg changes nothing: the bump PR is the owner's to hold or
   close.
 
-To re-check a release by hand, run `Verify install channels` with **Run workflow** and the tag.
+To re-check a release by hand, run `Verify install channels` with **Run workflow** and the tag. The
+tag must be the current release: the apt legs install from the live `apt/` pointer and the tap leg
+requires `main`'s formula to pin the tag, so an older tag fails by design.
 
 ## Notes
 

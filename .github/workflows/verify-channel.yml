@@ -181,15 +181,23 @@ jobs:
           gh workflow run apt-feed.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f "tag=v$prev"
           echo "reverted=v$prev" >>"$GITHUB_OUTPUT"
       - name: Open the failure issue
+        if: ${{ always() }}
         env:
           REVERTED: ${{ steps.revert.outputs.reverted }}
+          REVERT_OUTCOME: ${{ steps.revert.outcome }}
         run: |
           set -euo pipefail
           title="Release verification failed: ${TAG:-unresolved}"
           existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title -q "map(select(.title == \"$title\")) | .[0].number // empty")
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           case "${REVERTED:-}" in
-            "") pointer="The apt feed pointer was not changed by this run." ;;
+            "")
+              if [[ ${REVERT_OUTCOME:-} == failure ]]; then
+                pointer="The revert step itself failed, so the apt feed pointer was not reverted: redeploy the previous version with Publish APT feed."
+              else
+                pointer="The apt feed pointer was not changed by this run."
+              fi
+              ;;
             none) pointer="The apt feed pointer was not reverted: there is no earlier version in the archive." ;;
             *) pointer="Publish APT feed was dispatched to redeploy ${REVERTED}; confirm that run published." ;;
           esac
