@@ -9,6 +9,9 @@ FAIL_WINDOW = 60
 MAX_SOURCES = 1024
 _FAILS = {}
 UPDATE_TOKENS = set()
+RESTART_TOKENS = set()
+RESTART_MIN_INTERVAL = 60
+APPLY_MARKER_TTL = 600
 
 
 def _key(source):
@@ -30,7 +33,7 @@ def record_failure(source, now=None):
     del _FAILS[source][:-FAIL_LIMIT]
 
 
-def authorize(header, source, tokens, update_tokens, scope=None, state_dir=""):
+def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", restart_tokens=()):
     if not tokens:
         return 403, "Forbidden", "control requires ACCESS_TOKEN"
     if rate_limited(source):
@@ -44,21 +47,72 @@ def authorize(header, source, tokens, update_tokens, scope=None, state_dir=""):
         return 403, "Forbidden", "this token is not granted the update scope"
     if scope == "update" and update_in_flight(state_dir):
         return 409, "Conflict", "an update is already in flight"
+    if scope == "restart":
+        if not any(hmac.compare_digest(auth, ("Bearer " + t).encode()) for t in restart_tokens):
+            return 403, "Forbidden", "this token is not granted the restart scope"
+        reason = restart_blocker(state_dir)
+        if reason:
+            return 409, "Conflict", reason
     return None
 
 
-def load_update_tokens(cfg_path):
+def load_scoped_tokens(cfg_path, key):
     try:
         with open(cfg_path) as f:
             cfg = json.load(f)
     except Exception:
         return set()
     named = cfg.get("ACCESS_TOKENS") if isinstance(cfg.get("ACCESS_TOKENS"), dict) else {}
-    granted = cfg.get("ACCESS_TOKENS_UPDATE") if isinstance(cfg.get("ACCESS_TOKENS_UPDATE"), list) else []
+    granted = cfg.get(key) if isinstance(cfg.get(key), list) else []
     out = {(cfg.get("ACCESS_TOKEN") or "").strip()}
     out.update(named[n].strip() for n in granted if isinstance(n, str) and isinstance(named.get(n), str))
     out.discard("")
     return out
+
+
+def load_update_tokens(cfg_path):
+    return load_scoped_tokens(cfg_path, "ACCESS_TOKENS_UPDATE")
+
+
+def load_restart_tokens(cfg_path):
+    return load_scoped_tokens(cfg_path, "ACCESS_TOKENS_RESTART")
+
+
+def restart_blocker(state_dir):
+    try:
+        names = os.listdir(os.path.join(state_dir, "spool"))
+    except OSError:
+        names = []
+    if any(n.startswith("restart-") and n.endswith(".json") for n in names):
+        return "a restart is already in flight"
+    if update_in_flight(state_dir):
+        try:
+            with open(os.path.join(state_dir, "status.json")) as f:
+                if json.load(f).get("verb") == "restart":
+                    return "a restart is already in flight"
+        except (OSError, ValueError, AttributeError):
+            pass
+        return "an upgrade is in flight"
+    if any(n.startswith("pending-") and n.endswith(".json") for n in names):
+        return "an apply is in flight"
+    try:
+        for e in os.scandir(os.path.join(state_dir, "pending")):
+            if e.name.endswith(".json") and not e.name.startswith(".") and time.time() - e.stat().st_mtime < APPLY_MARKER_TTL:
+                return "an apply is in flight"
+    except OSError:
+        pass
+    return None
+
+
+def restart_rate_limited(state_dir, now=None):
+    now = time.time() if now is None else now
+    try:
+        with open(os.path.join(state_dir, "restart-last")) as f:
+            last = float(f.read().strip())
+    except (OSError, ValueError):
+        return 0
+    wait = last + RESTART_MIN_INTERVAL - now
+    return int(wait) + 1 if wait > 0 else 0
 
 
 def update_in_flight(state_dir):
@@ -69,3 +123,23 @@ def update_in_flight(state_dir):
             return json.load(f).get("status") == "started"
     except (OSError, ValueError, AttributeError):
         return False
+
+
+def restart_response(state_dir, stage):
+    wait = restart_rate_limited(state_dir)
+    if wait:
+        return 429, "Too Many Requests", {"error": "restart rate limited; retry in %d seconds" % wait, "retry_after": wait}
+    try:
+        cid = stage(os.path.join(state_dir, "spool"), b'{"restart":true}', prefix="restart")
+    except OSError as e:
+        cid = getattr(e, "cid", None)
+        if cid is None and str(e) == "control queue is full":
+            return 503, "Service Unavailable", {"error": "control queue is full; retry after pending work is processed"}
+        if cid is None:
+            return 500, "Internal Server Error", {"error": "could not stage restart: %s" % e}
+    try:
+        with open(os.path.join(state_dir, "restart-last"), "w") as f:
+            f.write(repr(time.time()))
+    except OSError:
+        pass
+    return 202, "Accepted", {"status": "accepted", "change_id": cid, "note": "queued; poll GET /status?change_id=%s" % cid}

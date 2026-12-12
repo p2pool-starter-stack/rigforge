@@ -53,3 +53,31 @@ _control_upgrade_do() {
     _control_upgrade_reown "$(_lib_dir)"
     return "$rc"
 }
+
+control_restart() {
+    [ "$OS_TYPE" != "Linux" ] && error "control-restart is driven by the rigforge-control-restart.path unit and is Linux-only."
+    parse_config
+    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status cid staged
+    status="$state/status.json"
+    _control_spool_claim "$state/spool" restart "$status" "" "could not secure staged restart (processing directory, move, or symlink)"
+    [ -n "$staged" ] || return 0
+    rm -f "$staged"
+    exec 8>"${RIGFORGE_CONTROL_LOCK:-/run/rigforge-control/consumer.lock}" || error "Could not open the privileged control lock."
+    if ! flock -xn 8; then
+        _control_status "$status" rejected "$cid" "" "refused: an apply or upgrade holds the privileged control lock; nothing was restarted" "" restart
+        warn "control-restart: $cid refused — an apply or upgrade is in flight."
+        return 0
+    fi
+    # shellcheck disable=SC2034
+    RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "" "the restart run ended before recording an outcome (aborted or killed); check the miner with status")
+    trap _control_run_incomplete EXIT
+    _control_status "$status" started "$cid" "" "" "" restart
+    log "control-restart: $cid restarting $SERVICE_NAME..."
+    if svc_restart && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}"; then
+        _control_status "$status" applied "$cid" "" "miner restarted and live" "" restart
+        log "control-restart: $cid restarted."
+    else
+        _control_status "$status" failed "$cid" "" "the miner was restarted but did not report a live hashrate" "" restart
+        warn "control-restart: $cid — the miner did not come back live."
+    fi
+}

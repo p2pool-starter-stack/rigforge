@@ -1,0 +1,12 @@
+[Unit]
+Description=RigForge control restart (restart the miner for a staged restart request, off the request path)
+
+[Service]
+Type=oneshot
+Environment=RIGFORGE_OPERATOR=$RIGFORGE_OPERATOR
+Environment=RIGFORGE_APPLIANCE=$RIGFORGE_APPLIANCE
+RuntimeDirectory=rigforge-control
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStart=$SCRIPT_DIR/rigforge.sh control-restart
+TimeoutStartSec=300
