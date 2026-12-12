@@ -4373,7 +4373,7 @@ _control_claim_staged() {
         rm -rf -- "$claim"
         return 1
     fi
-    if ! (umask 077 && head -c 65537 "$claim" >"$staged") || [ "$(wc -c <"$staged" 2>/dev/null || echo 65537)" -gt 65536 ] || ! chmod 600 "$staged" || ! _fsync_paths "$staged" || ! rm -f "$claim" || ! _fsync_paths "$proc"; then
+    if ! (umask 077 && head -c 65537 "$claim" >"$staged") || ! touch -r "$claim" "$staged" || [ "$(wc -c <"$staged" 2>/dev/null || echo 65537)" -gt 65536 ] || ! chmod 600 "$staged" || ! _fsync_paths "$staged" || ! rm -f "$claim" || ! _fsync_paths "$proc"; then
         rm -rf -- "$claim" "$staged"
         return 1
     fi

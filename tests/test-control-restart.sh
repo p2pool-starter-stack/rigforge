@@ -19,10 +19,10 @@ cr_run() {
     [ -d "$SANDBOX/cr-proc" ] || mkdir -m 700 "$SANDBOX/cr-proc"
     : >"$d/count"
     printf '{"pools":[{"url":"h:3333"}]}\n' >"$d/config.json"
-    [ "$1" = yes ] && printf '{"restart":true}\n' >"$d/state/spool/restart-abc123def4567890.json"
-    mkdir -p "$d/state/pending"
-    [ -n "${CR_NOPEND:-}" ] ||
-        printf '{"verb":"restart","status":"pending","change_id":"abc123def4567890","accepted_at":"%s"}\n' "$(date -u -d "@$(($(date +%s) - ${CR_AGE:-0}))" +%Y-%m-%dT%H:%M:%SZ)" >"$d/state/pending/abc123def4567890.json"
+    if [ "$1" = yes ]; then
+        printf '{"restart":true}\n' >"$d/state/spool/restart-${CR_CID:-abc123def4567890}.json"
+        touch -d "@$(($(date +%s) - ${CR_AGE:-0}))" "$d/state/spool/restart-${CR_CID:-abc123def4567890}.json"
+    fi
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -106,8 +106,8 @@ assert_contains "restart: the temperature refusal names the reading" "$s" "temp 
 s="$(CR_AGE=3600 cr_run yes ok free)"
 assert_eq "restart: a request accepted more than ten minutes ago is refused as expired, never restarted" "$(st "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)")|$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected||0"
 assert_contains "restart: the expiry says why" "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)" "expired after waiting more than 600 seconds"
-s="$(CR_NOPEND=1 cr_run yes ok free)"
-assert_eq "restart: a request with no readable accepted record is refused, never restarted" "$(st "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected|0"
+s="$(CR_CID=ZZZZ cr_run yes ok free)"
+assert_eq "restart: a staged restart with a malformed change id is claimed and dropped, never restarted" "$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')|$(ls "$SANDBOX/cr-run/state/spool" | wc -l | tr -d ' ')" "|0|0"
 s="$(cr_run yes hold free)"
 assert_eq "restart: a thermal hold taken while the miner restarts stops it again and fails the restart" "$(st "$s")|$(grep -c 'systemctl stop xmrig' "$SANDBOX/cr-run/sudo" 2>/dev/null)" "failed|1"
 assert_contains "restart: the post-restart hold is named" "$s" "the watchdog took a thermal hold during the restart"

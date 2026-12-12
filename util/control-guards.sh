@@ -70,21 +70,24 @@ _control_restart_hot() {
 
 control_restart() {
     [ "$OS_TYPE" != "Linux" ] && error "control-restart is driven by the rigforge-control-restart.path unit and is Linux-only."
-    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status refused cid staged hot pend acc ok=0 thr=0
+    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status refused cid staged hot acc ok=0 thr=0
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_VERB=restart
     status="$state/status.json" refused="$state/restart-refused.json"
     _control_spool_claim "$state/spool" restart "$refused" "" "could not secure staged restart (processing directory, move, or symlink)"
     [ -n "$staged" ] || return 0
-    rm -f "$staged"
+    if ! [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
+        rm -f "$staged"
+        warn "control-restart: refused a staged restart with a malformed change id."
+        return 0
+    fi
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$refused" "$cid" "" "the restart run ended before recording an outcome (aborted, killed, or the config did not parse); check the miner with status")
     trap _control_run_incomplete EXIT
-    pend="$state/pending/$cid.json" acc=""
-    [ -f "$pend" ] && [ ! -L "$pend" ] && acc=$(timeout 5 jq -r '.accepted_at // empty' "$pend" 2>/dev/null) &&
-        [[ "$acc" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] && acc=$(date -u -d "$acc" +%s 2>/dev/null) || acc=""
-    if [ -z "$acc" ] || [ $(($(date +%s) - acc)) -gt "${CONTROL_RESTART_MAX_AGE:-600}" ]; then
-        _control_status "$refused" rejected "$cid" "" "refused: the restart request expired after waiting more than ${CONTROL_RESTART_MAX_AGE:-600} seconds, or has no readable accepted record; nothing was restarted" ""
+    acc=$(stat -c %Y "$staged" 2>/dev/null) || acc=""
+    rm -f "$staged"
+    if ! [[ "$acc" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - acc)) -gt "${CONTROL_RESTART_MAX_AGE:-600}" ]; then
+        _control_status "$refused" rejected "$cid" "" "refused: the restart request expired after waiting more than ${CONTROL_RESTART_MAX_AGE:-600} seconds; nothing was restarted" ""
         warn "control-restart: $cid refused — expired."
         return 0
     fi

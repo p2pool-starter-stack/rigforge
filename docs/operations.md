@@ -886,8 +886,8 @@ How a change flows:
    `rigforge-control-restart.path` and `rigforge-control-restart.service` from the systemd unit
    directory, then `sudo systemctl daemon-reload`. A restart still staged stays in the spool,
    unread, and polls as `pending` with a growing `age_seconds` until a later upgrade reinstalls
-   the units and the oneshot refuses it as expired. The oneshot also refuses a request whose
-   `pending` record is missing or unreadable, since the receiver always writes one first.
+   the units and the oneshot refuses it as expired. The age is taken from the staged request file,
+   which the oneshot copies with its timestamp into its own root-only directory before reading it.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead
