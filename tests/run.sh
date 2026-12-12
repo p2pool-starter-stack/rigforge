@@ -178,6 +178,15 @@ echo "[$cmd] \$*" >> "\${CALL_LOG:-/dev/null}"
 exit 0
 EOF
     done
+    cat >"$bin/update-grub" <<'EOF'
+#!/usr/bin/env bash
+echo "[update-grub] $*" >> "${CALL_LOG:-/dev/null}"
+if [ -n "${GRUB_CFG:-}" ] && [ -f "${GRUB_DEFAULT:-}" ]; then
+    mkdir -p "$(dirname "$GRUB_CFG")"
+    GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_CFG="$GRUB_CFG" GRUB_DROPIN_DIR="${GRUB_DROPIN_DIR:-/nonexistent}" sh -c 'GRUB_CMDLINE_LINUX_DEFAULT=""; . "$GRUB_DEFAULT"; for f in "$GRUB_DROPIN_DIR"/*.cfg; do [ ! -e "$f" ] || . "$f"; done; printf "menuentry x {\n\tlinux /vmlinuz ro %s\n}\n" "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"'
+fi
+exit 0
+EOF
     cat >"$bin/journalctl" <<'EOF'
 #!/usr/bin/env bash
 echo "[journalctl] $*" >> "${CALL_LOG:-/dev/null}"
@@ -4035,7 +4044,7 @@ e2e_run() { # <work-dir> <os>; sets E2E_OUT, returns the script's exit code
             STUB_UNAME_S="$os" STUB_UNAME_M="$uname_m" STUB_UNAME_R=6.0.0-test \
             STUB_CPU_MODEL="$cpu" STUB_NPROC=4 STUB_NCPU=4 STUB_HOSTNAME=poolbox \
             STUB_L3="32 MiB" STUB_SOCKETS=2 \
-            LOGROTATE_DIR="$W/etc/logrotate.d" GRUB_DEFAULT="$W/etc/default/grub" \
+            LOGROTATE_DIR="$W/etc/logrotate.d" GRUB_DEFAULT="$W/etc/default/grub" GRUB_CFG="$W/boot/grub/grub.cfg" GRUB_DROPIN_DIR="$W/etc/default/grub.d" \
             FSTAB="$W/etc/fstab" LIMITS_CONF="$W/etc/security/limits.conf" \
             MODULES_LOAD_DIR="$W/etc/modules-load.d" MODULES_FILE="$W/etc/modules" \
             SYSTEMD_DIR="$W/etc/systemd" HUGEPAGES_1G_DIR="$W/dev/hugepages1G" \

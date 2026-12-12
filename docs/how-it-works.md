@@ -240,7 +240,18 @@ These are why a reboot is needed on Linux:
   that line is one plain double-quoted value. A single-quoted value, a trailing comment, more than one
   `GRUB_CMDLINE_LINUX_DEFAULT=` line or a value containing an escaped double quote is refused: setup
   and uninstall leave the file untouched and setup prints the parameters to add by hand. RigForge
-  writes `/etc/default/grub.bak` only if none exists, so the original is kept.
+  writes `/etc/default/grub.bak` only if none exists, so the original is kept. After `update-grub`,
+  setup reads the generated `/boot/grub/grub.cfg` through `sudo` (it is root-only on Ubuntu 24.04) and checks that its first (default) kernel entry carries
+  exactly the requested HugePages and MSR parameters, in order, with the right count for each page size.
+  When it does not (a `/etc/default/grub.d/*.cfg` drop-in on Ubuntu cloud images reassigns or appends to
+  the variable), setup writes `/etc/default/grub.d/99-rigforge.cfg`, which removes every managed token from
+  the inherited value, keeps unrelated arguments byte for byte and appends the requested ones, replaces the
+  file atomically and re-runs `update-grub`. Setup never touches an existing `99-rigforge.cfg` that lacks
+  its first-line marker or is a symlink, and writes nothing when the entry already verifies. If the default
+  entry still lacks the parameters, or the file cannot be written, setup warns that the reservation is not
+  in effect and does not ask for a reboot. If `grub.cfg` is unreadable even through `sudo`, has no kernel entry, or
+  `GRUB_DEFAULT`, in `/etc/default/grub` or a later `grub.d` drop-in, selects an entry other than the first, setup warns that it could not verify and keeps the
+  reboot request.
 - MSR access. Loads the `msr` module and sets the hardware-prefetcher / cache model-specific
   registers XMRig recommends for the CPU. (Blocked by Secure Boot; see
   [troubleshooting](operations.md#troubleshooting).)

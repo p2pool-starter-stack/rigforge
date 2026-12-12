@@ -82,7 +82,10 @@ prebuilt worker, fake unit, appliance mode or command stub. A closed loopback po
 and one configured mining thread leave it without mining jobs; the real miner is stopped after setup.
 The historical case requires setup to complete while its denied sister entrypoint leaves port
 8081 unavailable. The current case requires an active DynamicUser service and authenticated port
-8081 before any apply, then tests failed apply and recovery. HOME permissions remain `0750`.
+8081 before any apply, then tests failed apply and recovery. It also requires the default entry of the
+real `update-grub` output to carry the HugePages and MSR parameters, and fails on any unverified,
+not-in-effect, skipped or left-untouched GRUB warning in the setup log. It prints which `grub.d` drop-ins
+assign `GRUB_CMDLINE_LINUX_DEFAULT` (or `none`) and whether setup wrote `99-rigforge.cfg`. HOME permissions remain `0750`.
 Both tests uninstall through the real CLI on exit. On failure, `tests/stock-home-report.sh` prints
 the last 40 lines of each diagnostic log and the matched markers between a fresh `::stop-commands::`
 token and its resume line, with the runner-temp prefix replaced by `<runner-temp>`. An unreadable log
