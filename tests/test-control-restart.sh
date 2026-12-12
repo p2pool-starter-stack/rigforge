@@ -15,6 +15,8 @@ cr_run() {
     rm -rf "$d"
     mkdir -p "$d"
     mkdir -p "$d/state/spool"
+    [ "${CR_KEEP:-}" = 1 ] || rm -rf "$SANDBOX/cr-proc"
+    [ -d "$SANDBOX/cr-proc" ] || mkdir -m 700 "$SANDBOX/cr-proc"
     : >"$d/count"
     printf '{"pools":[{"url":"h:3333"}]}\n' >"$d/config.json"
     [ "$1" = yes ] && printf '{"restart":true}\n' >"$d/state/spool/restart-abc123def4567890.json"
@@ -24,16 +26,27 @@ cr_run() {
         SCRIPT_DIR="$d"
         CONFIG_JSON="$d/config.json"
         RIGFORGE_CONTROL_STATE="$d/state"
-        RIGFORGE_CONTROL_LOCK="$d/lock"
+        RIGFORGE_CONTROL_LOCK="${CR_LOCK:-$d/lock}"
+        RIGFORGE_CONTROL_PROCESSING="$SANDBOX/cr-proc"
+        sudo() { echo "$*" >>"$d/sudo"; }
+        _read_temp() { echo "${CR_TEMP:-50.0}"; }
         svc_restart() {
             echo x >>"$d/count"
+            [ ! -e "$d/state/active-restart" ] || echo active >>"$d/during"
             [ "$mode" = hardexit ] && exit 1
+            [ "$mode" != hold ] || : >"$d/worker/watchdog.thermal-hold"
             return 0
         }
         _wait_miner_live() { [ "$mode" != down ]; }
         parse_config() {
+            [ ! -e "$d/state/active-restart" ] || echo active >>"$d/handoff"
+            if [ -n "${CR_GUARD:-}" ]; then
+                "$CR_PY" -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["restart_blocker"](sys.argv[2]))' "$CR_GUARD" "$d/state" >>"$d/handoff"
+            fi
+            [ "$mode" != badcfg ] || error "watchdog_interval_min must be a whole number of minutes, 1-1440 (got: 0)."
             WORKER_ROOT="$d/worker"
             SERVICE_NAME=xmrig
+            MAX_TEMP_C="${CR_MAX:-}"
         }
         mkdir -p "$d/worker"
         [ "${CR_HOLD:-}" = 1 ] && : >"$d/worker/watchdog.thermal-hold"
@@ -72,3 +85,54 @@ s="$(CR_HOLD=1 cr_run yes ok free)"
 assert_eq "restart: refused while the watchdog holds the miner stopped above max_temp_c, never restarted" "$(st "$s")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected|0"
 assert_contains "restart: the thermal refusal names the hold" "$s" "the watchdog is holding the miner stopped above max_temp_c"
 assert_eq "restart: the thermal refusal drains the spool" "$(ls "$SANDBOX/cr-run/state/spool" | wc -l | tr -d ' ')" "0"
+s="$(cr_run yes ok free)"
+assert_eq "restart: the active marker exists across the claim-to-started handoff and the restart, then is removed" "$(cat "$SANDBOX/cr-run/handoff" "$SANDBOX/cr-run/during" 2>/dev/null | tr '\n' ' ')|$([ -e "$SANDBOX/cr-run/state/active-restart" ] && echo left || echo gone)" "active active |gone"
+CR_PY=$(PATH="${PATH//"$STUBS":/}" command -v python3 || true)
+if [ -n "$CR_PY" ]; then
+    CR_GUARD="$ROOT/util/control-guard.py" cr_run yes ok free >/dev/null
+    assert_eq "restart: the receiver refuses a second restart during the claim-to-started handoff" "$(tail -n1 "$SANDBOX/cr-run/handoff")" "a restart is already in flight"
+fi
+s="$(CR_KEEP=1 cr_run yes ok free)"
+assert_eq "restart: the root consumer enforces its own minimum interval, whatever the receiver admitted" "$(st "$s")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "throttled|0"
+assert_contains "restart: the consumer throttle says why" "$s" "too soon since the last restart"
+s="$(CR_MAX=80 CR_TEMP=91.0 cr_run yes ok free)"
+assert_eq "restart: refused above max_temp_c before the watchdog has stopped the miner, never restarted" "$(st "$s")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected|0"
+assert_contains "restart: the temperature refusal names the reading" "$s" "temp 91.0°C is above max_temp_c=80°C"
+s="$(cr_run yes hold free)"
+assert_eq "restart: a thermal hold taken while the miner restarts stops it again and fails the restart" "$(st "$s")|$(grep -c 'systemctl stop xmrig' "$SANDBOX/cr-run/sudo" 2>/dev/null)" "failed|1"
+assert_contains "restart: the post-restart hold is named" "$s" "so it was stopped again"
+s="$(cr_run yes badcfg free)"
+rj="$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)"
+assert_eq "restart: a config that does not parse still records a terminal outcome for the accepted id and drains the spool" "$(st "$rj")|$(st "$s")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')|$(ls "$SANDBOX/cr-run/state/spool" | wc -l | tr -d ' ')" "failed|failed|0|0"
+s="$(CR_LOCK="$SANDBOX/cr-run/no-such-dir/lock" cr_run yes ok free)"
+rj="$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)"
+assert_eq "restart: a lock that cannot be opened still records a terminal outcome for the accepted id, off the shared status" "$(st "$rj")|$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "failed||0"
+
+echo "== unit: _control_restart_reconcile — a pre-restart release keeps no restart watcher or intent (#874) =="
+crr_run() {
+    local d="$SANDBOX/crr"
+    rm -rf "$d"
+    mkdir -p "$d/lib/systemd" "$d/units" "$d/state/spool"
+    : >"$d/units/rigforge-control-restart.path"
+    : >"$d/units/rigforge-control-restart.service"
+    printf '{"restart":true}\n' >"$d/state/spool/restart-0123456789abcdef.json"
+    [ "$1" = new ] && : >"$d/lib/systemd/rigforge-control-restart.service.template"
+    (
+        source "$SCRIPT"
+        SYSTEMD_DIR="$d/units"
+        RIGFORGE_CONTROL_STATE="$d/state"
+        _lib_dir() { printf '%s' "$d/lib"; }
+        sudo() {
+            echo "$*" >>"$d/sudo"
+            [ "$1" != rm ] || command "$@"
+        }
+        _control_restart_reconcile
+    ) >/dev/null 2>&1
+}
+crr_run old
+assert_eq "reconcile: after a rollback to a release without the restart verb, the watcher is disabled and both units removed" "$(grep -c 'disable.*--now rigforge-control-restart.path' "$SANDBOX/crr/sudo")|$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')" "1|0"
+assert_eq "reconcile: the outstanding restart intent is drained and polls as rejected" "$(ls "$SANDBOX/crr/state/spool" | wc -l | tr -d ' ')|$(jq -r '.status + "|" + .verb' "$SANDBOX/crr/state/changes/0123456789abcdef.json" 2>/dev/null)" "0|rejected|restart"
+assert_eq "reconcile: the drained intent never overwrites the shared status" "$([ -e "$SANDBOX/crr/state/status.json" ] && echo yes || echo no)" "no"
+crr_run new
+assert_eq "reconcile: a release that ships the restart verb keeps its units and intents" "$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')|$(ls "$SANDBOX/crr/state/spool" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/crr/sudo" ] && echo called || echo untouched)" "2|1|untouched"
+assert_eq "reconcile: control-upgrade runs it after every upgrade or rollback" "$(grep -c '^    control-upgrade) _with_control_lock control_upgrade && _control_restart_reconcile ;;$' "$SCRIPT")" "1"

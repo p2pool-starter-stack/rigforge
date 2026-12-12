@@ -833,34 +833,50 @@ How a change flows:
    until `rigforge.sh apply` re-renders the unit.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
-   local `restart` path as `rigforge.sh restart`, off the request path: the receiver stages a
-   `restart-*.json` request and returns `202` with a `change_id`, and the root oneshot
-   `rigforge-control-restart.service` (fired by `rigforge-control-restart.path`, installed whenever
-   `control` is enabled, no further opt-in) runs it and waits for a live hashrate. Only
-   `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_RESTART` may call it, so a
-   named token that may apply config cannot restart the rig unless it is granted too: an ungranted
-   named token gets `403`, a wrong, missing or derived read token `401`. A restart is **refused, not
-   queued**, while another request is in flight, each with its own `409` reason: `a restart is
-   already in flight`, `an upgrade is in flight` (an upgrade is staged, or the last status is
-   `started`) and `an apply is in flight` (an apply is staged, or its pending marker is under ten
-   minutes old). Restarts are also limited to one per 60 seconds: a request inside that window gets
-   `429` with `retry_after` seconds, so a replayed request cannot keep the miner restarting. A request
+   local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the
+   request's cooldown and its `pending` record, then stages a `restart-*.json` request and returns
+   `202` with a `change_id`. If it cannot write either record it stages nothing and returns `500`.
+   The root oneshot `rigforge-control-restart.service` (fired by `rigforge-control-restart.path`,
+   installed whenever `control` is enabled, no further opt-in) runs it and waits for a live hashrate.
+   Only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_RESTART` may call
+   `POST /restart`: an ungranted named token gets `403`, a wrong, missing or derived read token `401`.
+   The grant covers only that call. Any token that may call `/apply` can still restart an active
+   miner indirectly, because a full-path change such as `DONATION` restarts it as part of the apply.
+   A restart is **refused, not queued**, while another request is in flight, each with its own `409`
+   reason, taken from the operation that blocks it: `a restart is already in flight`, `an upgrade is
+   in flight` and `an apply is in flight`. A request counts as in flight while it is staged in the
+   spool, and from the moment a root oneshot claims it until that oneshot exits, through an
+   `active-<verb>` marker the oneshot keeps in the receiver's state directory. A marker older than
+   ten minutes, left by a oneshot that was killed, no longer counts, and neither does a `started`
+   restart record older than ten minutes. An upgrade whose last status is `started` still counts.
+   The `pending` records of applies that were superseded or have finished never block a restart.
+   Restarts are limited to one per 60 seconds, twice: the receiver answers a request inside that
+   window with `429` and `retry_after` seconds, and the root oneshot keeps its own root-owned stamp
+   and records `throttled` for a restart that reaches it inside 60 seconds of the last one it ran,
+   whatever the receiver admitted. A replayed request cannot keep the miner restarting. A request
    that races an apply or upgrade past those checks is refused by the oneshot when the privileged
    control lock is held, and polls as `rejected` with that reason by `change_id`; the refusal never
-   overwrites the shared `GET /status` record of the run that holds the lock. The bearer carries no
-   nonce, so a captured request replayed after that 60-second window restarts the miner again;
-   keep the control port on the isolated mining LAN. While the watchdog holds the miner stopped above
-   `max_temp_c` (its thermal-hold marker is present), the oneshot refuses with `rejected` and never
-   starts the miner, as a remote `apply` leaves a held miner stopped. A `started` restart record older
-   than ten minutes (a run killed before it could record an outcome, e.g. by a power loss) no longer
-   counts as in flight. Poll `GET :8082/status?change_id=<id>` like any change: `pending` until the
-   oneshot picks it up, `applied` once the miner reports a live hashrate, `failed` if it restarted but
-   never went live, all with empty `changed_keys` and `verb: "restart"`. `/apply` and `/upgrade` are
-   unchanged and still accept every configured token. A control unit rendered before #699 does not
-   load `control-guard.py` and answers `/restart` with `403`. A checkout updated by hand (`git pull`)
-   without `rigforge.sh apply` or `upgrade` serves the route but has no restart path unit yet: the
-   staged request then waits in the spool and later requests get `409 a restart is already in
-   flight` until `rigforge.sh apply` installs the units, which then run it.
+   overwrites the shared `GET /status` record of the run that holds the lock. A config that no
+   longer parses, or a lock that cannot be opened, also ends the request with a `failed` record
+   under its `change_id`. The bearer carries no nonce, so a captured request replayed after that
+   60-second window restarts the miner again; keep the control port on the isolated mining LAN.
+   The oneshot refuses with `rejected`, and never starts the miner, while the watchdog holds it
+   stopped above `max_temp_c` (its thermal-hold marker is present) or the temperature already reads
+   above `max_temp_c`. If the watchdog takes a thermal hold while the restart runs, the oneshot
+   stops the miner again and records `failed`. Poll `GET :8082/status?change_id=<id>` like any
+   change: `pending` until the oneshot picks it up, `applied` once the miner reports a live
+   hashrate, `failed` if it restarted but never went live, all with empty `changed_keys` and
+   `verb: "restart"`. `/apply` and `/upgrade` are unchanged and still accept every configured
+   token. A control unit rendered before #699 does not load `control-guard.py` and answers
+   `/restart` with `403`. A checkout updated by hand (`git pull`) without `rigforge.sh apply` or
+   `upgrade` serves the route but has no restart path unit yet: the staged request then waits in
+   the spool and later requests get `409 a restart is already in flight` until `rigforge.sh apply`
+   installs the units, which then run it. A remote upgrade or its rollback that lands a release
+   without the restart verb disables and removes both restart units and drains any staged restart
+   as `rejected`. After a downgrade by hand to such a release, do the same yourself:
+   `sudo systemctl disable --now rigforge-control-restart.path`, remove
+   `rigforge-control-restart.path` and `.service` from the systemd unit directory, run
+   `sudo systemctl daemon-reload`, and delete `restart-*.json` from the control spool.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead

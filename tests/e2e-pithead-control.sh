@@ -171,7 +171,8 @@ control_restart_leg() (
     local tok="$1" port="$2" resp code cid st waited=0 before after
     resp=$(mktemp) || bad "could not allocate the restart response file"
     trap 'rm -f "$resp"' EXIT
-    before=$(systemctl show xmrig.service -p ActiveEnterTimestampMonotonic --value 2>/dev/null || true)
+    before=$(systemctl show xmrig.service -p ActiveEnterTimestampMonotonic --value 2>/dev/null) || before=""
+    [[ "$before" =~ ^[0-9]+$ ]] || bad "could not read the miner's start time before POST /restart (got '$before') (#874)"
     code=$(_control_curl "$tok" -s -o "$resp" -w '%{http_code}' --max-time 10 -X POST "http://127.0.0.1:$port/restart" 2>/dev/null || true)
     cid=$(jq -r '.change_id // empty' "$resp" 2>/dev/null || true)
     if [ "$code" = 202 ] && [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
@@ -194,8 +195,8 @@ control_restart_leg() (
     [ "$st" = applied ] &&
         ok "restart $cid reached 'applied' within ${waited}s through the path unit and root oneshot (#874)" ||
         bad "restart $cid did not reach 'applied' within 300s (last status: ${st:-unreachable}) (#874)"
-    after=$(systemctl show xmrig.service -p ActiveEnterTimestampMonotonic --value 2>/dev/null || true)
-    [ -n "$after" ] && [ "$after" != "$before" ] && systemctl is-active --quiet xmrig.service &&
+    after=$(systemctl show xmrig.service -p ActiveEnterTimestampMonotonic --value 2>/dev/null) || after=""
+    [[ "$before" =~ ^[0-9]+$ ]] && [[ "$after" =~ ^[0-9]+$ ]] && [ "$after" -gt "$before" ] && systemctl is-active --quiet xmrig.service &&
         ok "the miner service was really restarted and is active (#874)" ||
-        bad "the miner service start time did not change across the restart (before=$before after=$after) (#874)"
+        bad "the miner service start time is not strictly newer after the restart (before=$before after=$after) (#874)"
 )

@@ -4315,13 +4315,9 @@ _control_status() {
     [ "$2" = started ] || RIGFORGE_CONTROL_TERMINAL_WRITTEN=1
 }
 
-# #509/#535: control_apply and control_upgrade record an outcome on every branch, but the work between
-# them can still end the process (error()'s bare `exit 1`, systemd's SIGTERM): a claimed change with no
-# terminal record and nothing to re-drive it, a poller stuck on `pending`/`started`. Both verbs arm this
-# EXIT floor once they claim; RUN is <status-file> <cid> <keys-csv> <verb's reason>. Globals, since a
-# verb's locals are out of scope when the trap fires and `set -u` would fail it, making the rc 1.
-RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=()
+RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=() RIGFORGE_CONTROL_ACTIVE=""
 _control_run_incomplete() {
+    [ -z "$RIGFORGE_CONTROL_ACTIVE" ] || rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true
     [ -n "${RIGFORGE_CONTROL_TERMINAL_WRITTEN:-}" ] && return 0
     [ "${#RIGFORGE_CONTROL_RUN[@]}" -eq 4 ] || return 0
     _control_status "${RIGFORGE_CONTROL_RUN[0]}" failed "${RIGFORGE_CONTROL_RUN[1]}" "${RIGFORGE_CONTROL_RUN[2]}" "${RIGFORGE_CONTROL_RUN[3]}" ""
@@ -4344,9 +4340,13 @@ _control_spool_take() {
 }
 _control_spool_claim() {
     local base claimed="" rc=0
-    cid="" staged=""
+    cid="" staged="" RIGFORGE_CONTROL_ACTIVE=""
     base=$(cd -P -- "$(dirname "$1")" 2>/dev/null && pwd -P) && { [ -e "$1" ] || [ -L "$1" ]; } || rc=3
-    [ "$rc" -ne 0 ] || claimed=$(_control_spool_take "$1" "$2" "$base") || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        RIGFORGE_CONTROL_ACTIVE="$base/active-${2/pending/apply}"
+        (cd -P -- "$base" && _control_status_put "$base" "${RIGFORGE_CONTROL_ACTIVE##*/}" "$$") 2>/dev/null || true
+        claimed=$(_control_spool_take "$1" "$2" "$base") || { rc=$? && rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true; }
+    fi
     cid=${claimed%%$'\n'*}
     case "$rc" in
     0) staged=${claimed#*$'\n'} ;;
@@ -5970,7 +5970,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
         ;;
     msr-apply) msr_apply ;;
     control-apply) _with_control_lock control_apply ;;
-    control-upgrade) _with_control_lock control_upgrade ;;
+    control-upgrade) _with_control_lock control_upgrade && _control_restart_reconcile ;;
     control-restart) control_restart ;;
     status) svc_status ;;
     logs) svc_logs ;;

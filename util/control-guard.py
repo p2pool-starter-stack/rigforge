@@ -79,35 +79,34 @@ def load_restart_tokens(cfg_path):
     return load_scoped_tokens(cfg_path, "ACCESS_TOKENS_RESTART")
 
 
+RESTART_BUSY = "a restart is already in flight"
+UPGRADE_BUSY = "an upgrade is in flight"
+APPLY_BUSY = "an apply is in flight"
+ACTIVE_TTL = 600
+
+
 def restart_blocker(state_dir):
     try:
         names = os.listdir(os.path.join(state_dir, "spool"))
     except OSError:
         names = []
-    if any(n.startswith("restart-") and n.endswith(".json") for n in names):
-        return "a restart is already in flight"
+    for prefix, reason in (("restart-", RESTART_BUSY), ("upgrade-", UPGRADE_BUSY), ("pending-", APPLY_BUSY)):
+        if any(n.startswith(prefix) and n.endswith(".json") for n in names):
+            return reason
+    for verb, reason in (("restart", RESTART_BUSY), ("upgrade", UPGRADE_BUSY), ("apply", APPLY_BUSY)):
+        try:
+            if time.time() - os.stat(os.path.join(state_dir, "active-" + verb)).st_mtime < ACTIVE_TTL:
+                return reason
+        except OSError:
+            pass
     if update_in_flight(state_dir):
         try:
             with open(os.path.join(state_dir, "status.json")) as f:
                 if json.load(f).get("verb") == "restart":
-                    return "a restart is already in flight"
+                    return RESTART_BUSY
         except (OSError, ValueError, AttributeError):
             pass
-        return "an upgrade is in flight"
-    if any(n.startswith("pending-") and n.endswith(".json") for n in names):
-        return "an apply is in flight"
-    try:
-        for e in os.scandir(os.path.join(state_dir, "pending")):
-            if e.name.endswith(".json") and not e.name.startswith(".") and time.time() - e.stat().st_mtime < APPLY_MARKER_TTL:
-                try:
-                    with open(e.path) as f:
-                        if json.load(f).get("verb") == "restart":
-                            continue
-                except (OSError, ValueError, AttributeError):
-                    pass
-                return "an apply is in flight"
-    except OSError:
-        pass
+        return UPGRADE_BUSY
     return None
 
 
@@ -140,23 +139,30 @@ def restart_response(state_dir, stage, mark=None):
     wait = restart_rate_limited(state_dir)
     if wait:
         return 429, "Too Many Requests", {"error": "restart rate limited; retry in %d seconds" % wait, "retry_after": wait}
-    warning = None
+    cid = os.urandom(8).hex()
+    last = os.path.join(state_dir, "restart-last")
     try:
-        cid = stage(os.path.join(state_dir, "spool"), b'{"restart":true}', prefix="restart")
-    except OSError as e:
-        cid = getattr(e, "cid", None)
-        warning = str(e)
-        if cid is None and str(e) == "control queue is full":
-            return 503, "Service Unavailable", {"error": "control queue is full; retry after pending work is processed"}
-        if cid is None:
-            return 500, "Internal Server Error", {"error": "could not stage restart: %s" % e}
-    try:
-        with open(os.path.join(state_dir, "restart-last"), "w") as f:
+        with open(last + ".tmp", "w") as f:
             f.write(repr(time.time()))
+        os.replace(last + ".tmp", last)
         if mark:
             mark(cid)
     except OSError as e:
         print("control restart bookkeeping failed: %s" % e, file=sys.stderr)
+        return 500, "Internal Server Error", {"error": "could not record the restart before staging it; nothing was staged"}
+    warning = None
+    try:
+        stage(os.path.join(state_dir, "spool"), b'{"restart":true}', prefix="restart", cid=cid)
+    except OSError as e:
+        warning = str(e)
+        if getattr(e, "cid", None) != cid:
+            try:
+                os.unlink(os.path.join(state_dir, "pending", cid + ".json"))
+            except OSError:
+                pass
+            if str(e) == "control queue is full":
+                return 503, "Service Unavailable", {"error": "control queue is full; retry after pending work is processed"}
+            return 500, "Internal Server Error", {"error": "could not stage restart: %s" % e}
     out = {"status": "accepted", "change_id": cid, "note": "queued; poll GET /status?change_id=%s" % cid}
     if warning:
         out.update(warning=warning, note="request is staged; do not retry now; poll GET /status?change_id=%s; if it remains unknown or pending, inspect the rig before resubmitting" % cid)
