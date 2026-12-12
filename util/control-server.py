@@ -123,14 +123,6 @@ def load_upgrade_enabled(cfg_path):
 
 
 def stage_change(spool, body_bytes, prefix="pending", cid=None):
-    """Write the accepted change to spool/<prefix>-<id>.json atomically; return the change id.
-
-    The temp name is dot-prefixed so no path-unit glob matches a half-written file; os.replace is
-    atomic within the dir, and both file and dir are fsynced so the change survives a crash the
-    instant it is acknowledged. #308: config changes stage as pending-*.json (watched by the apply
-    path unit); upgrade requests stage as upgrade-*.json (a DISTINCT glob) so the apply unit never
-    fires on an upgrade intent and vice-versa.
-    """
     cid = cid or os.urandom(8).hex()
     os.makedirs(spool, exist_ok=True)
     with open(os.path.join(spool, ".queue.lock"), "a+b") as lock:

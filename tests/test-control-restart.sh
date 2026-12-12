@@ -107,7 +107,7 @@ s="$(CR_AGE=3600 cr_run yes ok free)"
 assert_eq "restart: a request accepted more than ten minutes ago is refused as expired, never restarted" "$(st "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)")|$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected||0"
 assert_contains "restart: the expiry says why" "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)" "expired after waiting more than 600 seconds"
 s="$(CR_CID=ZZZZ cr_run yes ok free)"
-assert_eq "restart: a staged restart with a malformed change id is claimed and dropped, never restarted" "$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')|$(ls "$SANDBOX/cr-run/state/spool" | wc -l | tr -d ' ')" "|0|0"
+assert_eq "restart: a staged restart with a malformed change id is claimed and dropped, never restarted, and leaves no in-flight marker" "$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')|$(ls "$SANDBOX/cr-run/state/spool" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/cr-run/state/active-restart" ] && echo left || echo gone)" "|0|0|gone"
 s="$(cr_run yes hold free)"
 assert_eq "restart: a thermal hold taken while the miner restarts stops it again and fails the restart" "$(st "$s")|$(grep -c 'systemctl stop xmrig' "$SANDBOX/cr-run/sudo" 2>/dev/null)" "failed|1"
 assert_contains "restart: the post-restart hold is named" "$s" "the watchdog took a thermal hold during the restart"
@@ -117,6 +117,60 @@ assert_eq "restart: a config that does not parse still records a terminal outcom
 s="$(CR_LOCK="$SANDBOX/cr-run/no-such-dir/lock" cr_run yes ok free)"
 rj="$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)"
 assert_eq "restart: a lock that cannot be opened still records a terminal outcome for the accepted id, off the shared status" "$(st "$rj")|$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "failed||0"
+
+echo "== unit: control_apply and control_upgrade mark themselves in flight for the restart receiver (#874) =="
+cm_run() {
+    local d="$SANDBOX/cm-run" verb="$1"
+    rm -rf "$d"
+    mkdir -p "$d/state/spool" "$d/worker"
+    mkdir -m 700 "$d/proc"
+    printf '{"pools":[{"url":"h:3333"}]}\n' >"$d/config.json"
+    printf '1.0.0\n' >"$d/VERSION"
+    if [ "$verb" = apply ]; then
+        printf '{"pools":[{"url":"h:4444"}]}\n' >"$d/state/spool/pending-abc123def4567890.json"
+    else
+        printf '{"version":"v9.9.9"}\n' >"$d/state/spool/upgrade-abc123def4567890.json"
+    fi
+    (
+        source "$SCRIPT"
+        OS_TYPE=Linux
+        SCRIPT_DIR="$d"
+        CONFIG_JSON="$d/config.json"
+        RIGFORGE_CONTROL_STATE="$d/state"
+        RIGFORGE_CONTROL_LOCK="$d/lock"
+        RIGFORGE_CONTROL_PROCESSING="$d/proc"
+        RIGFORGE_CONTROL_UPGRADE_STATE="$d/upgrade-state"
+        cm_probe() {
+            find "$d/state" -maxdepth 1 -name 'active-*' -exec basename {} \; >>"$d/during"
+            if [ -n "${CR_PY:-}" ]; then
+                "$CR_PY" -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["restart_blocker"](sys.argv[2]))' "$ROOT/util/control-guard.py" "$d/state" >>"$d/during"
+            fi
+        }
+        _control_commit() {
+            cm_probe
+            echo "rejected probe"
+            return 1
+        }
+        _package_install() {
+            cm_probe
+            return 0
+        }
+        parse_config() {
+            WORKER_ROOT="$d/worker"
+            SERVICE_NAME=xmrig
+        }
+        set +e
+        PATH="$STUBS:$PATH" "control_$verb" >/dev/null 2>&1
+    )
+    printf '%s|%s' "$(tr '\n' ' ' <"$d/during" 2>/dev/null)" "$(find "$d/state" -maxdepth 1 -name 'active-*' | wc -l | tr -d ' ')"
+}
+if [ -n "$CR_PY" ]; then
+    assert_eq "apply: a running control_apply is marked active-apply and the receiver refuses a restart, then the marker is gone" "$(cm_run apply)" "active-apply an apply is in flight |0"
+    assert_eq "upgrade: a running control_upgrade is marked active-upgrade and the receiver refuses a restart, then the marker is gone" "$(cm_run upgrade)" "active-upgrade an upgrade is in flight |0"
+else
+    assert_eq "apply: a running control_apply is marked active-apply, then the marker is gone" "$(cm_run apply)" "active-apply |0"
+    assert_eq "upgrade: a running control_upgrade is marked active-upgrade, then the marker is gone" "$(cm_run upgrade)" "active-upgrade |0"
+fi
 
 echo "== unit: rigforge-control-restart.service — a release without the restart verb drops the restart units (#874) =="
 crr_run() {

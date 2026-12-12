@@ -77,7 +77,7 @@ control_restart() {
     _control_spool_claim "$state/spool" restart "$refused" "" "could not secure staged restart (processing directory, move, or symlink)"
     [ -n "$staged" ] || return 0
     if ! [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
-        rm -f "$staged"
+        rm -f -- "$staged" "$RIGFORGE_CONTROL_ACTIVE"
         warn "control-restart: refused a staged restart with a malformed change id."
         return 0
     fi
@@ -86,8 +86,8 @@ control_restart() {
     trap _control_run_incomplete EXIT
     acc=$(stat -c %Y "$staged" 2>/dev/null) || acc=""
     rm -f "$staged"
-    if ! [[ "$acc" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - acc)) -gt "${CONTROL_RESTART_MAX_AGE:-600}" ]; then
-        _control_status "$refused" rejected "$cid" "" "refused: the restart request expired after waiting more than ${CONTROL_RESTART_MAX_AGE:-600} seconds; nothing was restarted" ""
+    if ! [[ "$acc" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - acc)) -gt 600 ]; then
+        _control_status "$refused" rejected "$cid" "" "refused: the restart request expired after waiting more than 600 seconds; nothing was restarted" ""
         warn "control-restart: $cid refused — expired."
         return 0
     fi
@@ -105,7 +105,7 @@ control_restart() {
         warn "control-restart: $cid refused — $hot."
         return 0
     fi
-    _control_throttle_ok "${RIGFORGE_CONTROL_PROCESSING:-/run/rigforge-control}" restart "${CONTROL_RESTART_MIN_INTERVAL:-60}" || thr=$?
+    _control_throttle_ok "${RIGFORGE_CONTROL_PROCESSING:-/run/rigforge-control}" restart 60 || thr=$?
     if [ "$thr" -ne 0 ]; then
         local why="too soon since the last restart"
         [ "$thr" -eq 1 ] || why="the restart cooldown state is unavailable"
