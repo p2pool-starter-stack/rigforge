@@ -339,7 +339,8 @@ After publishing, `Verify install channels` (`verify-channel.yml`) checks the re
 - The apt legs run as the last job of `Publish APT feed` (a reusable-workflow call, so a rollback dispatch is verified too). They add the live feed, download the real
   key into `/etc/apt/keyrings`, assert its fingerprint equals `packaging/apt/fingerprint` on `main`,
   then run the lifecycle, upgrading from the previous version in `apt/versions`. `rigforge doctor`
-  must run its checks; on a fresh install it exits 1 until a config exists, which counts as a pass.
+  must run its checks; its exit status may be 0 or 1 because a freshly installed host has no built
+  worker yet, as `tests/test-deb-install.sh` also accepts.
 - The Homebrew legs run on `ubuntu-24.04` and `macos-15`. When the release is published they install
   the `rigforge.rb` release asset from a local tap (the formula is live in the repository tap only
   after the bump PR merges). When that PR merges to `main`, they tap the repository by URL, install,

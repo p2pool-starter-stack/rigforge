@@ -14,6 +14,7 @@ chmod 755 "$SCRATCH"
 PROXY_PID=""
 BLOCKED=0
 SUDO=()
+UNITS_SEEDED=
 [[ $(id -u) -eq 0 ]] || SUDO=(sudo)
 
 die() {
@@ -87,16 +88,26 @@ mask_upgrade_unit() {
     if [[ -d /run/systemd/system ]]; then "${SUDO[@]}" systemctl mask rigforge-upgrade.service >/dev/null 2>&1 || true; fi
 }
 
+package_units() {
+    sed -n 's/^UNITS="\(.*\)"$/\1/p' /var/lib/dpkg/info/rigforge.postrm
+}
+
 seed_state() {
     "${SUDO[@]}" cp /usr/lib/rigforge/config.minimal.json /var/lib/rigforge/config.json
     "${SUDO[@]}" mkdir -p /etc/systemd/system
-    printf '[Service]\nEnvironment=RIGFORGE_STATE=/var/lib/rigforge\nExecStart=/var/lib/rigforge/data/worker/xmrig/build/xmrig\n' |
-        "${SUDO[@]}" tee /etc/systemd/system/xmrig.service >/dev/null
-    printf '[Service]\nExecStart=/usr/lib/rigforge/rigforge.sh autotune\n' |
-        "${SUDO[@]}" tee /etc/systemd/system/rigforge-autotune.service >/dev/null
+    local unit
+    for unit in $(package_units); do
+        case $unit in
+        *.timer) printf '[Timer]\nOnCalendar=monthly\n' ;;
+        *.path) printf '[Path]\nPathExists=/var/lib/rigforge/none\n' ;;
+        *) printf '[Service]\nEnvironment=RIGFORGE_STATE=/var/lib/rigforge\nExecStart=/usr/lib/rigforge/rigforge.sh unit\n' ;;
+        esac | "${SUDO[@]}" tee "/etc/systemd/system/$unit" >/dev/null
+    done
+    if [[ -d /run/systemd/system ]]; then "${SUDO[@]}" systemctl daemon-reload; fi
 }
 
 remove_and_purge() {
+    UNITS_SEEDED=$(package_units)
     apt_quiet remove rigforge >/dev/null
     [[ ! -e /usr/bin/rigforge && ! -e /usr/lib/rigforge ]] || die 'remove left the code installed'
     [[ -f /var/lib/rigforge/config.json ]] || die 'remove deleted /var/lib/rigforge/config.json'
@@ -104,12 +115,10 @@ remove_and_purge() {
     ok 'remove deletes the code and keeps /var/lib/rigforge/config.json'
     "${SUDO[@]}" systemctl unmask rigforge-upgrade.service >/dev/null 2>&1 || true
     apt_quiet purge rigforge >/dev/null
-    local residue
-    residue=$(
-        for p in /var/lib/rigforge /usr/lib/rigforge /etc/systemd/system/xmrig.service /etc/systemd/system/rigforge-autotune.service /etc/systemd/system/rigforge-upgrade.service; do
-            [[ ! -e $p && ! -L $p ]] || printf '%s ' "$p"
-        done
-    )
+    local residue="" p
+    for p in /var/lib/rigforge /usr/lib/rigforge $(for u in $UNITS_SEEDED; do printf '/etc/systemd/system/%s ' "$u"; done); do
+        [[ ! -e $p && ! -L $p ]] || residue="$residue$p "
+    done
     [[ -z $residue ]] || die "purge left: $residue"
     if dpkg -s rigforge >/dev/null 2>&1; then die 'dpkg still knows rigforge after purge'; fi
     ok 'purge leaves nothing under /var/lib/rigforge, /usr/lib/rigforge or rendered units'
@@ -247,9 +256,13 @@ cmd_real() {
         block_direct_egress
     fi
     install_real_key "$fpr_file"
-    curl_real "$PAGES_URL/apt/versions" "$SCRATCH/versions"
-    awk -v v="$want" '$1 == v { found = 1 } END { exit !found }' "$SCRATCH/versions" ||
-        die "the published feed does not list $want"
+    local attempt
+    for attempt in $(seq 1 30); do
+        curl_real "$PAGES_URL/apt/versions" "$SCRATCH/versions" || true
+        if awk -v v="$want" '$1 == v { found = 1 } END { exit !found }' "$SCRATCH/versions" 2>/dev/null; then break; fi
+        [[ $attempt -lt 30 ]] || die "the published feed does not list $want after 5 minutes"
+        sleep 10
+    done
     local prev
     prev=$(awk '{ print $1 }' "$SCRATCH/versions" | sort -V | awk -v v="$want" '$1 == v { print last; exit } { last = $1 }')
     cur() { use_source "$PAGES_URL/apt/" "$KEYRING"; }

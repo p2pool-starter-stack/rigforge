@@ -57,7 +57,7 @@ jobs:
               workflow_dispatch) tag=$INPUT_TAG legs="apt brew-asset brew-tap" ;;
               release) tag=$RELEASE_TAG legs=brew-asset ;;
               push)
-                tag=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/Formula/rigforge.rb" |
+                tag=$(gh api "repos/${GITHUB_REPOSITORY}/contents/Formula/rigforge.rb?ref=${GITHUB_SHA}" -H "Accept: application/vnd.github.raw" |
                   sed -n 's/^  url ".*\/download\/\(v[0-9.]*\)\/.*"$/\1/p')
                 legs=brew-tap
                 ;;
@@ -162,6 +162,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.resolve.outputs.tag }}
       APT_RESULT: ${{ needs.apt.result }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - name: Revert the apt feed pointer to the previous good version
         id: revert
@@ -174,7 +175,7 @@ jobs:
             echo "reverted=none" >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          gh workflow run apt-feed.yml --repo "$GITHUB_REPOSITORY" --ref main -f "tag=v$prev"
+          gh workflow run apt-feed.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f "tag=v$prev"
           echo "reverted=v$prev" >>"$GITHUB_OUTPUT"
       - name: Open the failure issue
         env:
@@ -187,7 +188,7 @@ jobs:
           case "${REVERTED:-}" in
             "") pointer="The apt feed pointer was not changed by this run." ;;
             none) pointer="The apt feed pointer was not reverted: there is no earlier version in the archive." ;;
-            *) pointer="The apt feed pointer was reverted by redeploying ${REVERTED}." ;;
+            *) pointer="Publish APT feed was dispatched to redeploy ${REVERTED}; confirm that run published." ;;
           esac
           if [[ -n $existing ]]; then
             gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "Verification failed again: $run_url. $pointer"

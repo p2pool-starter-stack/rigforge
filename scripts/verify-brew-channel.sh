@@ -153,16 +153,19 @@ cmd_remote() {
         ref=$LOCAL_TAP/rigforge
     else
         brew tap "$TAP" "$REPO_URL.git"
+        git -C "$(brew --repository "$TAP")" fetch --quiet origin main
+        git -C "$(brew --repository "$TAP")" checkout --quiet -B main origin/main
         local live
         live=$(sed -n 's/^  url ".*\/download\/\(v[0-9.]*\)\/.*"$/\1/p' "$(brew --repository "$TAP")/Formula/rigforge.rb")
         [[ $live == "$tag" ]] || die "the tap formula pins $live, not $tag"
         ref=$TAP/rigforge
     fi
+    [[ -z $tor ]] || : >"$SCRATCH/proxy.log"
     install_and_check "$ref" "$tag"
+    [[ -z $tor ]] || assert_proxy_traffic
     brew audit --strict --online "$ref"
     ok 'brew audit --strict --online is clean'
     uninstall_and_check
-    [[ -z $tor ]] || assert_proxy_traffic
     printf '%s: %s formula lifecycle%s passed for %s\n' "$PROG" "$mode" "${tor:+ behind SOCKS5}" "$tag"
 }
 
