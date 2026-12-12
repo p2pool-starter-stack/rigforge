@@ -59,6 +59,7 @@ with tempfile.TemporaryDirectory() as d:
 
         code, body = call("/restart", MASTER)
         assert code == 202 and body["status"] == "accepted" and len(body["change_id"]) == 16, (code, body)
+        body_cid = body["change_id"]
         assert len(staged("restart-")) == 1
         assert json.load(open(os.path.join(spool, staged("restart-")[0]))) == {"restart": True}
         assert os.path.exists(os.path.join(state, "restart-last"))
@@ -66,11 +67,18 @@ with tempfile.TemporaryDirectory() as d:
         code, body = call("/restart", MASTER)
         assert code == 409 and body["error"] == "a restart is already in flight", (code, body)
         assert len(staged("restart-")) == 1
+        marker = os.path.join(state, "pending", body_cid + ".json")
+        assert json.load(open(marker))["status"] == "pending" and json.load(open(marker))["verb"] == "restart"
+        assert call("/status?change_id=" + body_cid, MASTER, "GET")[1]["status"] == "pending"
         for n in staged("restart-"):
             os.unlink(os.path.join(spool, n))
         code, body = call("/restart", MASTER)
         assert code == 429 and body["retry_after"] > 0 and "rate limited" in body["error"], (code, body)
         assert not staged("restart-")
+        reset()
+        open(os.path.join(state, "restart-last"), "w").write(repr(time.time() + 86400))
+        code, body = call("/restart", MASTER)
+        assert code == 429 and 0 < body["retry_after"] <= 61, (code, body)
         reset()
 
         assert call("/restart", "tok-g")[0] == 202

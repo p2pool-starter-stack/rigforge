@@ -846,8 +846,10 @@ How a change flows:
    minutes old). Restarts are also limited to one per 60 seconds: a request inside that window gets
    `429` with `retry_after` seconds, so a replayed request cannot keep the miner restarting. A request
    that races an apply or upgrade past those checks is refused by the oneshot when the privileged
-   control lock is held, and polls as `rejected` with that reason; that refusal overwrites the shared
-   `GET /status` record. Poll `GET :8082/status?change_id=<id>` like any change: `applied` once the miner
+   control lock is held, and polls as `rejected` with that reason by `change_id`; the refusal never
+   overwrites the shared `GET /status` record of the run that holds the lock. The bearer carries no
+   nonce, so a captured request replayed after that 60-second window restarts the miner again;
+   keep the control port on the isolated mining LAN. Poll `GET :8082/status?change_id=<id>` like any change: `applied` once the miner
    reports a live hashrate, `failed` if it restarted but never went live, with empty `changed_keys` and `verb: "restart"`.
    `/apply` and `/upgrade` are unchanged and still accept every configured token. A control unit
    rendered before this guard cannot serve the route: it answers `403` until `rigforge.sh apply`

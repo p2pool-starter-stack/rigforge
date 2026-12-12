@@ -170,7 +170,7 @@ def _utcnow():
 PENDING_KEEP = 20  # matches _control_status's cap on kept per-change records in rigforge.sh
 
 
-def stage_pending(state_dir, cid):
+def stage_pending(state_dir, cid, extra=None):
     """Record an accepted apply as pending until its root consumer writes a terminal outcome.
 
     This DynamicUser-owned directory stays separate from root-owned changes/. Lost runs remain
@@ -180,7 +180,7 @@ def stage_pending(state_dir, cid):
     os.makedirs(pdir, exist_ok=True)
     if sum(e.name.startswith(".tmp-") for e in os.scandir(pdir)) >= PENDING_KEEP:
         raise OSError("pending marker temporary-file limit reached")
-    body = json.dumps({"status": "pending", "change_id": cid, "accepted_at": _utcnow()}).encode()
+    body = json.dumps(dict(extra or {}, status="pending", change_id=cid, accepted_at=_utcnow())).encode()
     tmp = os.path.join(pdir, ".tmp-" + cid)
     try:
         with open(tmp, "wb") as f:
@@ -322,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed("restart" if path == "/restart" else None):
             return
         if path == "/restart":
-            return self._send(*restart_response(STATE_DIR, stage_change))
+            return self._send(*restart_response(STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "restart"})))
         if path == "/apply":
             return self._handle_apply()
         if path == "/upgrade":

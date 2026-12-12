@@ -98,6 +98,12 @@ def restart_blocker(state_dir):
     try:
         for e in os.scandir(os.path.join(state_dir, "pending")):
             if e.name.endswith(".json") and not e.name.startswith(".") and time.time() - e.stat().st_mtime < APPLY_MARKER_TTL:
+                try:
+                    with open(e.path) as f:
+                        if json.load(f).get("verb") == "restart":
+                            continue
+                except (OSError, ValueError, AttributeError):
+                    pass
                 return "an apply is in flight"
     except OSError:
         pass
@@ -111,7 +117,7 @@ def restart_rate_limited(state_dir, now=None):
             last = float(f.read().strip())
     except (OSError, ValueError):
         return 0
-    wait = last + RESTART_MIN_INTERVAL - now
+    wait = min(last + RESTART_MIN_INTERVAL - now, RESTART_MIN_INTERVAL)
     return int(wait) + 1 if wait > 0 else 0
 
 
@@ -125,14 +131,16 @@ def update_in_flight(state_dir):
         return False
 
 
-def restart_response(state_dir, stage):
+def restart_response(state_dir, stage, mark=None):
     wait = restart_rate_limited(state_dir)
     if wait:
         return 429, "Too Many Requests", {"error": "restart rate limited; retry in %d seconds" % wait, "retry_after": wait}
+    warning = None
     try:
         cid = stage(os.path.join(state_dir, "spool"), b'{"restart":true}', prefix="restart")
     except OSError as e:
         cid = getattr(e, "cid", None)
+        warning = str(e)
         if cid is None and str(e) == "control queue is full":
             return 503, "Service Unavailable", {"error": "control queue is full; retry after pending work is processed"}
         if cid is None:
@@ -140,6 +148,11 @@ def restart_response(state_dir, stage):
     try:
         with open(os.path.join(state_dir, "restart-last"), "w") as f:
             f.write(repr(time.time()))
-    except OSError:
-        pass
-    return 202, "Accepted", {"status": "accepted", "change_id": cid, "note": "queued; poll GET /status?change_id=%s" % cid}
+        if mark:
+            mark(cid)
+    except OSError as e:
+        print("control restart bookkeeping failed: %s" % e, file=sys.stderr)
+    out = {"status": "accepted", "change_id": cid, "note": "queued; poll GET /status?change_id=%s" % cid}
+    if warning:
+        out.update(warning=warning, note="request is staged; do not retry now; poll GET /status?change_id=%s; if it remains unknown or pending, inspect the rig before resubmitting" % cid)
+    return 202, "Accepted", out

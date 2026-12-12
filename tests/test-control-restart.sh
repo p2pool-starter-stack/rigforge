@@ -51,11 +51,14 @@ assert_contains "restart: the failure says the miner did not come back live" "$s
 s="$(cr_run yes hardexit free)"
 assert_eq "restart: a hard exit still records a terminal outcome, not started" "$(st "$s")" "failed"
 assert_contains "restart: the lost run names itself" "$s" "the restart run ended before recording an outcome"
+assert_eq "restart: the lost run still carries the restart verb" "$(printf '%s' "$s" | jq -r .verb)" "restart"
 s="$(cr_run no ok free)"
 assert_eq "restart: nothing staged -> no status file and no restart" "$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "|0"
 if [ "$HAVE_FLOCK" = 1 ]; then
     s="$(cr_run yes ok held)"
-    assert_eq "restart: refused, not queued, while an apply or upgrade holds the control lock" "$(st "$s")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected|0"
-    assert_contains "restart: the refusal names the in-flight apply or upgrade" "$s" "an apply or upgrade holds the privileged control lock"
+    rj="$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)"
+    assert_eq "restart: refused, not queued, while an apply or upgrade holds the control lock" "$(st "$rj")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected|0"
+    assert_contains "restart: the refusal names the in-flight apply or upgrade" "$rj" "an apply or upgrade holds the privileged control lock"
+    assert_eq "restart: a refusal never overwrites the shared status of the run holding the lock" "$s" ""
     assert_eq "restart: the refused request is drained from the spool" "$(ls "$SANDBOX/cr-run/state/spool" | wc -l | tr -d ' ')" "0"
 fi
