@@ -14,8 +14,18 @@ bad() {
     FAIL=$((FAIL + 1))
     printf '  FAIL %s: %s\n' "$1" "$2"
 }
-assert_contains() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1" "[$2] missing [$3]" ;; esac; }
-assert_absent() { case "$2" in *"$3"*) bad "$1" "[$2] unexpectedly contains [$3]" ;; *) ok "$1" ;; esac; }
+assert_contains() {
+    case "$2" in
+    *"$3"*) ok "$1" ;;
+    *) bad "$1" "[$2] missing [$3]" ;;
+    esac
+}
+assert_absent() {
+    case "$2" in
+    *"$3"*) bad "$1" "[$2] unexpectedly contains [$3]" ;;
+    *) ok "$1" ;;
+    esac
+}
 assert_rc() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected rc $3, got $2"; fi; }
 
 mkdir -p "$T/fx/tests"
