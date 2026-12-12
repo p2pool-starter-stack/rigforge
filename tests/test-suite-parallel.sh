@@ -65,6 +65,7 @@ exit3) exit 3 ;;
 hang) echo $$ >"${HANGPID:-/dev/null}"; sleep 60 ;;
 silent) exit 0 ;;
 stray) mkdir "$TMPDIR/stray" ;;
+mask) grep "^SigBlk" /proc/self/status ;;
 bad) bad "beta bad" "injected" ;;
 ports) printf 'ports %s %s\n' "$RIGFORGE_SUITE_PORT_BASE" "$RIGFORGE_SUITE_PORT_SPAN" ;;
 esac
@@ -107,6 +108,11 @@ assert_absent "the main-only preamble assertion is not repeated" "$(plain | sed 
 drive_with ports
 assert_contains "worker 1 gets the first port range" "$(plain)" "ports 20000 10000"
 assert_contains "worker 2 gets a disjoint port range" "$(plain)" "ports 30000 10000"
+
+if [ -r /proc/self/status ]; then
+    drive_with mask
+    assert_contains "workers start with no blocked signals" "$(plain)" "SigBlk:	0000000000000000"
+fi
 
 drive_with stray
 assert_rc "stray suite temp files do not fail the suite" "$?" 0

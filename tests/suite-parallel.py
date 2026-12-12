@@ -133,6 +133,10 @@ def stop_all(procs):
         p["log"].close()
 
 
+def unblock_signals():
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, GUARDED)
+
+
 def on_signal(signum, _frame):
     raise SystemExit(128 + signum)
 
@@ -164,7 +168,7 @@ def start_and_wait(scripts, workdir, timeout, procs):
         env.pop("RIGFORGE_REVISION_KEY", None)
         log = open(os.path.join(wdir, "out"), "wb")
         signal.pthread_sigmask(signal.SIG_BLOCK, GUARDED)
-        proc = subprocess.Popen(["bash", path], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, start_new_session=True)
+        proc = subprocess.Popen(["bash", path], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, start_new_session=True, preexec_fn=unblock_signals)
         procs.append({"name": name, "slot": slot, "proc": proc, "log": log, "wdir": wdir, "tmp": tmp, "start": time.monotonic(), "timed_out": False, "seconds": None})
         signal.pthread_sigmask(signal.SIG_UNBLOCK, GUARDED)
     deadline = time.monotonic() + timeout
