@@ -836,6 +836,8 @@ How a change flows:
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the
    request's cooldown and its `pending` record, then stages a `restart-*.json` request and returns
    `202` with a `change_id`. If it cannot write either record it stages nothing and returns `500`.
+   A request refused with `500` or `503` after the cooldown was recorded still starts the 60-second
+   window.
    The root oneshot `rigforge-control-restart.service` (fired by `rigforge-control-restart.path`,
    installed whenever `control` is enabled, no further opt-in) runs it and waits for a live hashrate.
    Only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_RESTART` may call
@@ -863,7 +865,9 @@ How a change flows:
    The oneshot refuses with `rejected`, and never starts the miner, while the watchdog holds it
    stopped above `max_temp_c` (its thermal-hold marker is present) or the temperature already reads
    above `max_temp_c`. If the watchdog takes a thermal hold while the restart runs, the oneshot
-   stops the miner again and records `failed`. Poll `GET :8082/status?change_id=<id>` like any
+   stops the miner again and records `failed`; the watchdog starts it once the rig cools, as after
+   any thermal stop. A request the oneshot reaches more than ten minutes after the receiver accepted
+   it is refused as `rejected` (expired) and never restarts the miner. Poll `GET :8082/status?change_id=<id>` like any
    change: `pending` until the oneshot picks it up, `applied` once the miner reports a live
    hashrate, `failed` if it restarted but never went live, all with empty `changed_keys` and
    `verb: "restart"`. `/apply` and `/upgrade` are unchanged and still accept every configured
@@ -871,12 +875,13 @@ How a change flows:
    `/restart` with `403`. A checkout updated by hand (`git pull`) without `rigforge.sh apply` or
    `upgrade` serves the route but has no restart path unit yet: the staged request then waits in
    the spool and later requests get `409 a restart is already in flight` until `rigforge.sh apply`
-   installs the units, which then run it. A remote upgrade or its rollback that lands a release
-   without the restart verb disables and removes both restart units and drains any staged restart
-   as `rejected`. After a downgrade by hand to such a release, do the same yourself:
-   `sudo systemctl disable --now rigforge-control-restart.path`, remove
-   `rigforge-control-restart.path` and `.service` from the systemd unit directory, run
-   `sudo systemctl daemon-reload`, and delete `restart-*.json` from the control spool.
+   installs the units, which then run it, or refuse it as expired once it is over ten minutes old.
+   The restart units outlive a rollback or a downgrade to a release without the restart verb,
+   because that release does not know them. The restart oneshot checks the checkout it runs from:
+   when that release does not ship the restart unit, the oneshot disables
+   `rigforge-control-restart.path`, removes both restart units and reloads systemd instead of
+   running anything. A restart still staged then stays in the spool, unread, and is refused as
+   expired if a later upgrade reinstalls the units.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead

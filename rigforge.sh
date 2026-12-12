@@ -1411,8 +1411,8 @@ install_control() (
         envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
         <"$(_lib_dir)/systemd/rigforge-control-apply.service.template" | _unit_split_env | sudo tee "$asvc" >/dev/null || return 1
     sudo tee "$apath" <"$(_lib_dir)/systemd/rigforge-control-apply.path.template" >/dev/null || return 1
-    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" \
-        envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
+    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" \
+        envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' \
         <"$(_lib_dir)/systemd/rigforge-control-restart.service.template" | _unit_split_env | sudo tee "$rsvc" >/dev/null || return 1
     sudo tee "$rpath" <"$(_lib_dir)/systemd/rigforge-control-restart.path.template" >/dev/null || return 1
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
@@ -5970,7 +5970,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
         ;;
     msr-apply) msr_apply ;;
     control-apply) _with_control_lock control_apply ;;
-    control-upgrade) _with_control_lock control_upgrade && _control_restart_reconcile ;;
+    control-upgrade) _with_control_lock control_upgrade ;;
     control-restart) control_restart ;;
     status) svc_status ;;
     logs) svc_logs ;;

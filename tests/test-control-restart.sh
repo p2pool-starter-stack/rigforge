@@ -20,6 +20,8 @@ cr_run() {
     : >"$d/count"
     printf '{"pools":[{"url":"h:3333"}]}\n' >"$d/config.json"
     [ "$1" = yes ] && printf '{"restart":true}\n' >"$d/state/spool/restart-abc123def4567890.json"
+    mkdir -p "$d/state/pending"
+    printf '{"verb":"restart","status":"pending","change_id":"abc123def4567890","accepted_at":"%s"}\n' "$(date -u -d "@$(($(date +%s) - ${CR_AGE:-0}))" +%Y-%m-%dT%H:%M:%SZ)" >"$d/state/pending/abc123def4567890.json"
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -91,6 +93,8 @@ CR_PY=$(PATH="${PATH//"$STUBS":/}" command -v python3 || true)
 if [ -n "$CR_PY" ]; then
     CR_GUARD="$ROOT/util/control-guard.py" cr_run yes ok free >/dev/null
     assert_eq "restart: the receiver refuses a second restart during the claim-to-started handoff" "$(tail -n1 "$SANDBOX/cr-run/handoff")" "a restart is already in flight"
+else
+    echo "  SKIP: python3 not present (kcov container); the receiver handoff check runs in the other CI jobs"
 fi
 s="$(CR_KEEP=1 cr_run yes ok free)"
 assert_eq "restart: the root consumer enforces its own minimum interval, whatever the receiver admitted" "$(st "$s")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "throttled|0"
@@ -98,9 +102,12 @@ assert_contains "restart: the consumer throttle says why" "$s" "too soon since t
 s="$(CR_MAX=80 CR_TEMP=91.0 cr_run yes ok free)"
 assert_eq "restart: refused above max_temp_c before the watchdog has stopped the miner, never restarted" "$(st "$s")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected|0"
 assert_contains "restart: the temperature refusal names the reading" "$s" "temp 91.0°C is above max_temp_c=80°C"
+s="$(CR_AGE=3600 cr_run yes ok free)"
+assert_eq "restart: a request accepted more than ten minutes ago is refused as expired, never restarted" "$(st "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)")|$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected||0"
+assert_contains "restart: the expiry says why" "$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)" "expired after waiting more than 600 seconds"
 s="$(cr_run yes hold free)"
 assert_eq "restart: a thermal hold taken while the miner restarts stops it again and fails the restart" "$(st "$s")|$(grep -c 'systemctl stop xmrig' "$SANDBOX/cr-run/sudo" 2>/dev/null)" "failed|1"
-assert_contains "restart: the post-restart hold is named" "$s" "so it was stopped again"
+assert_contains "restart: the post-restart hold is named" "$s" "the watchdog took a thermal hold during the restart"
 s="$(cr_run yes badcfg free)"
 rj="$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)"
 assert_eq "restart: a config that does not parse still records a terminal outcome for the accepted id and drains the spool" "$(st "$rj")|$(st "$s")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')|$(ls "$SANDBOX/cr-run/state/spool" | wc -l | tr -d ' ')" "failed|failed|0|0"
@@ -108,31 +115,24 @@ s="$(CR_LOCK="$SANDBOX/cr-run/no-such-dir/lock" cr_run yes ok free)"
 rj="$(cat "$SANDBOX/cr-run/state/changes/abc123def4567890.json" 2>/dev/null)"
 assert_eq "restart: a lock that cannot be opened still records a terminal outcome for the accepted id, off the shared status" "$(st "$rj")|$s|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "failed||0"
 
-echo "== unit: _control_restart_reconcile — a pre-restart release keeps no restart watcher or intent (#874) =="
+echo "== unit: rigforge-control-restart.service — a release without the restart verb drops the restart units (#874) =="
 crr_run() {
-    local d="$SANDBOX/crr"
+    local d="$SANDBOX/crr" cmd
     rm -rf "$d"
-    mkdir -p "$d/lib/systemd" "$d/units" "$d/state/spool"
+    mkdir -p "$d/lib/systemd" "$d/units" "$d/bin"
     : >"$d/units/rigforge-control-restart.path"
     : >"$d/units/rigforge-control-restart.service"
-    printf '{"restart":true}\n' >"$d/state/spool/restart-0123456789abcdef.json"
+    printf '#!/bin/sh\necho "$*" >>"%s/systemctl"\n' "$d" >"$d/bin/systemctl"
+    printf '#!/bin/sh\necho "$*" >>"%s/ran"\n' "$d" >"$d/lib/rigforge.sh"
+    chmod +x "$d/bin/systemctl" "$d/lib/rigforge.sh"
     [ "$1" = new ] && : >"$d/lib/systemd/rigforge-control-restart.service.template"
+    cmd=$(sed -n 's/^ExecStart=//p' "$ROOT/systemd/rigforge-control-restart.service.template" | sed -e "s#\$SCRIPT_DIR#$d/lib#g" -e "s#\$SYSTEMD_DIR#$d/units#g" -e 's/\$\$/$/g')
     (
-        source "$SCRIPT"
-        SYSTEMD_DIR="$d/units"
-        RIGFORGE_CONTROL_STATE="$d/state"
-        _lib_dir() { printf '%s' "$d/lib"; }
-        sudo() {
-            echo "$*" >>"$d/sudo"
-            [ "$1" != rm ] || command "$@"
-        }
-        _control_restart_reconcile
+        PATH="$d/bin:$PATH"
+        eval "$cmd"
     ) >/dev/null 2>&1
 }
 crr_run old
-assert_eq "reconcile: after a rollback to a release without the restart verb, the watcher is disabled and both units removed" "$(grep -c 'disable.*--now rigforge-control-restart.path' "$SANDBOX/crr/sudo")|$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')" "1|0"
-assert_eq "reconcile: the outstanding restart intent is drained and polls as rejected" "$(ls "$SANDBOX/crr/state/spool" | wc -l | tr -d ' ')|$(jq -r '.status + "|" + .verb' "$SANDBOX/crr/state/changes/0123456789abcdef.json" 2>/dev/null)" "0|rejected|restart"
-assert_eq "reconcile: the drained intent never overwrites the shared status" "$([ -e "$SANDBOX/crr/state/status.json" ] && echo yes || echo no)" "no"
+assert_eq "unit: after a rollback to a release without the restart verb, the watcher is disabled, both units removed and nothing is run" "$(grep -c 'disable --now rigforge-control-restart.path' "$SANDBOX/crr/systemctl")|$(grep -c daemon-reload "$SANDBOX/crr/systemctl")|$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/crr/ran" ] && echo ran || echo idle)" "1|1|0|idle"
 crr_run new
-assert_eq "reconcile: a release that ships the restart verb keeps its units and intents" "$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')|$(ls "$SANDBOX/crr/state/spool" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/crr/sudo" ] && echo called || echo untouched)" "2|1|untouched"
-assert_eq "reconcile: control-upgrade runs it after every upgrade or rollback" "$(grep -c '^    control-upgrade) _with_control_lock control_upgrade && _control_restart_reconcile ;;$' "$SCRIPT")" "1"
+assert_eq "unit: a release that ships the restart verb runs control-restart and keeps its units" "$(cat "$SANDBOX/crr/ran" 2>/dev/null)|$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/crr/systemctl" ] && echo touched || echo untouched)" "control-restart|2|untouched"

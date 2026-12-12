@@ -70,7 +70,7 @@ _control_restart_hot() {
 
 control_restart() {
     [ "$OS_TYPE" != "Linux" ] && error "control-restart is driven by the rigforge-control-restart.path unit and is Linux-only."
-    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status refused cid staged hot ok=0 thr=0
+    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status refused cid staged hot pend acc ok=0 thr=0
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_VERB=restart
     status="$state/status.json" refused="$state/restart-refused.json"
@@ -80,6 +80,13 @@ control_restart() {
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$refused" "$cid" "" "the restart run ended before recording an outcome (aborted, killed, or the config did not parse); check the miner with status")
     trap _control_run_incomplete EXIT
+    pend="$state/pending/$cid.json"
+    if [ -f "$pend" ] && [ ! -L "$pend" ] && acc=$(timeout 5 jq -r '.accepted_at // empty' "$pend" 2>/dev/null) && acc=$(date -u -d "$acc" +%s 2>/dev/null) &&
+        [ $(($(date +%s) - acc)) -gt "${CONTROL_RESTART_MAX_AGE:-600}" ]; then
+        _control_status "$refused" rejected "$cid" "" "refused: the restart request expired after waiting more than ${CONTROL_RESTART_MAX_AGE:-600} seconds; nothing was restarted" ""
+        warn "control-restart: $cid refused — expired."
+        return 0
+    fi
     exec 8>"${RIGFORGE_CONTROL_LOCK:-/run/rigforge-control/consumer.lock}" || error "Could not open the privileged control lock."
     if ! flock -xn 8; then
         _control_status "$refused" rejected "$cid" "" "refused: an apply or upgrade holds the privileged control lock; nothing was restarted" ""
@@ -105,10 +112,10 @@ control_restart() {
     _control_status "$status" started "$cid" "" "" ""
     log "control-restart: $cid restarting $SERVICE_NAME..."
     svc_restart && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}" && ok=1
-    if _control_restart_hot; then
+    if [ -f "$WORKER_ROOT/watchdog.thermal-hold" ]; then
         sudo systemctl stop "$SERVICE_NAME" 2>/dev/null || true
-        _control_status "$status" failed "$cid" "" "the miner was restarted, but $hot, so it was stopped again" ""
-        warn "control-restart: $cid — $hot; the miner was stopped again."
+        _control_status "$status" failed "$cid" "" "the watchdog took a thermal hold during the restart, so the miner was stopped again" ""
+        warn "control-restart: $cid — the watchdog took a thermal hold during the restart; the miner was stopped again."
     elif [ "$ok" -eq 1 ]; then
         _control_status "$status" applied "$cid" "" "miner restarted and live" ""
         log "control-restart: $cid restarted."
@@ -116,21 +123,4 @@ control_restart() {
         _control_status "$status" failed "$cid" "" "the miner was restarted but did not report a live hashrate" ""
         warn "control-restart: $cid — the miner did not come back live."
     fi
-}
-
-_control_restart_reconcile() {
-    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" f cid
-    [ ! -f "$(_lib_dir)/systemd/rigforge-control-restart.service.template" ] || return 0
-    if [ -f "$SYSTEMD_DIR/rigforge-control-restart.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-restart.service" ]; then
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-restart.path 2>/dev/null || true
-        sudo rm -f "$SYSTEMD_DIR/rigforge-control-restart.path" "$SYSTEMD_DIR/rigforge-control-restart.service"
-        sudo systemctl daemon-reload 2>/dev/null || true
-    fi
-    for f in "$state/spool"/restart-*.json; do
-        [ -e "$f" ] || [ -L "$f" ] || continue
-        cid=${f##*/restart-}
-        rm -f -- "$f"
-        RIGFORGE_CONTROL_VERB=restart _control_status "$state/restart-refused.json" rejected "${cid%.json}" "" "refused: the installed RigForge release has no remote restart; nothing was restarted" ""
-    done
-    return 0
 }

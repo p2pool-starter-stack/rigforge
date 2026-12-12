@@ -8,5 +8,5 @@ Environment=RIGFORGE_APPLIANCE=0
 RuntimeDirectory=rigforge-control
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
-ExecStart=@LIB@/rigforge.sh control-restart
+ExecStart=/bin/sh -c 'if [ -f "$$0/systemd/rigforge-control-restart.service.template" ]; then exec "$$0/rigforge.sh" control-restart; fi; echo "rigforge-control-restart: the installed RigForge release has no remote restart; removing the restart units" >&2; systemctl disable --now rigforge-control-restart.path || systemctl stop rigforge-control-restart.path; rm -f "$$1/rigforge-control-restart.path" "$$1/rigforge-control-restart.service"; systemctl daemon-reload' @LIB@ @OUT@
 TimeoutStartSec=300
