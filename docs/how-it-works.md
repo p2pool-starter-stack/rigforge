@@ -250,7 +250,7 @@ These are why a reboot is needed on Linux:
   its first-line marker or is a symlink, and writes nothing when the entry already verifies. If the default
   entry still lacks the parameters, or the file cannot be written, setup warns that the reservation is not
   in effect and does not ask for a reboot. If `grub.cfg` is unreadable even through `sudo`, has no kernel entry, or
-  `GRUB_DEFAULT` selects an entry other than the first, setup warns that it could not verify and keeps the
+  `GRUB_DEFAULT`, in `/etc/default/grub` or a later `grub.d` drop-in, selects an entry other than the first, setup warns that it could not verify and keeps the
   reboot request.
 - MSR access. Loads the `msr` module and sets the hardware-prefetcher / cache model-specific
   registers XMRig recommends for the CPU. (Blocked by Secure Boot; see
