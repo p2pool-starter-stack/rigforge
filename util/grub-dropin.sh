@@ -27,7 +27,7 @@ _grub_cfg_default_tokens() {
             for (j = 1; j <= NF; j++) if ($j ~ /^(hugepagesz|hugepages|default_hugepagesz|msr\.allow_writes)=/) out = out (out == "" ? "" : " ") $j
             print "L:" out
             exit
-        }' "$1"
+        }'
 }
 
 _grub_dropin_body() {
@@ -61,7 +61,7 @@ grub_dropin_ensure() {
     if [ -z "$cfg" ]; then
         if [ "$GRUB_DEFAULT" = /etc/default/grub ]; then cfg=/boot/grub/grub.cfg; else cfg="${GRUB_DEFAULT%/*}/grub.cfg"; fi
     fi
-    if [ ! -r "$cfg" ]; then
+    if ! sudo test -r "$cfg"; then
         warn "Cannot read $cfg to verify the HugePages reservation; check the default entry holds: $tokens"
         return 2
     fi
@@ -69,7 +69,7 @@ grub_dropin_ensure() {
         warn "GRUB_DEFAULT in $GRUB_DEFAULT does not select the first menu entry; cannot verify the HugePages reservation. Check the booted entry holds: $tokens"
         return 2
     fi
-    entry=$(_grub_cfg_default_tokens "$cfg")
+    entry=$(sudo cat "$cfg" | _grub_cfg_default_tokens)
     if [ -z "$entry" ]; then
         warn "No kernel entry found in $cfg; cannot verify the HugePages reservation. Check it holds: $tokens"
         return 2
@@ -90,7 +90,7 @@ grub_dropin_ensure() {
         warn "'update-grub' failed after writing $file; the HugePages reservation is not in effect yet."
         return 1
     }
-    if [ "$(_grub_cfg_default_tokens "$cfg")" = "L:$tokens" ]; then
+    if [ "$(sudo cat "$cfg" | _grub_cfg_default_tokens)" = "L:$tokens" ]; then
         log "A GRUB drop-in overrode GRUB_CMDLINE_LINUX_DEFAULT; $file re-applies the HugePages parameters."
         return 0
     fi

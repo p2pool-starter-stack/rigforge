@@ -43,8 +43,17 @@ host_stubs() {
     }
     uname() { if [ "${1:-}" = -m ]; then echo x86_64; else command uname "$@"; fi; }
     sudo() {
-        case "$1" in cp | sed | update-grub | mkdir | tee | mv | rm) "$@" ;; modprobe) : ;; *) return 1 ;; esac
+        case "$1" in cp | sed | update-grub | mkdir | tee | mv | rm | test | cat) as_root "$@" ;; modprobe) : ;; *) return 1 ;; esac
     }
+}
+
+as_root() {
+    local rc
+    [ "${CFG_ROOT_ONLY:-0}" = 0 ] || [ ! -e "$GRUB_CFG" ] || chmod 600 "$GRUB_CFG"
+    "$@"
+    rc=$?
+    [ "${CFG_ROOT_ONLY:-0}" = 0 ] || [ ! -e "$GRUB_CFG" ] || chmod 000 "$GRUB_CFG"
+    return "$rc"
 }
 
 edit() {
@@ -111,6 +120,17 @@ GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT console=ttyS0"'; do
     edit
     check "a repeat run leaves the drop-in unchanged" "$(cmp "$TMP/dropin.1" "$TMP/grub.d/99-rigforge.cfg" && echo same)" same
     check "a repeat run does not duplicate tokens" "$(grep -o 'msr.allow_writes=on' "$TMP/grub.cfg" | wc -l | tr -d ' ')" 1
+
+    if [ "$(id -u)" != 0 ]; then
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+        rm -f "$TMP/grub.d/99-rigforge.cfg"
+        printf 'menuentry x {\n\tlinux /vmlinuz ro console=ttyS0\n}\n' >"$TMP/grub.cfg"
+        chmod 000 "$TMP/grub.cfg"
+        CFG_ROOT_ONLY=1 edit
+        chmod 600 "$TMP/grub.cfg"
+        check "a root-only grub.cfg is verified through sudo" "$(grep -c 'Cannot read' "$TMP/out")" 0
+        check "a root-only grub.cfg still gets the RigForge drop-in" "$(grep -c 'console=ttyS0 default_hugepagesz=2M hugepages=[0-9]* msr.allow_writes=on$' "$TMP/grub.cfg")" 1
+    fi
 
     ensure() {
         (
