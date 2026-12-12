@@ -180,7 +180,7 @@ def stage_pending(state_dir, cid, extra=None):
     os.makedirs(pdir, exist_ok=True)
     if sum(e.name.startswith(".tmp-") for e in os.scandir(pdir)) >= PENDING_KEEP:
         raise OSError("pending marker temporary-file limit reached")
-    body = json.dumps(dict(extra or {}, status="pending", change_id=cid, accepted_at=_utcnow())).encode()
+    body = json.dumps({**(extra or {}), "status": "pending", "change_id": cid, "accepted_at": _utcnow()}).encode()
     tmp = os.path.join(pdir, ".tmp-" + cid)
     try:
         with open(tmp, "wb") as f:
