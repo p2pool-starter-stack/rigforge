@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-wait_for() { # <deadline_s> <interval_s> <command...>
+wait_for() {
     local deadline="$1" interval="$2" started=$SECONDS left
     shift 2
     while :; do
@@ -12,7 +12,7 @@ wait_for() { # <deadline_s> <interval_s> <command...>
 }
 _port_listening() { ss -Htln 2>/dev/null | grep -q ":$1 "; }
 _port_closed() { ! _port_listening "$1"; }
-_http_code_is() { # <code> <curl args...>
+_http_code_is() {
     local want="$1" got
     shift
     got=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$@" 2>/dev/null || true)
