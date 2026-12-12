@@ -849,11 +849,18 @@ How a change flows:
    control lock is held, and polls as `rejected` with that reason by `change_id`; the refusal never
    overwrites the shared `GET /status` record of the run that holds the lock. The bearer carries no
    nonce, so a captured request replayed after that 60-second window restarts the miner again;
-   keep the control port on the isolated mining LAN. Poll `GET :8082/status?change_id=<id>` like any change: `applied` once the miner
-   reports a live hashrate, `failed` if it restarted but never went live, with empty `changed_keys` and `verb: "restart"`.
-   `/apply` and `/upgrade` are unchanged and still accept every configured token. A control unit
-   rendered before this guard cannot serve the route: it answers `403` until `rigforge.sh apply`
-   re-renders the unit and installs the restart units.
+   keep the control port on the isolated mining LAN. While the watchdog holds the miner stopped above
+   `max_temp_c` (its thermal-hold marker is present), the oneshot refuses with `rejected` and never
+   starts the miner, as a remote `apply` leaves a held miner stopped. A `started` restart record older
+   than ten minutes (a run killed before it could record an outcome, e.g. by a power loss) no longer
+   counts as in flight. Poll `GET :8082/status?change_id=<id>` like any change: `pending` until the
+   oneshot picks it up, `applied` once the miner reports a live hashrate, `failed` if it restarted but
+   never went live, all with empty `changed_keys` and `verb: "restart"`. `/apply` and `/upgrade` are
+   unchanged and still accept every configured token. A control unit rendered before #699 does not
+   load `control-guard.py` and answers `/restart` with `403`. A checkout updated by hand (`git pull`)
+   without `rigforge.sh apply` or `upgrade` serves the route but has no restart path unit yet: the
+   staged request then waits in the spool and later requests get `409 a restart is already in
+   flight` until `rigforge.sh apply` installs the units, which then run it.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead

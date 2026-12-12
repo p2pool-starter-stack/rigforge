@@ -31,6 +31,12 @@ cr_run() {
             return 0
         }
         _wait_miner_live() { [ "$mode" != down ]; }
+        parse_config() {
+            WORKER_ROOT="$d/worker"
+            SERVICE_NAME=xmrig
+        }
+        mkdir -p "$d/worker"
+        [ "${CR_HOLD:-}" = 1 ] && : >"$d/worker/watchdog.thermal-hold"
         if [ "$lockm" = held ]; then
             exec 7>"$d/lock"
             flock -x 7
@@ -62,3 +68,7 @@ if [ "$HAVE_FLOCK" = 1 ]; then
     assert_eq "restart: a refusal never overwrites the shared status of the run holding the lock" "$s" ""
     assert_eq "restart: the refused request is drained from the spool" "$(ls "$SANDBOX/cr-run/state/spool" | wc -l | tr -d ' ')" "0"
 fi
+s="$(CR_HOLD=1 cr_run yes ok free)"
+assert_eq "restart: refused while the watchdog holds the miner stopped above max_temp_c, never restarted" "$(st "$s")|$(wc -l <"$SANDBOX/cr-run/count" | tr -d ' ')" "rejected|0"
+assert_contains "restart: the thermal refusal names the hold" "$s" "the watchdog is holding the miner stopped above max_temp_c"
+assert_eq "restart: the thermal refusal drains the spool" "$(ls "$SANDBOX/cr-run/state/spool" | wc -l | tr -d ' ')" "0"

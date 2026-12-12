@@ -61,7 +61,7 @@ control_restart() {
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_VERB=restart
     status="$state/status.json"
-    _control_spool_claim "$state/spool" restart "$status" "" "could not secure staged restart (processing directory, move, or symlink)"
+    _control_spool_claim "$state/spool" restart "$state/restart-refused.json" "" "could not secure staged restart (processing directory, move, or symlink)"
     [ -n "$staged" ] || return 0
     rm -f "$staged"
     exec 8>"${RIGFORGE_CONTROL_LOCK:-/run/rigforge-control/consumer.lock}" || error "Could not open the privileged control lock."
@@ -73,6 +73,11 @@ control_restart() {
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "" "the restart run ended before recording an outcome (aborted or killed); check the miner with status")
     trap _control_run_incomplete EXIT
+    if [ -f "$WORKER_ROOT/watchdog.thermal-hold" ]; then
+        _control_status "$status" rejected "$cid" "" "refused: the watchdog is holding the miner stopped above max_temp_c; nothing was restarted" ""
+        warn "control-restart: $cid refused — thermal hold."
+        return 0
+    fi
     _control_status "$status" started "$cid" "" "" ""
     log "control-restart: $cid restarting $SERVICE_NAME..."
     if svc_restart && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}"; then

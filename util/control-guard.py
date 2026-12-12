@@ -12,6 +12,7 @@ UPDATE_TOKENS = set()
 RESTART_TOKENS = set()
 RESTART_MIN_INTERVAL = 60
 APPLY_MARKER_TTL = 600
+RESTART_STARTED_TTL = 600
 
 
 def _key(source):
@@ -125,8 +126,12 @@ def update_in_flight(state_dir):
     try:
         if any(n.startswith("upgrade-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
             return True
-        with open(os.path.join(state_dir, "status.json")) as f:
-            return json.load(f).get("status") == "started"
+        path = os.path.join(state_dir, "status.json")
+        with open(path) as f:
+            st = json.load(f)
+        if st.get("verb") == "restart" and time.time() - os.stat(path).st_mtime >= RESTART_STARTED_TTL:
+            return False
+        return st.get("status") == "started"
     except (OSError, ValueError, AttributeError):
         return False
 

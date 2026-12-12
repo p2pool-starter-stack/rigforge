@@ -113,6 +113,15 @@ with tempfile.TemporaryDirectory() as d:
         json.dump({"status": "started", "verb": "restart"}, open(os.path.join(state, "status.json"), "w"))
         code, body = call("/restart", MASTER)
         assert code == 409 and body["error"] == "a restart is already in flight", (code, body)
+        old = time.time() - 3600
+        os.utime(os.path.join(state, "status.json"), (old, old))
+        code, body = call("/restart", MASTER)
+        assert code == 202, ("a stale started restart record must not block forever", code, body)
+        reset()
+        json.dump({"status": "started"}, open(os.path.join(state, "status.json"), "w"))
+        os.utime(os.path.join(state, "status.json"), (old, old))
+        code, body = call("/restart", MASTER)
+        assert code == 409 and body["error"] == "an upgrade is in flight", (code, body)
         json.dump({"status": "applied"}, open(os.path.join(state, "status.json"), "w"))
         assert call("/restart", MASTER)[0] == 202
         reset()
