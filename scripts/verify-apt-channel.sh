@@ -177,8 +177,9 @@ rerender_units() {
     if grep -q 'ExecStart=/usr/lib/rigforge/rigforge.sh unit' /etc/systemd/system/xmrig.service; then
         die "package-upgrade did not re-render xmrig.service: $(tail -n 25 "$log")"
     fi
-    grep -q '/usr/lib/rigforge/' /etc/systemd/system/xmrig.service || die 'the re-rendered xmrig.service does not run the packaged code'
-    ok "package-upgrade to $want ran, cleared the pending marker and re-rendered xmrig.service from the packaged code"
+    grep -q "^ExecStart=$root/xmrig/build/xmrig --config=" /etc/systemd/system/xmrig.service ||
+        die "the re-rendered xmrig.service does not run the worker under $root: $(grep -E '^(ExecStart|Environment)' /etc/systemd/system/xmrig.service)"
+    ok "package-upgrade to $want ran, cleared the pending marker and re-rendered xmrig.service for the worker under $root"
 }
 
 lifecycle() {
