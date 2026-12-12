@@ -57,6 +57,7 @@ header or suite call is missing from it, and `test-suite-profile.sh` covers
 | **Unit + black-box suite** | [`run.sh`](run.sh) + [`test-contract-credentials.sh`](test-contract-credentials.sh) | Any host (macOS/Linux), no Docker; credential regression needs Python 3. **In CI.** | Config parsing, the XMRig-config generation matrix (every CPU/OS profile, simulated via PATH stubs), GRUB/HugePages math, the command surface, tune search, doctor: everything that doesn't need a real `/etc` or real hardware. The bulk of coverage. | `make test` (lint + suite) or `make test-suite` |
 | **Linux container e2e** | [`e2e/linux.sh`](e2e/linux.sh) → [`e2e/in-container.sh`](e2e/in-container.sh) | Disposable Ubuntu container, **needs Docker**. **In CI.** | The genuine Linux deploy path against a real (throwaway) `/etc` with real GNU tools (`sed -i`, `tee`, `envsubst`) + idempotency on re-run. Only the heavy/privileged bits (compile, package install, `systemctl`/`mount`) are stubbed. A second pass re-runs the container with `RIGFORGE_APPLIANCE=1` (#348) and proves the appliance contracts on that real `/etc`: units land in `/run/systemd/system`, no package installs, no fstab/limits.conf/logrotate writes, every enable carries `--runtime`. A third script, [`e2e/isolation.sh`](e2e/isolation.sh) (#668), puts the rig on a Docker `--internal` network whose only reachable peer is a SOCKS5 proxy fronting a stand-in GitHub (a TLS git smart-HTTP server plus the releases API). With `tor_socks5` set it runs `upgrade --check`, `setup`, a local `upgrade` with an XMRig pin change and the `control-upgrade` oneshot in its own empty environment, and proves from the proxy's log that every connection named a hostname. It also proves the block is real (a direct connection and a keyless `upgrade --check` fail), that an unreachable proxy fails closed without reaching the upstream, and that the live build survives the failed upgrade. | `make test-e2e` |
 | **Native macOS e2e** | [`e2e/macos.sh`](e2e/macos.sh) | A real Mac, **manual, local only. Not in CI** (macOS is best effort). | The macOS deploy path with genuine BSD tools the Linux CI can only stub: BSD `sed`, the macOS config profile, `mac_*` process control (real `nohup` + PID file), the launchd login agent, `backup`/`restore`. | `make test-e2e-macos` |
+| **Docs-replay guest battery** | [`docs_replay.py`](docs_replay.py) + [`e2e-docs-guest.sh`](e2e-docs-guest.sh) | Transient Ubuntu 24.04 KVM guest on the bench's `rigforge`/`tier4-kvm` lane, **In CI via bench-ci**; by hand with `virsh`. | The install-to-uninstall battery on a fresh host: the documented install verbatim with a dry run that changes nothing, reboot-persistent autostart, accepted shares at donation zero on a throwaway endpoint, allowlist enforcement from a second source (refused, then accepted), one applied and one reverted control change, the remote-upgrade chain on real git onto the exact candidate commit, backup/restore, the uninstall revert across a reboot, and appliance mode with runtime-only units. Real hashrate, tuning, MSR read-back, RAPL and thermal checks stay with `e2e-real.sh`. | `make e2e-docs-replay` |
 | **Coverage gate** | [`coverage.sh`](coverage.sh) | kcov in **Docker**. **In CI.** | Line coverage of `rigforge.sh` and its shell helpers by running `run.sh` under kcov; enforces the committed floor ([`coverage-floor.txt`](coverage-floor.txt)) plus a patch-coverage gate (diff-cover) on changed lines. | `make coverage` |
 | **Package upgrade** | [`test-package-upgrade.sh`](test-package-upgrade.sh) | Any host, no Docker. **In CI** (`make test-suite`). | [`../packaging/debian/postinst`](../packaging/debian/postinst) creates the state dir, reloads systemd and prints the first-run step on a first install, and queues only on a greater version with a config, never failing dpkg; `prerm` stops and disables only the units the package rendered, on remove only and `postrm` accepts every dpkg action and on purge deletes config, state, control state, every rendered unit, timer and path, the firewall rules and logrotate rule, and keeps an `xmrig.service` the package did not render; `package-upgrade` re-renders units and clears the marker on success, and on failure keeps it, records it for status/doctor and does not restart. | `bash tests/test-package-upgrade.sh` |
 | **Debian package build** | [`test-build-deb.sh`](test-build-deb.sh) | Linux with `dpkg-deb`, no Docker. **In CI** (`make test-suite`). | [`../scripts/build-deb.sh`](../scripts/build-deb.sh) builds a byte-reproducible `.deb` from the release bundle with the marker where `util/package-mode.sh` reads it, the `packaging/debian` maintainer scripts and upgrade unit, the full `Depends`, and no apt keyring. | `bash tests/test-build-deb.sh` |
@@ -166,13 +167,17 @@ snapshots remain on disk when cleanup cannot prove the original config bytes and
 
 ### Documentation replay on a disposable VM
 
-`make e2e-docs-replay` is the VM job entry point for the documented installation and
-uninstall lifecycle. Run it on a Linux KVM controller with Python 3 and `virsh` access to
-the local system libvirt instance. The job requires these environment variables:
+`make e2e-docs-replay` is the VM job entry point for the install-to-uninstall
+battery: the documented install, reboot-persistent autostart, allowlist enforcement
+from a second source, one applied and one reverted control change, the remote-upgrade
+chain onto the exact candidate commit, backup/restore, the uninstall revert and
+appliance mode. It runs as the `rigforge`/`tier4-kvm` bench-ci job, and it can also be
+driven by hand on a Linux KVM controller with Python 3 and `virsh` access to the
+local system libvirt instance. The job requires these environment variables:
 
 | Variable | Required value |
 |---|---|
-| `E2E_DOCS_DISPOSABLE` | `1`, acknowledging that setup, uninstall and two reboots will mutate the guest. |
+| `E2E_DOCS_DISPOSABLE` | `1`, acknowledging that setup, uninstall, the appliance re-setup and two reboots will mutate the guest. |
 | `E2E_DOCS_VM_UUID` | UUID of a running, transient, disposable Ubuntu cloud VM with AVX2 exposed. Persistent domains are refused. |
 | `E2E_DOCS_CONFIG` | Path to the prepared configuration for this run, kept outside the checkout. |
 
@@ -188,25 +193,77 @@ do not supply a wallet, production endpoint or credential. Leave `ACCESS_TOKEN`
 and control disabled and use the default worker location. Only `pools`, `DONATION`,
 `api_allow_from`, `HOME_DIR` and optional `threads` are accepted; pool objects accept
 only `url`, `user` and `pass`. The guest must be able
-to download the documented release and its build dependencies.
+to download the documented release and its build dependencies, and the candidate
+commit must already be pushed, because the forward-upgrade leg fetches it from the
+documented clone's origin.
 
 The driver extracts the marked Bash blocks from the README and walkthrough,
 checks their quick-start commands agree, and executes them unchanged through the
 guest agent. It inserts the prepared config before the documented dry run and
-setup. This deliberately tests the release pinned by the documentation; it does
-not silently replace that release with the candidate branch. Marker and command
+setup. The battery installs the release pinned by the documentation first — the
+documented install itself is never swapped for the candidate — then moves the
+guest's checkout to the exact candidate commit with `git fetch`, `git checkout`
+and `rigforge.sh upgrade`, and runs the remaining legs there. Marker and command
 agreement lint runs in `tests/run.sh` without Python. The host-driver regression
 and guest-check negative controls run under `make test-suite`.
 
 The job snapshots the system changes before dry run, checks autostart after a new
 boot ID, donation zero, the configured pool as the only miner peer, increasing
-accepted shares with no rejects, and a refused base-API write. After uninstall and
-a second new boot ID it checks units, processes, listeners, pool sockets, the nft
-table, 2 MiB HugePages and GRUB restoration. A stopped or unreachable guest after
-reboot is a platform failure (exit 2), never an autostart failure. Other failed
-assertions exit 1. The controller emits only fixed progress messages; raw guest
-output stays out of public evidence. Always discard the fixture after success,
-failure or timeout; the driver never deletes a caller-owned VM.
+accepted shares with no rejects, and a refused base-API write. From a second source
+in a temporary netns the API must be refused while the nft drop counter rises, and
+after `api_allow_from` is replaced with that source (the product grammar is one
+address or CIDR) and applied, only it and loopback may reach the API — the source
+gets HTTP 200 while loopback keeps working through the always-present `iifname lo`
+rule; the allowlist is then restored. The control
+path applies one change and reverts another, with the generated config and the
+running miner following both. The remote-upgrade chain runs a noop leg and a
+forged-tag leg that must roll back leaving the checkout, VERSION and throttle stamp
+intact, and the forward leg upgrades to the candidate commit and re-proves mining.
+A backup, a deliberate config edit and a restore must return the pre-backup config
+digest. After uninstall and a second new boot ID it checks units, processes,
+listeners, pool sockets, the nft table, 2 MiB HugePages and GRUB restoration. A
+fresh `RIGFORGE_APPLIANCE=1` setup on the same stock guest must prove appliance
+mode: runtime-only units only, GRUB, fstab, limits, modules and the kernel command
+line byte-identical to the fresh baseline, hugetlbfs mounted at runtime and mining
+at donation zero. A stopped or unreachable guest after reboot is a platform failure
+(exit 2), never an autostart failure. Other failed assertions exit 1. The
+controller emits only fixed progress messages; raw guest output stays out of public
+evidence. A failed guest step adds only the last seven lines starting `e2e-docs-guest:`
+the verifier printed (its assertion messages, or the line of a failing command),
+cut to 200 characters each with everything but letters, digits, spaces and
+`._:'()/=,-` replaced by `?`, so a red row names the failing assertion without
+exposing any other guest output or passing markup through. When xmrig is not
+active within the wait (after the reboot or after the upgrade), the verifier first
+prints the unit's `ActiveState`, `SubState`, `Result`, `ExecMainCode`, `ExecMainStatus`
+and `NRestarts` (values of 1 to 32 characters from `[A-Za-z0-9_-]`, otherwise `?`;
+`unavailable` when systemd cannot be read) and, for the unit's journal of the boot, the
+line count, up to three distinct `status=N/WORD` exit tokens with their counts (`st=`) and
+per-class counts (`mem`, `sig`, `conn`, `cfg`, `huge`, `msr`, `exit`, `perm`, `bind`,
+`nofile`, `rx`, `err`, `fail`), then a second line of network and progress counts (`dns`, `tmo`,
+`route`, `auth`, `tls`, and xmrig's `use pool`, `new job` and `accepted` markers; the journal is read
+with `-a` and terminal colour codes stripped) and, once the live config is known, the base API's
+connection `uptime`, `failures` and classified `error_log` counts (`refused`, `tmo`, `unreach`,
+`dns`, `tls`, `auth`, `closed`), and the first and the last four xmrig log lines (`log head`, `log tail`) reduced to a fixed vocabulary of
+xmrig's own words (every other token becomes `_`, each line cut to 36 characters), so no address, user
+or value can appear, never journal or error-log text. When xmrig has no established pool peer, the same
+state line ends with `pool=tcp-ok`, `tcp-timeout`, `tcp-refused` or `tcp-none`, the result of a
+3-second TCP connect from the guest to the resolved pool address, which is never printed. When RigForge units remain after the uninstall reboot, up to three
+`remaining unit` lines give each unit's name (only `xmrig*` and `rigforge-*` names, else `?`), its
+two state words and its unit-file path, never a description, and up to three `remaining path`
+lines give the type (`ff` file, `lN` dangling symlink, ...) and path of matching entries under
+`/etc/systemd/system` and `/run/systemd/system`. The generated GRUB config cannot be compared with the pre-setup file once `update-grub` has regenerated
+it (the image's baked config and the regenerated one differ in root device spelling and entries),
+so uninstall is checked for byte-identical `/etc/default/grub` and drop-ins, no
+managed kernel flag in the generated config or the live command line, and the appliance leg compares against
+the post-uninstall snapshot. When a managed flag remains in the generated GRUB config, a `grub config diff` line gives the removed and added line counts and the number of
+lines carrying a managed flag (`flagged=`; the counts and the next lines compare against the pre-setup file, so regeneration noise can fill them),
+and up to four `grub config line` shapes (kernel-parameter names, `root=LABEL`, `root=UUID` and the like, every
+other word `_`), never values or menu titles. After the setup reboot the installed check also requires the GRUB defaults, the generated
+GRUB config and the booted command line to carry the HugePages reservation, and 2 MiB pages to be reserved; a failure prints
+the `GRUB_CMDLINE_LINUX_DEFAULT` parameter shape, the GRUB drop-in file names, the flagged-line count, the reserved page count and
+the live command-line shape (kernel-parameter names only). Always discard the
+fixture after success, failure or timeout; the driver
+never deletes a caller-owned VM.
 
 The existing worker-to-stack `network` phase also makes a bounded request from a
 temporary network namespace, bracketed by successful requests from the allowed

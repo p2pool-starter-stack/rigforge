@@ -5251,8 +5251,9 @@ printf 'loop\nmsr\n' >"$UN/etc/modules"
 cat >"$UN/config.json" <<EOF
 { "HOME_DIR": "$UN/home", "miner_user": "$ME", "pools": [{"url": "poolbox.lan:3333"}] }
 EOF
+mkdir -p "$UN/strict-bin" && install -m 755 "$ROOT/tests/strict-systemctl.sh" "$UN/strict-bin/systemctl"
 un_run() {
-    (cd "$UN" && PATH="$STUBS:$PATH" \
+    (cd "$UN" && PATH="$UN/strict-bin:$STUBS:$PATH" \
         SYSTEMD_DIR="$UN/etc/systemd/system" LOGROTATE_DIR="$UN/etc/logrotate.d" \
         FSTAB="$UN/etc/fstab" LIMITS_CONF="$UN/etc/security/limits.conf" \
         MODULES_LOAD_DIR="$UN/etc/modules-load.d" MODULES_FILE="$UN/etc/modules" \
@@ -5277,10 +5278,8 @@ assert_eq "worker build/logs removed" "$([ -d "$UN/home/worker" ] && echo y || e
 for _u in $UN_OPT_UNITS; do
     assert_eq "$_u removed" "$([ -f "$UN/etc/systemd/system/$_u" ] && echo y || echo n)" "n"
 done
-# The worse regression the issue calls out: a broken control removal branch would leave the
-# token-authed writable server running after "uninstall". Assert uninstall actually reached systemctl
-# for the control units, not just that the unit files are gone.
-assert_contains "uninstall disables+stops the control server unit (#273)" "$(cat "$UN/calls.log" 2>/dev/null)" "[systemctl] disable --now rigforge-control.service rigforge-control-apply.path"
+for _u in rigforge-api.service rigforge-api-refresh.timer rigforge-control.service rigforge-control-apply.path rigforge-autotune.timer rigforge-watchdog.timer xmrig; do assert_contains "uninstall disables $_u even when a sibling unit has no file (#273)" "$(cat "$UN/calls.log" 2>/dev/null)" "[disabled] $_u"; done
+for _u in rigforge-api.service rigforge-api-refresh.timer rigforge-control.service rigforge-control-apply.path rigforge-autotune.timer rigforge-watchdog.timer; do assert_contains "uninstall stops $_u with --now (#273)" "$(cat "$UN/calls.log" 2>/dev/null)" "[stopped] $_u"; done
 assert_eq "fstab hugepage lines gone" "$(grep -c 'hugetlbfs' "$UN/etc/fstab")" "0"
 assert_contains "fstab unrelated line kept" "$(cat "$UN/etc/fstab")" "proc /proc proc"
 assert_eq "the mining user's memlock lines gone, a wildcard line left alone (#825)" "$(grep 'memlock unlimited' "$UN/etc/security/limits.conf")" "* soft memlock unlimited"
