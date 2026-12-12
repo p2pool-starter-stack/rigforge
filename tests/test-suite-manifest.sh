@@ -15,15 +15,8 @@ manifest() { python3 -I "$TOOL" "$@"; }
     sed -n '/^ok() {/,/^}/p;/^bad() {/,/^}/p' "$ROOT/tests/run.sh"
     cat <<'LIB'
 section() { printf '== %s ==\n' "$1"; }
-finish() {
-    printf 'rigforge tests: \033[1;32m%d passed\033[0m, ' "$PASS"
-    if [ "$FAIL" -gt 0 ]; then
-        printf '\033[1;31m%d failed\033[0m\n' "$FAIL"
-        exit 1
-    fi
-    printf '0 failed\n'
-}
 LIB
+    awk '/^printf .rigforge tests:/ {s=1} s' "$ROOT/tests/run.sh" | sed '1i finish() {' | sed '$a }'
 } >"$WORK/lib.sh"
 [ "$(grep -c '^ok()\|^bad()' "$WORK/lib.sh")" = 2 ] || fail "run.sh no longer defines ok and bad as the manifest reader expects"
 
@@ -157,6 +150,20 @@ group_b_extra() {
     group_b_once
     ok "an extra assertion"
 }
+printf '# rigforge-suite-manifest 1\npass\tx\nbroken\nend\t4\n' >"$WORK/malformed.m"
+expect_refusal "a malformed manifest row is named, not a traceback" "isolated: manifest has a malformed row" \
+    manifest compare "$WORK/serial.m" "$WORK/malformed.m"
+group_b_dup() {
+    section "unit: parse_config"
+    ok "pool url used verbatim"
+    ok "pool url used verbatim"
+    echo "  SKIP: python3 not present (kcov container)"
+    echo "  SKIP: python3 not present (kcov container)"
+}
+run_manifest "$WORK/child-bdup.m" group_b_dup
+manifest merge "$WORK/child-a.m" "$WORK/child-bdup.m" "$WORK/child-c.m" >"$WORK/dupskip.m"
+expect_refusal "a duplicated skip fails" "skip differs without an allowed reason: python3 not present .kcov container. (1 -> 2)" \
+    manifest compare "$WORK/serial.m" "$WORK/dupskip.m"
 run_manifest "$WORK/child-b1.m" group_b_once
 run_manifest "$WORK/child-b3.m" group_b_extra
 manifest merge "$WORK/child-a.m" "$WORK/child-b1.m" "$WORK/child-c.m" >"$WORK/count.m"
@@ -178,8 +185,10 @@ expect_refusal "a dropped skip fails without an allowance" "skip differs without
 manifest compare "$WORK/serial.m" "$WORK/noskip.m" --allow-skip '^python3 not present' >/dev/null 2>&1 || fail "an allowed skip difference was refused"
 printf 'PASS: a skip difference passes only under an explicit allowance\n'
 
-EXTRA='echo "  SKIP:"' run_manifest "$WORK/x.m" group_c && fail "a SKIP without a reason was accepted"
-grep -q 'SKIP line without a reason' "$WORK/stderr" 2>/dev/null || true
+rc=0
+EXTRA='echo "  SKIP:"' run_manifest "$WORK/x.m" group_c || rc=$?
+[ "$rc" = 1 ] || fail "a SKIP without a reason exited $rc"
+grep -q 'SKIP line without a reason' "$WORK/stderr" || fail "the reasonless SKIP was not named"
 printf 'PASS: a SKIP line without a reason is refused\n'
 
 printf '<classes><class name="a" filename="rigforge.sh"/><class name="b" filename="util/randomx.sh"/></classes>\n' >"$WORK/cobertura-a.xml"

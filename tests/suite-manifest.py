@@ -110,6 +110,8 @@ def load(path, label):
     if not body or not body[-1].startswith("end\t"):
         raise ManifestError("%s: manifest is truncated (no end row)" % label)
     rows = [tuple(line.split("\t", 1)) for line in body]
+    if any(len(row) != 2 for row in rows):
+        raise ManifestError("%s: manifest has a malformed row" % label)
     try:
         declared = int(rows[-1][1])
     except ValueError:
@@ -124,13 +126,16 @@ def settle(rows, label):
     for need in ("exit", "summary", "count"):
         if need not in table:
             raise ManifestError("%s: the child died before its summary (no %s row, exit %s)" % (label, need, table.get("exit", "unknown")))
-    passed, failed = (int(x) for x in table["count"].split("\t"))
+    try:
+        passed, failed = (int(x) for x in table["count"].split("\t"))
+        sum_pass, sum_fail = (int(x) for x in table["summary"].split("\t"))
+    except ValueError:
+        raise ManifestError("%s: manifest has a malformed count or summary row" % label)
     if failed:
         names = [text for kind, text in rows if kind == "fail"]
         raise ManifestError("%s: %d failed assertion(s): %s" % (label, failed, "; ".join(names[:5])))
     if table["exit"] != "0":
         raise ManifestError("%s: the child exited %s" % (label, table["exit"]))
-    sum_pass, sum_fail = (int(x) for x in table["summary"].split("\t"))
     if sum_fail or sum_pass != passed:
         raise ManifestError("%s: the summary says %d passed, %d failed but the rows hold %d passed" % (label, sum_pass, sum_fail, passed))
     return rows
@@ -193,9 +198,12 @@ def compare(path_a, path_b, allow_skips=()):
     skips_a = sequence(rows_a, ("skip",))
     skips_b = sequence(rows_b, ("skip",))
     if skips_a != skips_b:
-        for _, reason in sorted(set(skips_a) ^ set(skips_b)):
-            if not any(re.search(pattern, reason) for pattern in allow_skips):
-                problems.append("skip differs without an allowed reason: %s" % reason)
+        left, right = tally(skips_a), tally(skips_b)
+        for row in sorted(set(left) | set(right)):
+            if left.get(row, 0) != right.get(row, 0) and not any(re.search(pattern, row[1]) for pattern in allow_skips):
+                problems.append("skip differs without an allowed reason: %s (%d -> %d)" % (row[1], left.get(row, 0), right.get(row, 0)))
+        if not problems and sorted(skips_a) == sorted(skips_b):
+            problems.append("skips reordered")
     return problems
 
 
