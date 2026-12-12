@@ -11,6 +11,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SANDBOX_LINE = 'SANDBOX="$(mktemp -d)"'
 ROOT_LINE = 'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"'
 HEADER = re.compile(r'^echo "== (.*) =="\s*$')
 SUMMARY = re.compile(r"^rigforge tests: (?:\x1b\[[0-9;]*m)?(\d+) passed(?:\x1b\[[0-9;]*m)?, (?:\x1b\[[0-9;]*m)?(\d+) failed", re.M)
@@ -30,10 +31,10 @@ def read_groups(path):
             if not line:
                 continue
             fields = line.split("\t")
-            if len(fields) != 4 or fields[1] not in ("only", "section") or not fields[0] or not fields[2]:
+            if len(fields) != 4 or fields[1] not in ("only", "section", "shared") or not fields[0] or not fields[2]:
                 raise GroupError("%s:%d: expected worker, only|section, start, end" % (path, number))
-            if fields[1] == "only" and not fields[3]:
-                raise GroupError("%s:%d: an only row needs an end line" % (path, number))
+            if fields[1] != "section" and not fields[3]:
+                raise GroupError("%s:%d: an only or shared row needs an end line" % (path, number))
             rows.append(tuple(fields))
     return rows
 
@@ -66,10 +67,11 @@ def claim_ranges(lines, rows):
             if not tail:
                 raise GroupError("end anchor %r not found after %r" % (end, start))
             last = tail[0]
-            owner = worker
+            owner = "*" if kind == "shared" else worker
         claims.append((first, last, owner))
     claims.sort()
-    for before, after in zip(claims, claims[1:]):
+    exclusive = [c for c in claims if c[2] != "*"]
+    for before, after in zip(exclusive, exclusive[1:]):
         if after[0] <= before[1]:
             raise GroupError("group ranges overlap at line %d" % (after[0] + 1))
     return claims
@@ -78,7 +80,7 @@ def claim_ranges(lines, rows):
 def worker_names(rows):
     names = ["main"]
     for worker, _, _, _ in rows:
-        if worker not in names:
+        if worker not in names and worker != "all":
             names.append(worker)
     return names
 
@@ -87,16 +89,19 @@ def build_worker(lines, claims, name, slot_root):
     root_hits = [i for i, line in enumerate(lines) if line == ROOT_LINE]
     if len(root_hits) != 1:
         raise GroupError("ROOT anchor matched %d lines, expected exactly 1" % len(root_hits))
+    sandbox_hits = [i for i, line in enumerate(lines) if line == SANDBOX_LINE]
+    if len(sandbox_hits) != 1:
+        raise GroupError("SANDBOX anchor matched %d lines, expected exactly 1" % len(sandbox_hits))
     headers = [i for i, line in enumerate(lines) if HEADER.match(line)]
     complete = lines.index("SUITE_COMPLETE=1")
     skip = set()
     if name != "main":
         skip.update(range(headers[0], complete))
         for first, last, owner in claims:
-            if owner == name:
+            if owner in (name, "*"):
                 skip.difference_update(range(first, last + 1))
     for first, last, owner in claims:
-        if owner != name:
+        if owner not in (name, "*"):
             skip.update(range(first, last + 1))
     out = []
     for i, line in enumerate(lines):
@@ -104,6 +109,8 @@ def build_worker(lines, claims, name, slot_root):
             continue
         if i == root_hits[0]:
             line = "ROOT=%s" % shlex.quote(slot_root)
+        elif i == sandbox_hits[0]:
+            line = 'SANDBOX="$(mktemp -d "${TMPDIR:?}/sandbox.XXXXXX")"'
         out.append(line)
     return "\n".join(out) + "\n"
 
@@ -184,7 +191,9 @@ def judge(procs, timeout):
                 problems.append("%s exited 0 although its summary reports %d failed" % (label, p["failed"]))
             passed += p["passed"]
             failed += p["failed"]
-        leaked = sorted(os.listdir(p["tmp"]))
+        entries = sorted(os.listdir(p["tmp"]))
+        leaked = [e for e in entries if e.startswith("sandbox.")]
+        p["other"] = len(entries) - len(leaked)
         if leaked:
             problems.append("%s leaked its sandbox: %s" % (label, " ".join(leaked)))
     return problems, passed, failed
@@ -260,6 +269,8 @@ def main(argv):
         for p in procs:
             detail = "%d passed, %d failed" % (p["passed"], p["failed"]) if "passed" in p else "no summary"
             sys.stdout.write("suite-parallel: worker %d (%s): %s in %.1fs\n" % (p["slot"], p["name"], detail, p["seconds"]))
+            if p.get("other"):
+                sys.stdout.write("suite-parallel: worker %d (%s) left %d temporary entries of its suites behind\n" % (p["slot"], p["name"], p["other"]))
         sys.stdout.write("suite-parallel: wall %.1fs\n" % (time.monotonic() - started))
         if problems:
             for problem in problems:

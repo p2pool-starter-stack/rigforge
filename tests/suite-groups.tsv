@@ -1,4 +1,11 @@
 main	only	command -v python3 >/dev/null 2>&1 && { python3 "$ROOT/tests/test-thread-profile.py"	done
 main	only	assert_rc "privileged consumers reject unsafe processing	)" "0"
 main	only	assert_rc "appliance pool policy rejects edits	)" "0"
-heavy	section	black-box: appliance mode (pithead#797 R1)	
+heavy	only	echo "== black-box: appliance mode (pithead#797 R1) =="	assert_absent "appliance + missing jq never installs (#797)"
+all	shared	main_steps="$(sed -n	main_steps="$(sed -n
+all	shared	HOST_OS="$(uname -s)"	}
+all	shared	E2E_OUT=""	}
+all	shared	WDR="$(mktemp -d "$SANDBOX/wdr.XXXXXX")"	WDR="$(mktemp -d "$SANDBOX/wdr.XXXXXX")"
+all	shared	wd_calls() { grep -c	wd_calls() { grep -c
+all	shared	ST="$(mktemp -d "$SANDBOX/status.XXXXXX")"	EOF
+all	shared	run_status() { # <curl-mode: ok|fail>	}

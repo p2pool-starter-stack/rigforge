@@ -42,16 +42,19 @@ SHARED=defined
 ok "preamble assertion"
 echo "== alpha =="
 ok "alpha sees $SHARED"
+ALPHA_VAR=set
 [ "${FAULT:-}" != main-kill ] || kill -9 $$
 [ "${FAULT:-}" != ports ] || printf 'ports %s %s\n' "$RIGFORGE_SUITE_PORT_BASE" "$RIGFORGE_SUITE_PORT_SPAN"
 echo "== beta =="
 ok "beta one"
+ok "beta sees ${ALPHA_VAR:-unset}"
 ok "beta two"
 case "${FAULT:-}" in
 kill) kill -9 $$ ;;
 exit3) exit 3 ;;
 hang) sleep 60 ;;
 silent) exit 0 ;;
+stray) mkdir "$TMPDIR/stray" ;;
 bad) bad "beta bad" "injected" ;;
 ports) printf 'ports %s %s\n' "$RIGFORGE_SUITE_PORT_BASE" "$RIGFORGE_SUITE_PORT_SPAN" ;;
 esac
@@ -65,7 +68,7 @@ if [ "$FAIL" -gt 0 ]; then
 fi
 printf '0 failed\n'
 FX
-printf 'main\tonly\tok "preamble assertion"\tok "preamble assertion"\nsecond\tsection\tbeta\t\n' >"$T/fx/groups.tsv"
+printf 'main\tonly\tok "preamble assertion"\tok "preamble assertion"\nsecond\tsection\tbeta\t\nall\tshared\tALPHA_VAR=set\tALPHA_VAR=set\n' >"$T/fx/groups.tsv"
 
 drive() { python3 -I "$DRIVER" --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/groups.tsv" --root "$T/fx" "$@" >"$T/out" 2>"$T/err"; }
 drive_with() {
@@ -81,18 +84,23 @@ plain() { sed 's/\x1b\[[0-9;]*m//g' "$T/out"; }
 
 drive
 assert_rc "two workers pass on the fixture suite" "$?" 0
-assert_contains "aggregate counts every assertion exactly once" "$(plain)" "rigforge tests: 5 passed, 0 failed"
+assert_contains "aggregate counts every assertion exactly once" "$(plain)" "rigforge tests: 6 passed, 0 failed"
 assert_eq_count=$(plain | grep -c '^rigforge tests:')
 assert_rc "exactly one summary line is printed" "$assert_eq_count" 1
 assert_contains "the second worker ran its own section" "$(plain)" "beta two"
+assert_contains "a shared line gives the second worker the first worker's setup" "$(plain)" "beta sees set"
 assert_contains "per-worker timing is printed for main" "$(plain)" "suite-parallel: worker 1 (main): 3 passed, 0 failed in"
-assert_contains "per-worker timing is printed for the second worker" "$(plain)" "suite-parallel: worker 2 (second): 2 passed, 0 failed in"
+assert_contains "per-worker timing is printed for the second worker" "$(plain)" "suite-parallel: worker 2 (second): 3 passed, 0 failed in"
 assert_contains "wall time is printed" "$(plain)" "suite-parallel: wall "
 assert_absent "the main-only preamble assertion is not repeated" "$(plain | sed -n '/worker 2 (second) ==/,$p')" "preamble assertion"
 
 drive_with ports
 assert_contains "worker 1 gets the first port range" "$(plain)" "ports 20000 10000"
 assert_contains "worker 2 gets a disjoint port range" "$(plain)" "ports 30000 10000"
+
+drive_with stray
+assert_rc "stray suite temp files do not fail the suite" "$?" 0
+assert_contains "stray temp files are reported" "$(plain)" "left 1 temporary entries of its suites behind"
 
 drive_with kill
 assert_rc "a worker killed before its summary fails the suite" "$?" 1
@@ -122,7 +130,7 @@ assert_contains "the leaking worker is named" "$(cat "$T/err")" "leaked its sand
 
 drive_with bad
 assert_rc "an assertion failure in a worker fails the suite" "$?" 1
-assert_contains "the failure count is aggregated" "$(plain)" "rigforge tests: 5 passed, 1 failed"
+assert_contains "the failure count is aggregated" "$(plain)" "rigforge tests: 6 passed, 1 failed"
 
 printf 'main\tonly\tno such anchor line\tdone\n' >"$T/fx/bad-groups.tsv"
 python3 -I "$DRIVER" --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/bad-groups.tsv" --root "$T/fx" >"$T/out" 2>"$T/err"
