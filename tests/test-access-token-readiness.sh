@@ -8,6 +8,7 @@ trap 'rm -rf "$TASK_TMP"' EXIT
 source "$ROOT/tests/e2e-pithead-tokens.sh"
 source "$ROOT/tests/e2e-pithead-control.sh"
 source "$ROOT/tests/e2e-hammer.sh"
+source "$ROOT/tests/e2e-wait.sh"
 for fn in _restore_xmrig _cleanup snapshot_config set_cfg; do
     eval "$(sed -n "/^$fn()/,/^}/p" "$ROOT/tests/e2e-pithead.sh")"
 done
@@ -197,3 +198,24 @@ rc=0
 check "$rc" 1 'deadline tick refuses an unlimited curl timeout'
 grep -Eq 'elapsed_s=30 transport_rc=0 http_code=000 active=1' "$TASK_TMP/deadline.log"
 printf 'PASS: deadline tick before curl\n'
+
+SECONDS=0
+probes=0
+ready_on_third() {
+    probes=$((probes + 1))
+    [ "$probes" -ge 3 ]
+}
+wait_for 30 1 ready_on_third
+check "$probes|$SECONDS" "3|2" 'wait_for returns at the first success without a fixed settle'
+SECONDS=0
+probes=0
+slow_never() {
+    probes=$((probes + 1))
+    SECONDS=$((SECONDS + 4)); return 1
+}
+rc=0
+wait_for 10 3 slow_never || rc=$?
+check "$rc" 1 'wait_for fails when the deadline passes'
+[ "$SECONDS" -le 13 ] || check "$SECONDS" 13 'probe transport time counts toward the deadline'
+check "$probes" 2 'wait_for stops after the elapsed deadline, not a sleep tally'
+printf 'PASS: wait_for elapsed deadline\n'

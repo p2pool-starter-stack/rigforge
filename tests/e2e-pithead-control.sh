@@ -53,12 +53,13 @@ phase_control() {
         _control_startup_diagnostics
         bad "POST /apply returned HTTP '$code' (expected 202)"
     fi
+    waited=0 started=$SECONDS
     while [ "$waited" -lt 300 ]; do
         body=$(_control_curl "$tok" -fsS --max-time 5 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null || true)
         st=$(printf '%s' "$body" | jq -r '.status // empty' 2>/dev/null || true)
         case "$st" in applied | rejected | rolled_back | failed) break ;; esac
         sleep 5
-        waited=$((waited + 5))
+        waited=$((SECONDS - started))
     done
     [ "$st" = applied ] &&
         ok "DONATION $cur -> $new reached 'applied' within ${waited}s (#344/#509)" ||
@@ -124,12 +125,13 @@ tor_donation_refusal() (
     else
         bad "remote DONATION 0 was not accepted while tor_socks5 is set (HTTP $code)"
     fi
+    waited=0 started=$SECONDS
     while [ "$waited" -lt 300 ]; do
         st=$(_control_curl "$tok" -fsS --max-time 5 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null |
             jq -r '.status // empty' 2>/dev/null || true)
         case "$st" in applied | rejected | rolled_back | failed) break ;; esac
         sleep 5
-        waited=$((waited + 5))
+        waited=$((SECONDS - started))
     done
     [ "$st" = applied ] && [ "$(jq -r '.DONATION' "$CFG")" = 0 ] ||
         bad "remote DONATION 0 did not reach 'applied' while tor_socks5 is set (last status: ${st:-unreachable})"

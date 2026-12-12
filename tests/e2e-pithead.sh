@@ -12,6 +12,7 @@ set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RIGFORGE="$HERE/rigforge.sh"
 CFG="$HERE/config.json"
+source "$HERE/tests/e2e-wait.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-control.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-tokens.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-allowlist.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-xmrig.sh" # phase_control (#509), phase_access_tokens (#516), phase_api_allowlist (#617)
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-control-replay.sh" && source "$HERE/tests/e2e-summary-diagnostics.sh" && source "$HERE/tests/e2e-doctor-json.sh" && source "$HERE/tests/e2e-worker-proof.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-hammer.sh" && source "$HERE/tests/e2e-thread-profile.sh"
 # bench-ci-fixture: pithead-control control-replay-thermal control-replay-pools
@@ -211,7 +212,7 @@ phase_connect() {
 phase_worker_api() {
     phase "worker-api — the :8080 contract (open read-only by default; Bearer when ACCESS_TOKEN set)"
     set_cfg '.control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = ""' # #514: the rig may arrive with control (+ control_upgrade) and its token already on from pithead's own tests; leaving control_upgrade enabled while control clears trips control_upgrade's OWN fail-closed guard
-    sleep 3                                                                              # give the restarted miner a beat to bind
+    wait_for 30 1 _http_code_is 200 http://127.0.0.1:8080/2/summary || true
     local body code
     body=$(curl -fsS --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
     if [ -n "$body" ] && printf '%s' "$body" | jq -e '.hashrate' >/dev/null 2>&1; then
@@ -233,7 +234,7 @@ phase_worker_api() {
     fi
     # Custom-token pairing (worker half of pithead#171): unauthed read fails, matching Bearer works.
     set_cfg '.ACCESS_TOKEN = "tok-114"'
-    sleep 3 # give the restarted miner a beat to bind
+    wait_for 30 1 _http_code_is 401 http://127.0.0.1:8080/2/summary || true
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
     if [ "$code" = 401 ]; then
         ok "custom token: unauthed read -> 401"
@@ -346,10 +347,10 @@ phase_network() {
         bad "no established xmrig connections found to inspect"
     fi
     set_cfg '.control = "enabled" | .ACCESS_TOKEN = "tok-507" | .api_allow_from = "127.0.0.1/32"'
-    sleep 3
+    wait_for 30 1 _port_listening 8081 || true
     ss -Htln 2>/dev/null | grep -q ':8081 ' && ok ":8081 listening from control alone, api never set (#507)" || bad ":8081 not listening though control implies api (#507)"
     set_cfg '.api = "enabled"'
-    sleep 3
+    wait_for 30 1 _port_listening 8081 || true
     if phase_api_allowlist; then ok "API allowlist rejects a second source while mining"; else bad "API allowlist live probe failed"; fi
     if ss -Htln 2>/dev/null | grep -q ':8081 '; then
         ok ":8081 listening while api enabled"
@@ -404,7 +405,7 @@ phase_network() {
     *) ok "leak sweep: pools[].pass never appears in any response" ;;
     esac
     set_cfg '.api = "disabled" | .control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = "" | .pools[0].pass = "x"'
-    sleep 3
+    wait_for 30 1 _port_closed 8081 || true
     if ss -Htln 2>/dev/null | grep -q ':8081 '; then
         bad ":8081 still listening after api disabled"
     else

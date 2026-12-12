@@ -319,3 +319,7 @@ that opt-in submission IDs reach both release perf records. These run in `make t
 The real stress window and temperature behavior still require a reserved hardware run.
 Stub tests cannot prove physical stability, thermal sensor accuracy or upstream submission service
 availability. Record that hardware proof before merging a self-test control change.
+
+## Waiting for readiness in the live scripts
+
+`tests/e2e-wait.sh` holds `wait_for <deadline_s> <interval_s> <command...>`. The live scripts (`e2e-real.sh`, `e2e-pithead*.sh`) use it after a config apply to wait for the observed witness (a listening port, or the exact HTTP status the new posture must return) instead of a fixed `sleep`. The deadline is elapsed wall time, so probe transport time counts against it, and a witness that never appears falls through to the existing assertion, which fails. Observation windows (profiler/replay streams, freshness bounds, natural timer refresh, API sample counts and intervals, performance tolerances) are unchanged. `tests/test-access-token-readiness.sh` covers the helper on a virtual clock.

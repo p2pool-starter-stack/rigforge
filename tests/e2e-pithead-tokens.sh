@@ -65,12 +65,13 @@ phase_access_tokens() {
     rm -f "$resp"
     [ "$code" = 202 ] && [ -n "$cid" ] && ok "a non-master ACCESS_TOKENS entry authenticates :8082's POST /apply (#516, change_id=$cid)" ||
         bad ":8082 POST /apply with the bench entry returned HTTP '$code' (expected 202)"
+    waited=0 started=$SECONDS
     while [ "$waited" -lt 300 ]; do
         body=$(_control_curl "$bench" -fsS --max-time 5 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null || true)
         st=$(printf '%s' "$body" | jq -r '.status // empty' 2>/dev/null || true)
         case "$st" in applied | rejected | rolled_back | failed) break ;; esac
         sleep 5
-        waited=$((waited + 5))
+        waited=$((SECONDS - started))
     done
     [ "$st" = applied ] && ok "DONATION $cur -> $new reached 'applied' via the bench entry within ${waited}s (#516)" ||
         bad "bench-entry DONATION change $cid did not reach 'applied' within 300s (last status: ${st:-unreachable})"
