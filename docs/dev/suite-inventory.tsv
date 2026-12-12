@@ -237,6 +237,7 @@ section	unit: control writable-keys drift guard — bash vs python (#236)	run.sh
 section	black-box: the control server (#236)	run.sh	black-box: the control server (#236)	75	-
 chained	tests/test-control-revocation.sh	run.sh	black-box: the control server (#236)	-	1
 chained	tests/test-control-spool-cap.py	run.sh	black-box: the control server (#236)	-	-
+chained	tests/test-control-update-scope.py	run.sh	black-box: the control server (#236)	-	-
 section	unit: e2e-real perf record gate (#214/#267)	run.sh	unit: e2e-real perf record gate (#214/#267)	14	-
 section	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	5	-
 sourced	tests/test-e2e-apt-prereqs.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	10	-
@@ -264,6 +265,7 @@ make	tests/test-xmrig-bump.sh	Makefile	test-suite	-	1
 make	tests/test-osv-file-issue.sh	Makefile	test-suite	-	5
 make	tests/test-file-security-issue.sh	Makefile	test-suite	-	3
 make	tests/test-workflow-contract.sh	Makefile	test-suite	-	2
+make	tests/test-stock-home-report.sh	Makefile	test-suite	-	12
 make	tests/test-docs-replay.py	Makefile	test-suite	-	18
 make	tests/test-api-allowlist-probe.sh	Makefile	test-suite	-	-
 make	tests/test-e2e-docs-guest.sh	Makefile	test-suite	-	22

@@ -7694,7 +7694,7 @@ assert_eq "commit: watchdog invalid 0 rejected — not a silent disable (#257)" 
 # the SAME safety verdict on every input — the "behavioural drift test" the control-server comment cites.
 if command -v python3 >/dev/null 2>&1; then
     recv_verdict() { # <json> -> reject|allow, from the Python receiver's unsafe_reasons()
-        python3 -c 'import sys,types,json; s=open(sys.argv[2]).read().split("if __name__")[0]; m=types.ModuleType("cs"); exec(s, m.__dict__); print("reject" if m.unsafe_reasons(json.loads(sys.argv[1])) else "allow")' "$1" "$ROOT/util/control-server.py"
+        python3 -c 'import sys,types,json; s=open(sys.argv[2]).read().split("if __name__")[0]; m=types.ModuleType("cs"); m.__file__=sys.argv[2]; exec(s, m.__dict__); print("reject" if m.unsafe_reasons(json.loads(sys.argv[1])) else "allow")' "$1" "$ROOT/util/control-server.py"
     }
     for scase in '{"watchdog":"disabled"}' '{"watchdog":false}' '{"watchdog":"off"}' '{"max_temp_c":999}' '{"max_temp_c":null}' '{"max_temp_c":39}' '{"max_temp_c":40.5}' '{"max_temp_c":99999999999999999999}' '{"watchdog":"enabled"}' '{"max_temp_c":80}' '{"DONATION":2}'; do
         rv="$(recv_verdict "$scase")"
@@ -8858,6 +8858,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 else
     python3 -m py_compile "$ROOT/util/control-server.py" && ok "control-server.py compiles" || bad "control-server.py does not compile" ""
     python3 "$ROOT/tests/test-control-spool-cap.py" "$ROOT/util/control-server.py" && ok "control spool stays capped under concurrent apply+upgrade staging (#478)" || bad "control spool cap failed under concurrent staging (#478)" ""
+    python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && ok "control update scope, failed-auth rate limit and single-flight guard (#699)" || bad "control update groundwork failed (#699)" ""
     CSRV="$(mktemp -d "$SANDBOX/csrv.XXXXXX")"
     mkdir -p "$CSRV/state"
     CTOK="tok-ctl1"

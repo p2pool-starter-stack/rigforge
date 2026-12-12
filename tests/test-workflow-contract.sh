@@ -248,6 +248,9 @@ for want in \
     grep -qxF "        $want" "$CI" || fail "ci.yml gate weakened: '$want' is no longer the exact step command"
 done
 
+grep -qxF '. "$ROOT/tests/stock-home-report.sh"' tests/test-stock-home.sh || fail "test-stock-home.sh no longer sources the failure report that the fixture test covers"
+grep -qxF '	bash tests/test-stock-home-report.sh' Makefile || fail "Makefile test-suite no longer runs the stock-home report fixture"
+
 for want in \
     'FILE_BUDGET_REQUIRE_BASE: "1"' \
     '          echo "${ACTIONLINT_SHA256}  ${tarball}" | sha256sum -c -' \
