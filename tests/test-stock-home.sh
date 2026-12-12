@@ -20,16 +20,7 @@ setup_attempted=0
 run_cli() {
     env HOME="$home_dir" bash -c 'cd "$1" && shift && sudo -n ./rigforge.sh "$@"' bash "$checkout" "$@"
 }
-report_failure() {
-    printf 'stock-home failure: stage=%s line=%s setup_rc=%s apply_rc=%s http_code=%s\n' "$stage" "$1" "$setup_rc" "$apply_rc" "$http_code" >&2
-    for diagnostic_log in setup.log apply.log failed-apply.log recovered-apply.log control-enable.log control-disable.log journal.log cleanup.log; do
-        for marker in 'Permission denied' 'command not found' 'rigforge aborted' 'Failed to' 'does not exist' 'Could not resolve' 'Unable to locate package' 'CMake Error' 'fatal:'; do
-            if grep -Fq "$marker" "$TEST_DIR/$diagnostic_log" 2>/dev/null; then printf '%s diagnostic: %s\n' "$diagnostic_log" "$marker" >&2; fi
-        done
-    done
-    systemctl show rigforge-api.service -p ActiveState -p SubState -p Result -p ExecMainStatus >&2 || true
-}
-trap 'report_failure "$LINENO"' ERR
+. "$ROOT/tests/stock-home-report.sh"
 cleanup() {
     local result=$?
     trap - EXIT
@@ -81,7 +72,7 @@ if [ "$expect" = broken ]; then
     stage=historical-setup-failure
     [ "$http_code" = 000 ]
     ! systemctl is-active --quiet rigforge-api.service
-    sudo journalctl -u rigforge-api.service --no-pager | tee "$TEST_DIR/journal.log" >/dev/null
+    capture_journal
     grep -q 'Permission denied' "$TEST_DIR/journal.log"
     grep -q 'api-server.py' "$TEST_DIR/journal.log"
     printf 'stock-home setup historical RED: real setup completed but the sister entrypoint was denied and port 8081 unavailable\n'

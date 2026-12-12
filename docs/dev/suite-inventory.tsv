@@ -265,6 +265,7 @@ make	tests/test-xmrig-bump.sh	Makefile	test-suite	-	1
 make	tests/test-osv-file-issue.sh	Makefile	test-suite	-	5
 make	tests/test-file-security-issue.sh	Makefile	test-suite	-	3
 make	tests/test-workflow-contract.sh	Makefile	test-suite	-	2
+make	tests/test-stock-home-report.sh	Makefile	test-suite	-	12
 make	tests/test-docs-replay.py	Makefile	test-suite	-	18
 make	tests/test-api-allowlist-probe.sh	Makefile	test-suite	-	-
 make	tests/test-e2e-docs-guest.sh	Makefile	test-suite	-	22
