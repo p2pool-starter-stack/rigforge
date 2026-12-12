@@ -120,9 +120,9 @@ cmd_local() {
     [[ $# -eq 3 ]] || usage
     local tag=$1 sums=$2 tarball=$3
     [[ -f $tarball ]] || die "no such tarball: $tarball"
+    bash "$HERE/build-homebrew-formula.sh" "$tag" "$sums" "$SCRATCH/formula.rb" "$tarball"
     load_brew
     ARMED=1
-    bash "$HERE/build-homebrew-formula.sh" "$tag" "$sums" "$SCRATCH/formula.rb" "$tarball"
     local abs
     abs=$(cd "$(dirname "$tarball")" && pwd)/$(basename "$tarball")
     sed -i.bak "s|^  url \".*\"\$|  url \"file://$abs\"|" "$SCRATCH/formula.rb"

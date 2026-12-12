@@ -123,7 +123,11 @@ seed_state() {
 }
 
 remove_and_purge() {
-    UNITS_SEEDED=$(package_units | tr ' ' '\n' | grep -vx rigforge-upgrade.service | tr '\n' ' ')
+    if [[ -d /run/systemd/system ]]; then
+        UNITS_SEEDED=$(package_units | tr ' ' '\n' | grep -vx rigforge-upgrade.service | tr '\n' ' ')
+    else
+        UNITS_SEEDED=$(package_units)
+    fi
     apt_quiet remove rigforge >/dev/null
     [[ ! -e /usr/bin/rigforge && ! -e /usr/lib/rigforge ]] || die 'remove left the code installed'
     [[ -f /var/lib/rigforge/config.json ]] || die 'remove deleted /var/lib/rigforge/config.json'
@@ -269,6 +273,7 @@ cmd_real() {
     [[ ${3:-} == --tor ]] && tor=1
     [[ -z ${3:-} || $tor -eq 1 ]] || usage
     [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "tag must be a stable vX.Y.Z version: $tag"
+    [[ -f $fpr_file ]] || die "no such fingerprint file: $fpr_file"
     local want=${tag#v}
     ARMED=1
     if [[ $tor -eq 1 ]]; then

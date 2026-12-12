@@ -55,7 +55,9 @@ done
 PATH="$T/bin:$PATH" bash "$APT" >/dev/null 2>&1 || true
 PATH="$T/bin:$PATH" bash "$APT" local "$T/missing.deb" >/dev/null 2>&1 || true
 PATH="$T/bin:$PATH" bash "$APT" real 1.2.3 "$T/fp" >/dev/null 2>&1 || true
+PATH="$T/bin:$PATH" bash "$APT" real v1.2.3 "$T/no-such-fingerprint" --tor >/dev/null 2>&1 || true
 PATH="$T/bin:$PATH" bash "$BREW" >/dev/null 2>&1 || true
+PATH="$T/bin:$PATH" bash "$BREW" local v1.2 "$T/SHA256SUMS" "$T/fp" >/dev/null 2>&1 || true
 PATH="$T/bin:$PATH" bash "$BREW" local v1.2.3 "$T/SHA256SUMS" "$T/missing.tar.gz" >/dev/null 2>&1 || true
 [ ! -s "$T/host-calls" ] || fail "an argument error touched the host: $(cat "$T/host-calls")"
 printf 'PASS: argument errors leave sudo and brew untouched\n'
