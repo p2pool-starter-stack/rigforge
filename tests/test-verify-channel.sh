@@ -192,6 +192,18 @@ assert "steps.revert.outcome" in str(issue["env"]), issue["env"]
 PY
 printf 'PASS: the failure issue is opened even when the revert step fails\n'
 
+mkdir -p "$T/prev-none" "$T/prev-ok" "$T/prev-bad"
+printf 'x  rigforge-v1.0.0.tar.gz\n' >"$T/prev-none/SHA256SUMS"
+out=$(bash "$APT" previous-deb "$T/prev-none") || fail "a previous release with SHA256SUMS but no .deb aborted instead of skipping"
+[ -z "$out" ] || fail "a previous release without a .deb yielded a path: $out"
+printf 'deb-bytes\n' >"$T/prev-ok/rigforge_1.0.0_all.deb"
+(cd "$T/prev-ok" && sha256sum rigforge_1.0.0_all.deb >SHA256SUMS)
+[ "$(bash "$APT" previous-deb "$T/prev-ok")" = "$T/prev-ok/rigforge_1.0.0_all.deb" ] || fail "a verified previous .deb was not selected"
+printf 'deb-bytes\n' >"$T/prev-bad/rigforge_1.0.0_all.deb"
+printf '%s  rigforge_1.0.0_all.deb\n' "$(printf 'z%.0s' {1..64})" >"$T/prev-bad/SHA256SUMS"
+bash "$APT" previous-deb "$T/prev-bad" >/dev/null 2>&1 && fail "a previous .deb that disagrees with its SHA256SUMS was accepted"
+printf 'PASS: the previous release is skipped without a .deb, selected when verified and refused when its checksum disagrees\n'
+
 pub=$(grep -n 'Publish the GitHub Release' "$REL" | head -1 | cut -d: -f1)
 for need in 'verify-apt-channel.sh local' 'verify-brew-channel.sh local'; do
     at=$(grep -n "$need" "$REL" | head -1 | cut -d: -f1)

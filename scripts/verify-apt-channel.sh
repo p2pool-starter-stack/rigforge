@@ -26,7 +26,7 @@ die() {
 ok() { printf 'ok: %s\n' "$1"; }
 
 usage() {
-    printf 'usage:\n  %s local <deb> [<previous-deb>]\n  %s selftest\n  %s doctor-assert <doctor-json-file> [ok|warn]\n  %s key-check <key-file> <fingerprint-file>\n  %s real <tag> <committed-fingerprint-file> [--tor]\n' "$PROG" "$PROG" "$PROG" "$PROG" "$PROG" >&2
+    printf 'usage:\n  %s local <deb> [<previous-deb>]\n  %s selftest\n  %s doctor-assert <doctor-json-file> [ok|warn]\n  %s key-check <key-file> <fingerprint-file>\n  %s previous-deb <dir>\n  %s real <tag> <committed-fingerprint-file> [--tor]\n' "$PROG" "$PROG" "$PROG" "$PROG" "$PROG" "$PROG" >&2
     printf 'selftest builds two consecutive packages from this checkout and runs local on them.\n' >&2
     printf 'local installs the .deb from an unsigned file:// feed and runs the lifecycle.\nreal adds the published feed and key, asserts the key fingerprint equals the committed one,\nupgrades from the previous published release and runs the lifecycle; --tor repeats it with\ndirect egress for root and apt blocked and only a local SOCKS5 proxy reachable.\n' >&2
     exit 2
@@ -248,6 +248,17 @@ cmd_selftest() {
     cmd_local "$SCRATCH/debs/rigforge_${b}_all.deb" "$SCRATCH/debs/rigforge_${a}_all.deb"
 }
 
+previous_deb() {
+    [[ $# -eq 1 && -d $1 ]] || usage
+    local dir=$1 deb
+    deb=$(compgen -G "$dir/rigforge_*_all.deb" | head -n 1 || true)
+    [[ -n $deb ]] || return 0
+    [[ -f $dir/SHA256SUMS ]] || die "the previous release ships $(basename "$deb") without SHA256SUMS"
+    (cd "$dir" && grep " $(basename "$deb")\$" SHA256SUMS | sha256sum -c - >/dev/null) ||
+        die "the previous release's $(basename "$deb") does not match its SHA256SUMS"
+    printf '%s\n' "$deb"
+}
+
 start_proxy() {
     command -v python3 >/dev/null || die 'python3 is required for the SOCKS5 proxy'
     : >"$SCRATCH/proxy.log"
@@ -355,6 +366,7 @@ local) cmd_local "$@" ;;
 selftest) cmd_selftest ;;
 doctor-assert) assert_doctor_json "$@" ;;
 key-check) check_key_file "$@" ;;
+previous-deb) previous_deb "$@" ;;
 real) cmd_real "$@" ;;
 *) usage ;;
 esac
