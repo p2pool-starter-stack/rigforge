@@ -11,10 +11,23 @@ wait_for() {
     done
 }
 _port_listening() { ss -Htln 2>/dev/null | grep -q ":$1 "; }
-_port_closed() { ! _port_listening "$1"; }
-_http_code_is() {
-    local want="$1" got
-    shift
+wait_change_terminal() {
+    local started=$SECONDS body_file
+    body_file=$(mktemp)
+    st=''
+    waited=0
+    while [ "$waited" -lt "$4" ]; do
+        _control_curl "$1" -fsS --max-time 5 "http://127.0.0.1:$2/status?change_id=$3" >"$body_file" 2>/dev/null || true
+        st=$(jq -r '.status // empty' "$body_file" 2>/dev/null || true)
+        case "$st" in applied | rejected | rolled_back | failed) break ;; esac
+        sleep 5
+        waited=$((SECONDS - started))
+    done
+    rm -f "$body_file"
+    waited=$((SECONDS - started))
+}
+_http_answers() {
+    local got
     got=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$@" 2>/dev/null || true)
-    [ "$got" = "$want" ]
+    [ -n "$got" ] && [ "$got" != 000 ]
 }

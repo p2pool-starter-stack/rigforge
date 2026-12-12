@@ -212,7 +212,7 @@ phase_connect() {
 phase_worker_api() {
     phase "worker-api — the :8080 contract (open read-only by default; Bearer when ACCESS_TOKEN set)"
     set_cfg '.control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = ""' # #514: the rig may arrive with control (+ control_upgrade) and its token already on from pithead's own tests; leaving control_upgrade enabled while control clears trips control_upgrade's OWN fail-closed guard
-    wait_for 30 1 _http_code_is 200 http://127.0.0.1:8080/2/summary || true
+    wait_for 30 1 _http_answers http://127.0.0.1:8080/2/summary || true
     local body code
     body=$(curl -fsS --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
     if [ -n "$body" ] && printf '%s' "$body" | jq -e '.hashrate' >/dev/null 2>&1; then
@@ -234,7 +234,7 @@ phase_worker_api() {
     fi
     # Custom-token pairing (worker half of pithead#171): unauthed read fails, matching Bearer works.
     set_cfg '.ACCESS_TOKEN = "tok-114"'
-    wait_for 30 1 _http_code_is 401 http://127.0.0.1:8080/2/summary || true
+    wait_for 30 1 _http_answers http://127.0.0.1:8080/2/summary || true
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
     if [ "$code" = 401 ]; then
         ok "custom token: unauthed read -> 401"
@@ -405,7 +405,7 @@ phase_network() {
     *) ok "leak sweep: pools[].pass never appears in any response" ;;
     esac
     set_cfg '.api = "disabled" | .control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = "" | .pools[0].pass = "x"'
-    wait_for 30 1 _port_closed 8081 || true
+    sleep 3
     if ss -Htln 2>/dev/null | grep -q ':8081 '; then
         bad ":8081 still listening after api disabled"
     else
