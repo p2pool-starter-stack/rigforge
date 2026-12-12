@@ -159,8 +159,9 @@ printf 'a\tsection\talpha\t\nb\tsection\tbeta\t\nc\tsection\tgamma\t\n' >"$T/fx/
 python3 -I "$DRIVER" --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/three.tsv" --root "$T/fx" >"$T/out" 2>"$T/err"
 assert_rc "a third worker is refused" "$?" 2
 printf 'second\tsection\tbeta\t\n' >"$T/fx/nomain.tsv"
-python3 -I "$DRIVER" --check --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/nomain.tsv" --root "$T/fx" >"$T/out" 2>"$T/err"
-assert_rc "a preamble assertion that main does not own is refused by --check" "$?" 1
+python3 -I "$DRIVER" --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/nomain.tsv" --root "$T/fx" >"$T/out" 2>"$T/err"
+assert_rc "a preamble assertion that main does not own stops the run before any worker starts" "$?" 2
+assert_absent "no worker ran for the refused groups" "$(cat "$T/out")" "suite-parallel: worker"
 assert_contains "the double-counted line is named" "$(cat "$T/err")" "would also run assertion lines that main owns: ok \"preamble assertion\""
 python3 -I "$DRIVER" --check --run-sh "$T/fx/tests/run.sh" --groups "$T/fx/groups.tsv" --root "$T/fx" >"$T/out" 2>"$T/err"
 assert_rc "the fixture groups pass --check" "$?" 0

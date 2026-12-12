@@ -16,6 +16,7 @@ ROOT_LINE = 'ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"'
 HEADER = re.compile(r'^echo "== (.*) =="\s*$')
 SUMMARY = re.compile(r"^rigforge tests: (?:\x1b\[[0-9;]*m)?(\d+) passed(?:\x1b\[[0-9;]*m)?, (?:\x1b\[[0-9;]*m)?(\d+) failed", re.M)
 MAX_WORKERS = 2
+GUARDED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 PORT_STRIDE = 10000
 
 
@@ -32,7 +33,7 @@ def read_groups(path):
                 continue
             fields = line.split("\t")
             if len(fields) != 4 or fields[1] not in ("only", "section", "shared") or not fields[0] or not fields[2]:
-                raise GroupError("%s:%d: expected worker, only|section, start, end" % (path, number))
+                raise GroupError("%s:%d: expected worker, only|shared|section, start, end" % (path, number))
             if fields[1] != "section" and not fields[3]:
                 raise GroupError("%s:%d: an only or shared row needs an end line" % (path, number))
             rows.append(tuple(fields))
@@ -85,13 +86,7 @@ def worker_names(rows):
     return names
 
 
-def build_worker(lines, claims, name, slot_root):
-    root_hits = [i for i, line in enumerate(lines) if line == ROOT_LINE]
-    if len(root_hits) != 1:
-        raise GroupError("ROOT anchor matched %d lines, expected exactly 1" % len(root_hits))
-    sandbox_hits = [i for i, line in enumerate(lines) if line == SANDBOX_LINE]
-    if len(sandbox_hits) != 1:
-        raise GroupError("SANDBOX anchor matched %d lines, expected exactly 1" % len(sandbox_hits))
+def retained(lines, claims, name):
     headers = [i for i, line in enumerate(lines) if HEADER.match(line)]
     complete = lines.index("SUITE_COMPLETE=1")
     skip = set()
@@ -103,10 +98,19 @@ def build_worker(lines, claims, name, slot_root):
     for first, last, owner in claims:
         if owner not in (name, "*"):
             skip.update(range(first, last + 1))
+    return [i for i in range(len(lines)) if i not in skip]
+
+
+def build_worker(lines, claims, name, slot_root):
+    root_hits = [i for i, line in enumerate(lines) if line == ROOT_LINE]
+    if len(root_hits) != 1:
+        raise GroupError("ROOT anchor matched %d lines, expected exactly 1" % len(root_hits))
+    sandbox_hits = [i for i, line in enumerate(lines) if line == SANDBOX_LINE]
+    if len(sandbox_hits) != 1:
+        raise GroupError("SANDBOX anchor matched %d lines, expected exactly 1" % len(sandbox_hits))
     out = []
-    for i, line in enumerate(lines):
-        if i in skip:
-            continue
+    for i in retained(lines, claims, name):
+        line = lines[i]
         if i == root_hits[0]:
             line = "ROOT=%s" % shlex.quote(slot_root)
         elif i == sandbox_hits[0]:
@@ -120,8 +124,11 @@ def strip_ansi(text):
 
 
 def stop_all(procs):
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
     for p in procs:
         kill_group(p["proc"])
+    for p in procs:
         p["proc"].wait()
         p["log"].close()
 
@@ -156,8 +163,10 @@ def start_and_wait(scripts, workdir, timeout, procs):
         env.pop("RIGFORGE_CONTROL_LOCK", None)
         env.pop("RIGFORGE_REVISION_KEY", None)
         log = open(os.path.join(wdir, "out"), "wb")
+        signal.pthread_sigmask(signal.SIG_BLOCK, GUARDED)
         proc = subprocess.Popen(["bash", path], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, start_new_session=True)
         procs.append({"name": name, "slot": slot, "proc": proc, "log": log, "wdir": wdir, "tmp": tmp, "start": time.monotonic(), "timed_out": False, "seconds": None})
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, GUARDED)
     deadline = time.monotonic() + timeout
     while any(p["seconds"] is None for p in procs):
         for p in procs:
@@ -229,35 +238,39 @@ def emit(procs):
     sys.stdout.flush()
 
 
-ASSERTION = re.compile(r'(^|[;&|({]\s*)(assert_[a-z]+|ok|bad)\s+"|\b(bash|source)\s+"\$ROOT/tests/|^\s*\.\s+"\$ROOT/tests/')
+FUNCTION_DEF = re.compile(r'^\s*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{')
+ASSERTION = re.compile(r'(^|[;&|({]\s*)(assert_[a-z]+|ok|bad)\s+"|[|&;]\s*(PASS|FAIL)=\$\(\(|\b(bash|source)\s+"\$ROOT/tests/|^\s*\.\s+"\$ROOT/tests/')
 
 
-def stray_assertions(lines, claims, name, script):
+def stray_assertions(lines, claims, name):
     owned = set()
     for first, last, owner in claims:
         if owner == name:
-            owned.update(lines[first:last + 1])
+            owned.update(range(first, last + 1))
     found = []
-    for line in script.split("\n"):
-        if line in owned or "() {" in line or line.lstrip().startswith("#"):
+    for i in retained(lines, claims, name):
+        line = lines[i]
+        if i in owned or FUNCTION_DEF.match(line) or line.lstrip().startswith("#"):
             continue
         if ASSERTION.search(line):
             found.append(line.strip())
     return found
 
 
-def check(lines, claims, scripts):
-    seen = {}
+def validate(lines, claims, scripts):
     for name, script in scripts:
-        if name != "main":
-            stray = stray_assertions(lines, claims, name, script)
-            if stray:
-                sys.stderr.write("suite-parallel: worker %s would also run assertion lines that main owns: %s\n" % (name, stray[0][:120]))
-                return 1
         syntax = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
         if syntax.returncode != 0:
-            sys.stderr.write("suite-parallel: worker %s script does not parse: %s\n" % (name, syntax.stderr.strip()))
-            return 1
+            raise GroupError("worker %s script does not parse: %s" % (name, syntax.stderr.strip()))
+        if name != "main":
+            stray = stray_assertions(lines, claims, name)
+            if stray:
+                raise GroupError("worker %s would also run assertion lines that main owns: %s" % (name, stray[0][:120]))
+
+
+def check(lines, scripts):
+    seen = {}
+    for name, script in scripts:
         for line in script.split("\n"):
             if HEADER.match(line):
                 seen.setdefault(line, []).append(name)
@@ -294,11 +307,12 @@ def main(argv):
         names = worker_names(rows)
         claims = claim_ranges(lines, rows)
         scripts = [(name, build_worker(lines, claims, name, args.root)) for name in names]
+        validate(lines, claims, scripts)
     except (GroupError, OSError) as err:
         sys.stderr.write("suite-parallel: %s\n" % err)
         return 2
     if args.check:
-        return check(lines, claims, scripts)
+        return check(lines, scripts)
     if len(scripts) > args.workers:
         sys.stderr.write("suite-parallel: the group file names %d workers, at most %d allowed\n" % (len(scripts), args.workers))
         return 2

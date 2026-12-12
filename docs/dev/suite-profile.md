@@ -90,13 +90,14 @@ removes the work folder. The driver fails closed, each with a named line on stde
 When every worker finishes cleanly the driver prints each worker's output without its
 own summary, then `suite-parallel: worker N (name): P passed, F failed in T s` per
 worker, the wall time, and one `rigforge tests: P passed, F failed` line with the
-summed counts. `python3 tests/suite-parallel.py --check` resolves the groups against
-`tests/run.sh`, parses every generated worker script with `bash -n`, requires each
-section header in exactly one worker and refuses a worker script, other than
-`main`'s, that still holds an assertion or suite call outside its own ranges (the
-line that would count twice). A start anchor that no longer matches exactly
-one line stops the run with status 2, so editing `tests/run.sh` around an anchor is
-caught before a run.
+summed counts. Before any worker starts, every run (and `python3
+tests/suite-parallel.py --check`, which then stops) resolves the groups against
+`tests/run.sh`, parses every generated worker script with `bash -n` and refuses a
+worker script, other than `main`'s, that still holds an assertion or suite call
+outside its own ranges (the line that would count twice). `--check` also requires
+each section header in exactly one worker. A start anchor that no longer matches
+exactly one line, or a refused script, stops the run with status 2, so editing
+`tests/run.sh` around an anchor is caught before a run.
 
 `tests/test-suite-parallel.sh` injects each fault into a fixture suite, and
 `tests/test-suite-liveness.sh` runs the real bootstrap and summary of `tests/run.sh`
