@@ -130,6 +130,7 @@ def run_worker_set(scripts, workdir, timeout):
             handle.write(script)
         env = dict(os.environ)
         env["TMPDIR"] = tmp
+        env.setdefault("RIGFORGE_TEST_OVERRIDES", "1")
         env["RIGFORGE_SUITE_SLOT"] = str(slot)
         env["RIGFORGE_SUITE_PORT_BASE"] = str(20000 + (slot - 1) * PORT_STRIDE)
         env["RIGFORGE_SUITE_PORT_SPAN"] = str(PORT_STRIDE)

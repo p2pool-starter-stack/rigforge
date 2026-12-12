@@ -44,22 +44,29 @@ stays the serial run, and `tests/coverage.sh` (kcov) keeps measuring the serial
 `tests/run.sh`. `--workers 1` runs `tests/run.sh` itself.
 
 The driver reads `tests/suite-groups.tsv`, four tab-separated columns per row:
-the worker name, `section` or `only`, a start anchor and an end anchor.
+the worker name, `only` or `shared`, a start anchor and an end anchor (a literal
+line prefix each; the range runs from the first line starting with the start anchor
+to the first line at or after it starting with the end anchor, and each anchor must
+match exactly one line).
 
-- `section` rows hand one `echo "== ... =="` section of `tests/run.sh` (matched by
-  its exact header text, up to the next section) to a named worker.
-- `only` rows keep the lines from one literal line prefix to the first line that
-  starts with the end anchor in the `main` worker. They are the assertion-bearing
-  lines of the preamble; every other preamble line (stubs, helpers, hardware
-  fixture variables) is shared and runs in every worker.
-- Everything not claimed runs in `main`, in file order. The `SUITE_COMPLETE=1`
-  summary runs in every worker.
+- `only` rows give a range to the named worker alone. `main` owns the
+  assertion-bearing lines of the preamble; `heavy` owns the black-box appliance
+  section, which takes about 265 of the roughly 575 serial seconds.
+- `shared` rows (worker `all`) run in every worker. They hold the setup that a
+  worker's own range reads from an earlier section and that makes no assertion
+  (`main_steps`, `HOST_OS` with `e2e_setup` and `e2e_run`, `WDR`, `wd_calls`, `ST`
+  with `run_status`). A range that needs more of an earlier section's state either
+  gets another shared row or stays in `main`.
+- Every other preamble line (stubs, helpers, hardware fixture variables) runs in
+  every worker. Everything else runs in `main`, in file order. The
+  `SUITE_COMPLETE=1` summary runs in every worker.
 
 Each worker is a generated copy of `tests/run.sh` with the other workers' lines
 removed and `ROOT` pinned to the checkout. It runs as its own bash process group
 with its own `mktemp` sandbox (so its own `RIGFORGE_CONTROL_LOCK` and
 `RIGFORGE_REVISION_KEY`, exported hardware-fixture variables, `PASS` and `FAIL`
-counters, background PIDs and `EXIT` trap) under its own `TMPDIR`. Test servers pick
+counters, background PIDs and `EXIT` trap) under its own `TMPDIR`, with the sandbox
+named `sandbox.*` there. Test servers pick
 their port from `RIGFORGE_SUITE_PORT_BASE` plus `RANDOM` modulo
 `RIGFORGE_SUITE_PORT_SPAN`; worker 1 gets 20000 to 29999 and worker 2 30000 to 39999,
 and the serial default is the old 20000 to 39999. A resource that two sections share
@@ -74,7 +81,7 @@ The driver fails closed, each with a named line on stderr and no pass summary:
 | a worker that exits without its summary line, with any status | `worker N (name) exited S without a final summary line` |
 | a worker still running after `RIGFORGE_SUITE_WORKER_TIMEOUT` (default 1800 s) | `worker N (name) timed out after Ts without finishing` |
 | a worker whose exit status disagrees with its summary | `exited S although its summary reports ...` |
-| a sandbox left in a worker's `TMPDIR` | `worker N (name) leaked its sandbox: ...` |
+| a `sandbox.*` folder left in a worker's `TMPDIR` | `worker N (name) leaked its sandbox: ...` |
 
 When every worker finishes cleanly the driver prints each worker's output without its
 own summary, then `suite-parallel: worker N (name): P passed, F failed in T s` per
@@ -87,7 +94,11 @@ caught before a run.
 
 `tests/test-suite-parallel.sh` injects each fault into a fixture suite, and
 `tests/test-suite-liveness.sh` runs the real bootstrap and summary of `tests/run.sh`
-through the driver for the aggregated path.
+through the driver for the aggregated path. Other temporary entries that the
+suites themselves leave in a worker's `TMPDIR` are reported on a line of their own,
+as they would sit in `/tmp` in the serial run, and do not fail the run. The driver defaults
+`RIGFORGE_TEST_OVERRIDES` to 1 in each worker, as the Makefile does for the serial
+target.
 
 ## Baseline
 
