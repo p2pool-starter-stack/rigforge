@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-wait.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-refresh-window.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-tokens.sh"
 

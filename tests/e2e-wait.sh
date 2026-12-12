@@ -13,7 +13,7 @@ wait_for() {
 _port_listening() { ss -Htln 2>/dev/null | grep -q ":$1 "; }
 wait_change_terminal() {
     local started=$SECONDS body_file
-    body_file=$(mktemp)
+    body_file="${TMPDIR:-/tmp}/rigforge-change-status.$$.$RANDOM"
     st=''
     waited=0
     while [ "$waited" -lt "$4" ]; do

@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-wait.sh"
 # ACCESS_TOKENS phase for e2e-pithead.sh (#516), split out to stay under e2e-pithead.sh's file
 # budget (docs/dev/file-budget.tsv) — same convention as e2e-pithead-control.sh. Sourced by
 # e2e-pithead.sh AFTER phase()/ok()/bad()/set_cfg()/$CFG are defined; must not be run standalone.
