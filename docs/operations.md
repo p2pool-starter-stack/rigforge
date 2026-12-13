@@ -643,6 +643,8 @@ RigForge reads code from one directory and writes state to another. Both default
 | `RIGFORGE_LIB` | the directory of `rigforge.sh` | `rigforge.sh`, `util/` scripts, `systemd/` unit templates, `VERSION`, `RIGFORGE_REF`, the `.rigforge-package` marker. Never written by a worker command, so it can be root-owned and read-only. |
 | `RIGFORGE_STATE` | the same directory (`RIGFORGE_HOME` when set) | `config.json`, the `.rigforge-*` markers and sidecars (appliance marker, config provenance, revision key), `config-backups/`, `backups/`, support tarballs and the default worker root `data/worker`. |
 
+The apt package runs `rigforge.sh` with `RIGFORGE_LIB=/usr/lib/rigforge` and `RIGFORGE_STATE=/var/lib/rigforge`. A tree whose `.rigforge-package` marker reads `apt` uses those values whenever `RIGFORGE_STATE` is unset, so running `/usr/lib/rigforge/rigforge.sh` directly behaves like `rigforge`. There is no `/etc/rigforge`: `config.json` is state that `setup` creates, not a dpkg conffile, so the first-run wizard still runs on a fresh install and upgrades never prompt about it.
+
 `RIGFORGE_HOME` is the older sandbox override: it sets the state directory and the template, `VERSION` and `proposed-grub.sh` lookups, while the `util/` scripts still come from the directory of `rigforge.sh`. Set `RIGFORGE_LIB` and `RIGFORGE_STATE` instead; each wins over it. Rendered units take `ExecStart` and the server script from the lib directory and the `config.json` credential from the state directory. When either variable is set, the miner unit and the scheduled verb units (autotune, watchdog, api-refresh, control-apply, control-upgrade) and the shared-host runner carry it in their environment. Both values must be clean absolute paths (letters, digits, `.`, `_`, `-`, `/`), and as root `RIGFORGE_LIB` must be owned by root and not group- or world-writable; otherwise `rigforge.sh` refuses to start. The `upgrade` verb updates a git checkout in place, so it still needs a writable checkout.
 
 ## Backup & restore
@@ -674,14 +676,18 @@ kept. Restore therefore needs to be able to write next to `config.json`.
 ### Two reasons to use it
 
 - Recover from data loss. A wiped disk would otherwise mean re-doing setup and re-tuning. With a backup
-  it's `restore` + `setup`.
+  it's `restore` + `setup`. If the rig kept its worker folder under a custom `HOME_DIR`, run first-run
+  setup with that `HOME_DIR` before restoring, because restore keeps the running install's worker folder.
 - Roll a tune across a fleet. Tune one machine, `backup`, then `restore` on each identical machine; they
   all get the same config and the same tuning without re-running the slow search.
 
 > NOTE: Tuning is CPU-specific. Only reuse `tune-overrides.json` between identical CPUs. On different
 > hardware, restore the config but re-run `tune` (or `tune --clear` to drop the inherited tuning).
-> Backups made with the default `HOME_DIR` (`DYNAMIC_HOME`) are fully portable; an absolute `HOME_DIR`
-> carries that machine's path.
+> Restore never takes `HOME_DIR` from the archive. The restored `config.json` keeps the running
+> install's `HOME_DIR`, and the tuning files go to that install's worker folder. When there is no live
+> `config.json`, or its `HOME_DIR` is unusable, the key is dropped and the default worker folder is used.
+> When the archive names a `HOME_DIR` that maps to a different worker folder, restore prints a warning
+> naming it and the folder used.
 
 ---
 
@@ -809,10 +815,79 @@ How a change flows:
    (a rig's thermal protection) is refused with `400` — remove thermal protection locally with
    `rigforge.sh` if that's really intended (#257). The receiver validates the shape, stages the
    change, and returns `202 Accepted` with a change id. It holds no privilege and never touches the
-   miner, so a write cannot cost hashrate. Apply and upgrade share a 20-request durable queue; a full
+   miner, so a write cannot cost hashrate. Apply, upgrade and restart share a 20-request durable queue; a full
    queue returns retryable `503` without staging another file. The token is write-capable and travels
    in cleartext HTTP —
    isolate the mining LAN (#256; see [Security](../SECURITY.md#what-rigforge-exposes-and-what-it-doesnt)).
+   **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
+   within 60 seconds, every request from that address gets `429` until its oldest failure ages out
+   of the window, and each failure is logged to the journal with the source address (never the
+   token). Update-scoped routes, when they arrive, accept only `ACCESS_TOKEN` and the
+   `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`: a wrong or derived read token gets `401`,
+   an ungranted named token `403`, and a request while an update is staged or running `409`. No
+   update route is exposed yet, and `/upgrade` keeps its current any-configured-token access. At most
+   1024 source addresses are tracked; further ones share one bucket, so once it fills, ten failures
+   there return `429` to every new source for the window, valid token included. A control unit
+   rendered before this guard existed does not supply `control-guard.py`: the receiver then logs that
+   to the journal, keeps the previous token check, refuses update-scoped calls and applies no limit,
+   until `rigforge.sh apply` re-renders the unit.
+
+   **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
+   local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the
+   request's cooldown and its `pending` record, then stages a `restart-*.json` request and returns
+   `202` with a `change_id`. If it cannot write either record it stages nothing and returns `500`.
+   A request refused with `500` or `503` after the cooldown was recorded still starts the 60-second
+   window.
+   The root oneshot `rigforge-control-restart.service` (fired by `rigforge-control-restart.path`,
+   installed whenever `control` is enabled, no further opt-in) runs it and waits for a live hashrate.
+   Only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_RESTART` may call
+   `POST /restart`: an ungranted named token gets `403`, a wrong, missing or derived read token `401`.
+   The grant covers only that call. Any token that may call `/apply` can still restart an active
+   miner indirectly, because a full-path change such as `DONATION` restarts it as part of the apply.
+   A restart is **refused, not queued**, while another request is in flight, each with its own `409`
+   reason, taken from the operation that blocks it: `a restart is already in flight`, `an upgrade is
+   in flight` and `an apply is in flight`. A request counts as in flight while it is staged in the
+   spool, and from the moment a root oneshot claims it until that oneshot exits, through an
+   `active-<verb>` marker the oneshot keeps in the receiver's state directory. A marker older than
+   ten minutes, left by a oneshot that was killed, no longer counts, and neither does a `started`
+   restart record older than ten minutes. An upgrade whose last status is `started` still counts.
+   The `pending` records of applies that were superseded or have finished never block a restart.
+   Restarts are limited to one per 60 seconds, twice: the receiver answers a request inside that
+   window with `429` and `retry_after` seconds, and the root oneshot keeps its own root-owned stamp
+   and records `throttled` for a restart that reaches it inside 60 seconds of the last one it ran,
+   whatever the receiver admitted. A replayed request cannot keep the miner restarting. A request
+   that races an apply or upgrade past those checks is refused by the oneshot when the privileged
+   control lock is held, and polls as `rejected` with that reason by `change_id`; the refusal never
+   overwrites the shared `GET /status` record of the run that holds the lock. A config that no
+   longer parses, or a lock that cannot be opened, also ends the request with a `failed` record
+   under its `change_id`. The bearer carries no nonce, so a captured request replayed after that
+   60-second window restarts the miner again; keep the control port on the isolated mining LAN.
+   The oneshot refuses with `rejected`, and never starts the miner, while the watchdog holds it
+   stopped above `max_temp_c` (its thermal-hold marker is present) or the temperature already reads
+   above `max_temp_c`. If the watchdog takes a thermal hold while the restart runs, the oneshot
+   stops the miner again and records `failed`; the watchdog starts it once the rig cools, as after
+   any thermal stop. A request the oneshot reaches more than ten minutes after the receiver accepted
+   it is refused as `rejected` (expired) and never restarts the miner. Poll `GET :8082/status?change_id=<id>` like any
+   change: `pending` until the oneshot picks it up, `applied` once the miner reports a live
+   hashrate, `failed` if it restarted but never went live, all with empty `changed_keys` and
+   `verb: "restart"`. `/apply` and `/upgrade` are unchanged and still accept every configured
+   token. A control unit rendered before #699 does not load `control-guard.py` and answers
+   `/restart` with `403`. A checkout updated by hand (`git pull`) without `rigforge.sh apply` or
+   `upgrade` serves the route but has no restart path unit yet: the staged request then waits in
+   the spool and later requests get `409 a restart is already in flight` until `rigforge.sh apply`
+   installs the units, which then run it, or refuse it as expired once it is over ten minutes old.
+   The restart units outlive a rollback or a downgrade to a release without the restart verb,
+   because that release does not know them. The restart oneshot checks the checkout it runs from:
+   when that release does not ship the restart unit, the oneshot disables
+   `rigforge-control-restart.path`, removes both restart units and reloads systemd instead of
+   running anything. That happens the next time the path unit fires, so with nothing staged the
+   inert units stay installed; remove them by hand if you stay on the older release:
+   `sudo systemctl disable --now rigforge-control-restart.path`, delete
+   `rigforge-control-restart.path` and `rigforge-control-restart.service` from the systemd unit
+   directory, then `sudo systemctl daemon-reload`. A restart still staged stays in the spool,
+   unread, and polls as `pending` with a growing `age_seconds` until a later upgrade reinstalls
+   the units and the oneshot refuses it as expired. The age is taken from the staged request file,
+   which the oneshot copies with its timestamp into its own root-only directory before reading it.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead

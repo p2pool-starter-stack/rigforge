@@ -242,6 +242,42 @@
       "needs": []
     },
     {
+      "name": "build-deb",
+      "file": "tests/test-build-deb.sh",
+      "phases": [],
+      "timeout_seconds": 300,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "deb-install",
+      "file": "tests/test-deb-install.sh",
+      "phases": [],
+      "timeout_seconds": 900,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "verify-channel",
+      "file": "tests/test-verify-channel.sh",
+      "phases": [],
+      "timeout_seconds": 300,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "e2e-gate",
       "file": "tests/test-e2e-gate.sh",
       "phases": [],
@@ -306,6 +342,18 @@
       "file": "tests/test-workflow-contract.sh",
       "phases": [],
       "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "stock-home-report",
+      "file": "tests/test-stock-home-report.sh",
+      "phases": [],
+      "timeout_seconds": 60,
       "inputs": [],
       "exit_codes": {
         "0": "pass",
@@ -630,6 +678,80 @@
       "exit_codes": {
         "0": "pass",
         "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-inventory",
+      "file": "tests/test-suite-inventory.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-inventory-generate",
+      "file": "tests/test-suite-inventory-generate.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-parallel",
+      "file": "tests/test-suite-parallel.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-parallel-driver",
+      "file": "tests/suite-parallel.py",
+      "phases": [],
+      "timeout_seconds": 3600,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail",
+        "2": "usage"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-profile",
+      "file": "tests/test-suite-profile.sh",
+      "phases": [],
+      "timeout_seconds": 60,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-profile-wrapper",
+      "file": "tests/suite-profile.py",
+      "phases": [],
+      "timeout_seconds": 3600,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail",
+        "2": "usage"
       },
       "needs": []
     }

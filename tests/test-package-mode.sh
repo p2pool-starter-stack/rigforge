@@ -111,3 +111,37 @@ for ch in "" apt; do
     esac
 done
 rm -f "$DR/.rigforge-package"
+PL="$(mktemp -d)"
+printf 'apt\n' >"$PL/apt"
+printf 'brew\n' >"$PL/brew"
+layout() {
+    (
+        unset RIGFORGE_STATE RIGFORGE_LIB RIGFORGE_HOME
+        id() { echo 1000; }
+        RIGFORGE_PACKAGE_MARKER="$PL/$1"
+        [ -z "${2:-}" ] || RIGFORGE_STATE="$2"
+        source "$SCRIPT" >/dev/null 2>&1
+        printf '%s %s' "$CONFIG_JSON" "${RIGFORGE_LIB:-}"
+    )
+}
+TREE="$(cd -P "$(dirname "$SCRIPT")" && pwd)"
+assert_eq "an apt-marked tree defaults to the package layout" "$(layout apt)" "/var/lib/rigforge/config.json $TREE"
+assert_eq "an explicit RIGFORGE_STATE wins over the apt layout" "$(layout apt "$PL")" "$PL/config.json "
+assert_eq "a brew-marked tree keeps state beside the script" "$(layout brew)" "$TREE/config.json "
+mkdir -p "$PL/tree"
+cp -R "$TREE/rigforge.sh" "$TREE/VERSION" "$TREE/util" "$TREE/systemd" "$PL/tree/"
+printf 'apt\n' >"$PL/tree/.rigforge-package"
+ln -s "$PL/tree/rigforge.sh" "$PL/link.sh"
+PLT="$(cd -P "$PL/tree" && pwd)"
+for form in bare symlink; do
+    assert_eq "an apt-marked tree run by $form name uses the package layout" "$(
+        cd "$PL/tree" || exit
+        unset RIGFORGE_STATE RIGFORGE_LIB RIGFORGE_HOME RIGFORGE_PACKAGE_MARKER
+        id() { echo 1000; }
+        entry=rigforge.sh
+        [ "$form" = bare ] || entry="$PL/link.sh"
+        source "$entry" >/dev/null 2>&1
+        printf '%s %s' "$CONFIG_JSON" "${RIGFORGE_LIB:-}"
+    )" "/var/lib/rigforge/config.json $PLT"
+done
+rm -rf "$PL"

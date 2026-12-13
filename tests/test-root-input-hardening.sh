@@ -113,7 +113,7 @@ run_restore() {
     local fr="$TEST_DIR/fr-$1"
     mkdir -p "$fr" "$TEST_DIR/tmp-$1"
     cp "$ROOT/VERSION" "$fr/"
-    [ -n "${NO_LIVE_CONFIG:-}" ] || printf '{ "DONATION": 3, "pools": [{"url": "keep.lan:3333"}] }\n' >"$fr/config.json"
+    [ -n "${NO_LIVE_CONFIG:-}" ] || jq -n --arg h "${LIVE_HOME:-DYNAMIC_HOME}" '{DONATION: 3, HOME_DIR: $h, pools: [{url: "keep.lan:3333"}]}' >"$fr/config.json"
     RC=0
     OUT=$(cd "$fr" && TMPDIR="$TEST_DIR/tmp-$1" PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" restore -y "$2" </dev/null 2>&1) || RC=$?
 }
@@ -189,6 +189,80 @@ new_archive absolute
 (cd "$SRC" && tar -czPf "$TEST_DIR/absolute.tar.gz" "$SRC/config.json" "$SRC/tune-overrides.json")
 expect_refused absolute "$TEST_DIR/absolute.tar.gz" "absolute or contains"
 
+new_archive home
+jq --arg h "$TEST_DIR/elsewhere" '. + {HOME_DIR: $h}' <<<"$CFG" >"$SRC/config.json"
+tar -czf "$TEST_DIR/home.tar.gz" -C "$SRC" config.json tune-overrides.json
+run_restore home "$TEST_DIR/home.tar.gz"
+[ "$RC" = 0 ] || bad "home: restore was refused: $OUT"
+[ "$(jq -r .cpu.rx "$TEST_DIR/fr-home/data/worker/tune-overrides.json")" = 4 ] || bad "home: the tuning was not restored under the running install"
+[ ! -e "$TEST_DIR/elsewhere" ] || bad "home: restore wrote under the archive's HOME_DIR"
+[ "$(jq -r .HOME_DIR "$TEST_DIR/fr-home/config.json")" = DYNAMIC_HOME ] || bad "home: the restored config.json does not name the running install's worker folder"
+[ "$(jq -r .DONATION "$TEST_DIR/fr-home/config.json")" = 7 ] || bad "home: the other restored settings changed"
+[[ "$OUT" == *"HOME_DIR '$TEST_DIR/elsewhere' is not kept"*"$TEST_DIR/fr-home/data/worker"* ]] || bad "home: restore did not say it replaced the archive's HOME_DIR: $OUT"
+run_restore same "$TEST_DIR/good.tar.gz"
+[[ "$OUT" != *"is not kept"* ]] || bad "same: restore reported a HOME_DIR change when the archive had none: $OUT"
+LIVE_HOME="$TEST_DIR/livehome2" run_restore samelive "$TEST_DIR/good.tar.gz"
+[[ "$OUT" != *"is not kept"* ]] || bad "samelive: restore reported a HOME_DIR change when the archive had none: $OUT"
+new_archive slash
+jq --arg h "$TEST_DIR/livehome3" '. + {HOME_DIR: $h}' <<<"$CFG" >"$SRC/config.json"
+tar -czf "$TEST_DIR/slash.tar.gz" -C "$SRC" config.json tune-overrides.json
+LIVE_HOME="$TEST_DIR/livehome3/" run_restore slash "$TEST_DIR/slash.tar.gz"
+[[ "$OUT" != *"is not kept"* ]] || bad "slash: restore reported a HOME_DIR change for the same folder: $OUT"
+new_archive escape
+jq '. + {HOME_DIR: "/x\u001b[31mRED\\033[0m"}' <<<"$CFG" >"$SRC/config.json"
+tar -czf "$TEST_DIR/escape.tar.gz" -C "$SRC" config.json tune-overrides.json
+run_restore escape "$TEST_DIR/escape.tar.gz"
+[[ "$OUT" == *"HOME_DIR '/x31mRED033"*"is not kept"* ]] || bad "escape: restore did not report the archive's HOME_DIR: $OUT"
+[[ "$OUT" != *$'\e'* ]] || bad "escape: restore printed a terminal escape from the archive"
+LIVE_HOME="$TEST_DIR/livehome" run_restore live "$TEST_DIR/home.tar.gz"
+[ "$RC" = 0 ] || bad "live: restore was refused: $OUT"
+[ "$(jq -r .cpu.rx "$TEST_DIR/livehome/worker/tune-overrides.json")" = 4 ] || bad "live: the tuning was not restored under the running install's HOME_DIR"
+[ ! -e "$TEST_DIR/fr-live/data/worker" ] || bad "live: the tuning went to the default worker folder"
+[ "$(jq -r .HOME_DIR "$TEST_DIR/fr-live/config.json")" = "$TEST_DIR/livehome" ] || bad "live: the restored config.json does not name the running install's HOME_DIR"
+LIVE_HOME=relative/path run_restore badlive "$TEST_DIR/home.tar.gz"
+[ "$RC" = 0 ] || bad "badlive: restore was refused when the running config has an unusable HOME_DIR: $OUT"
+[ "$(jq -r .cpu.rx "$TEST_DIR/fr-badlive/data/worker/tune-overrides.json")" = 4 ] || bad "badlive: the tuning was not restored under the default worker folder"
+[ "$(jq 'has("HOME_DIR")' "$TEST_DIR/fr-badlive/config.json")" = false ] || bad "badlive: the restored config.json kept a HOME_DIR the install cannot use"
+new_archive notobject
+printf '[1]\n' >"$SRC/config.json"
+tar -czf "$TEST_DIR/notobject.tar.gz" -C "$SRC" config.json
+LIVE_HOME="$TEST_DIR/livehome4" expect_refused notobject "$TEST_DIR/notobject.tar.gz" "failed validation"
+[[ "$OUT" != *"is not kept"* ]] || bad "notobject: restore reported a HOME_DIR change for an archive it refused: $OUT"
+NO_LIVE_CONFIG=1 run_restore nolive "$TEST_DIR/home.tar.gz"
+[ "$RC" = 0 ] || bad "nolive: restore with no live config was refused: $OUT"
+[ "$(jq 'has("HOME_DIR")' "$TEST_DIR/fr-nolive/config.json")" = false ] || bad "nolive: the restored config.json kept the archive's HOME_DIR"
+[ ! -e "$TEST_DIR/elsewhere" ] || bad "nolive: restore wrote under the archive's HOME_DIR"
+
+reown_log() {
+    local fr="$TEST_DIR/fr-own-$1"
+    mkdir -p "$fr"
+    cp "$ROOT/VERSION" "$fr/"
+    printf '{ "DONATION": 3, "pools": [{"url": "keep.lan:3333"}] }\n' >"$fr/config.json"
+    if [ -n "${2:-}" ]; then
+        mkdir -p "$fr/data/worker"
+        : >"$fr/data/worker/other-file"
+    fi
+    : >"$fr/chown.log"
+    (
+        cd "$fr"
+        export RIGFORGE_HOME="$fr"
+        source "$SCRIPT"
+        OS_TYPE=Linux
+        REAL_USER=rfop
+        id() { printf '0\n'; }
+        sudo() { "$@"; }
+        chown() { printf '[chown] %s\n' "$*" >>"$fr/chown.log"; }
+        _rg_claim_worker() { return 1; }
+        _rg_worker_kept() { return 1; }
+        restore -y "$TEST_DIR/home.tar.gz"
+    ) >/dev/null 2>&1 || bad "own-$1: restore failed"
+    cat "$fr/chown.log"
+}
+w="$TEST_DIR/fr-own-new/data/worker"
+reown_log new | grep -Fxq "[chown] -R rfop:rfop $TEST_DIR/fr-own-new/config.json $w $w/tune-overrides.json" || bad "restore into a new worker folder did not re-own exactly what it wrote"
+w="$TEST_DIR/fr-own-old/data/worker"
+reown_log old keep | grep -Fxq "[chown] -R rfop:rfop $TEST_DIR/fr-own-old/config.json $w/tune-overrides.json" || bad "restore into an existing worker folder did not re-own exactly the restored files"
+
 BENCH_DIR="$TEST_DIR/bench"
 mkdir -p "$BENCH_DIR"
 cat >"$BENCH_DIR/in.json" <<'EOF'
@@ -235,6 +309,61 @@ printf '{ "cpu": { "rx": 4 }, "randomx": { "mode": "fast" }, "print-time": 60 }\
     _bench_safe_config "$BENCH_DIR/plain.json" "$BENCH_DIR/plain-out.json"
 ) >/dev/null 2>&1 || bad "the benchmark filter failed on a plain config"
 [ "$(jq -cS . "$BENCH_DIR/plain-out.json")" = '{"autosave":false,"background":false,"colors":true,"cpu":{"rx":4},"cuda":false,"opencl":false,"pause-on-active":false,"pause-on-battery":false,"print-time":60,"randomx":{"mode":"fast"},"watch":false}' ] || bad "a plain config changed unexpectedly: $(jq -cS . "$BENCH_DIR/plain-out.json")"
+
+bench_randomx() {
+    jq -n --argjson r "$1" '{randomx: $r}' >"$BENCH_DIR/rx-in.json"
+    (
+        source "$SCRIPT"
+        _bench_safe_config "$BENCH_DIR/rx-in.json" "$BENCH_DIR/rx-out.json"
+    ) >/dev/null 2>&1 || bad "the benchmark filter failed on randomx $1"
+    [ "$(jq -cS '.randomx' "$BENCH_DIR/rx-out.json")" = "$2" ] || bad "randomx $1 became $(jq -cS .randomx "$BENCH_DIR/rx-out.json"), wanted $2"
+}
+bench_randomx '{"mode":"evil","wrmsr":[1,2],"rdmsr":true,"init":-5,"init-avx2":5,"scratchpad_prefetch_mode":9,"1gb-pages":"yes","numa":true,"cache_qos":false,"extra":1}' '{"cache_qos":false,"numa":true,"rdmsr":true}'
+bench_randomx '{"mode":"light","wrmsr":false,"1gb-pages":false,"scratchpad_prefetch_mode":3,"init":-1,"init-avx2":0}' '{"1gb-pages":false,"init":-1,"init-avx2":0,"mode":"light","scratchpad_prefetch_mode":3,"wrmsr":false}'
+bench_randomx '{"mode":"auto","scratchpad_prefetch_mode":0,"init":1,"init-avx2":-1,"wrmsr":true,"cache_qos":true,"numa":false}' '{"cache_qos":true,"init":1,"init-avx2":-1,"mode":"auto","numa":false,"scratchpad_prefetch_mode":0,"wrmsr":true}'
+bench_randomx '{"init":1024,"init-avx2":1,"scratchpad_prefetch_mode":2}' '{"init":1024,"init-avx2":1,"scratchpad_prefetch_mode":2}'
+bench_randomx '{"scratchpad_prefetch_mode":1}' '{"scratchpad_prefetch_mode":1}'
+bench_randomx '{"init":0,"init-avx2":2,"scratchpad_prefetch_mode":4,"wrmsr":16,"cache_qos":"on","numa":1,"1gb-pages":null}' '{}'
+bench_randomx '{"init":1025}' '{"init":1025}'
+bench_randomx '{"init":2147483647}' '{"init":2147483647}'
+bench_randomx '{"init":2147483648}' '{}'
+bench_randomx '{"wrmsr":1}' '{"wrmsr":1}'
+bench_randomx '{"wrmsr":15}' '{"wrmsr":15}'
+bench_randomx '{"wrmsr":-1}' '{"wrmsr":-1}'
+bench_randomx '{"wrmsr":0}' '{"wrmsr":0}'
+bench_randomx '{"wrmsr":-2}' '{}'
+bench_randomx '{"wrmsr":1.5}' '{}'
+bench_randomx '{"wrmsr":[[2976,255]]}' '{}'
+(
+    source "$SCRIPT"
+    _tune_knobs_json 0 false -1 false 2 true false 1 >"$BENCH_DIR/tune-in.json"
+    _bench_safe_config "$BENCH_DIR/tune-in.json" "$BENCH_DIR/tune-out.json"
+) >/dev/null 2>&1 || bad "the benchmark filter failed on a tuner candidate"
+[ "$(jq -c .randomx.wrmsr "$BENCH_DIR/tune-out.json" 2>/dev/null)" = 1 ] || bad "a tuner candidate's numeric wrmsr preset did not reach the benchmark config"
+bench_randomx '{"init":1.5}' '{}'
+bench_randomx '{"init":"4","mode":1,"scratchpad_prefetch_mode":"1"}' '{}'
+bench_randomx '"fast"' '{}'
+bench_randomx '[1]' '{}'
+bench_randomx 'null' '{}'
+bench_randomx '{"rdmsr":false,"wrmsr":true}' '{"rdmsr":false,"wrmsr":true}'
+bench_randomx '{"rdmsr":true,"wrmsr":[1,2]}' '{"rdmsr":true}'
+bench_randomx '{"rdmsr":"yes","wrmsr":"true"}' '{}'
+bench_randomx '{"rdmsr":0}' '{}'
+bench_randomx '{"rdmsr":[1]}' '{}'
+bench_randomx '{"rdmsr":null}' '{}'
+printf '{"cpu":{}}\n' >"$BENCH_DIR/rx-absent.json"
+(
+    source "$SCRIPT"
+    _bench_safe_config "$BENCH_DIR/rx-absent.json" "$BENCH_DIR/rx-absent-out.json"
+) >/dev/null 2>&1 || bad "the benchmark filter failed on a config without randomx"
+[ "$(jq -c '[has("randomx"), .cpu]' "$BENCH_DIR/rx-absent-out.json")" = '[false,{}]' ] || bad "a config without randomx was changed beyond the filter"
+
+(
+    source "$SCRIPT"
+    _bench_safe_config "$BENCH_DIR/plain.json" "$BENCH_DIR/pt-out.json" 10
+    _bench_safe_config "$BENCH_DIR/rx-absent.json" "$BENCH_DIR/pt-absent-out.json" 10
+) >/dev/null 2>&1 || bad "the benchmark filter failed with a print-time argument"
+[ "$(jq -c '[."print-time"]' "$BENCH_DIR/pt-out.json" "$BENCH_DIR/pt-absent-out.json" | tr -d '\n')" = '[10][10]' ] || bad "the print-time argument was not applied"
 
 printf '[1]\n' >"$BENCH_DIR/array.json"
 if (

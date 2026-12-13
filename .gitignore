@@ -42,3 +42,5 @@ graphify-out/
 
 .rigforge-impl
 /bin/rigforge-rs
+/tests/perf-baselines/*.json
+/tests/perf-baselines/*.history.jsonl

@@ -127,6 +127,32 @@ jobs:
           bash scripts/build-release-bundle.sh "$TAG" relbin/rigforge-"$TAG"-*-unknown-linux-musl
           bash scripts/build-homebrew-formula.sh "$TAG" SHA256SUMS rigforge.rb "rigforge-$TAG.tar.gz"
 
+      - name: Build the .deb package
+        run: |
+          set -euo pipefail
+          deb=$(SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) bash scripts/build-deb.sh "rigforge-$TAG.tar.gz" "$TAG")
+          sha256sum "$deb" >> SHA256SUMS
+          echo "--- SHA256SUMS (with .deb) ---"; cat SHA256SUMS
+
+      - name: Verify the .deb from a local file:// feed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils
+          prev=""
+          prevtag=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+          if [[ -n $prevtag && $prevtag != "$TAG" ]]; then
+            mkdir previous
+            gh release download "$prevtag" --dir previous --pattern 'rigforge_*_all.deb' --pattern SHA256SUMS || true
+            prev=$(bash scripts/verify-apt-channel.sh previous-deb previous)
+          fi
+          bash scripts/verify-apt-channel.sh local "rigforge_${TAG#v}_all.deb" ${prev:+"$prev"}
+
+      - name: Verify the Homebrew formula from a local tap
+        run: bash scripts/verify-brew-channel.sh local "$TAG" SHA256SUMS "rigforge-$TAG.tar.gz"
+
       - name: Extract release notes from CHANGELOG.md
         run: |
           set -euo pipefail
@@ -151,12 +177,7 @@ jobs:
           # Mark 0.x tags as pre-releases.
           pre=""
           case "${TAG#v}" in 0.*) pre="--prerelease" ;; esac
-          # Create the release as a DRAFT so a human reviews the generated notes + bundles and clicks
-          # "Publish" — a deliberate gate for a tool that installs a root miner. Drop --draft here to
-          # go back to publishing automatically on tag push.
-          # Checksums only, by decision (2026-07-11): release signing was removed — see
-          # SECURITY.md > Release integrity. SHA256SUMS proves the bundle matches what CI built.
-          assets=("rigforge-$TAG.zip" "rigforge-$TAG.tar.gz" SHA256SUMS rigforge.rb)
+          assets=("rigforge-$TAG.zip" "rigforge-$TAG.tar.gz" "rigforge_${TAG#v}_all.deb" SHA256SUMS rigforge.rb)
           for binary in relbin/rigforge-"$TAG"-*-unknown-linux-musl; do
             [ -e "$binary" ] && assets+=("$binary")
           done

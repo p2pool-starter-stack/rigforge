@@ -60,6 +60,11 @@ _script_dir() {
     case "$src" in */*) d="${src%/*}" ;; *) d=. ;; esac
     cd -P "${d:-/}" &>/dev/null && pwd
 }
+_pkg_marker="${RIGFORGE_PACKAGE_MARKER:-$(_script_dir)/.rigforge-package}"
+[ -n "${RIGFORGE_STATE:-}" ] || [ ! -f "$_pkg_marker" ] || {
+    read -r _pkg_marker <"$_pkg_marker" || :
+    [ "$_pkg_marker" != apt ] || export RIGFORGE_LIB="${RIGFORGE_LIB:-$(_script_dir)}" RIGFORGE_STATE=/var/lib/rigforge
+}
 for _v in RIGFORGE_LIB RIGFORGE_STATE; do [ -z "${!_v:-}" ] || [[ ${!_v} =~ ^/[A-Za-z0-9._/-]+$ ]] || exit "$(echo "rigforge: $_v must be a clean absolute path" >&2 && echo 1)"; done
 [ -z "${RIGFORGE_LIB:-}" ] || [ "$(id -u)" != 0 ] || [ -z "$(find -H "$RIGFORGE_LIB" -maxdepth 0 \( ! -user root -o -perm -020 -o -perm -002 \) 2>/dev/null)" ] || exit "$(echo "rigforge: RIGFORGE_LIB must be root-owned and not group/world-writable" >&2 && echo 1)"
 [ "${RIGFORGE_TEST_OVERRIDES:-0}" = 1 ] || unset XMRIG_VERSION XMRIG_COMMIT API_CMD DMIDECODE RDMSR_BIN SERVICE_NAME LOGROTATE_DIR GRUB_DEFAULT FSTAB LIMITS_CONF MODULES_LOAD_DIR MODULES_FILE SYSTEMD_DIR HUGEPAGES_1G_DIR BIN_DIR MEMINFO CPUINFO MSR_MODULE_DIR GOVERNOR_FILE HUGEPAGES_1G_NR NR_HUGEPAGES_FILE CPUFREQ_MAX CPU_SYSFS DMI_DIR SMT_CONTROL LOCKDOWN_FILE RIGFORGE_APPLIANCE_MARKER RIGFORGE_LEGACY_APPLIANCE_UNIT RIGFORGE_BIN
@@ -695,7 +700,7 @@ parse_config() {
 # `_` are the comment convention (config.reference.json's own _docs); RIG_NAME is reserved for the
 # #1 image seed. Warn NAMES only, never values — a fat-fingered token must not land in a log.
 _warn_unknown_config_keys() {
-    local known="pools ACCESS_TOKEN ACCESS_TOKENS DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id"
+    local known="pools ACCESS_TOKEN ACCESS_TOKENS ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id"
     local known_pool="url user pass keepalive tls enabled tls-fingerprint socks5 rig-id nicehash algo coin sni daemon daemon-poll-interval daemon-job-timeout daemon-zmq-port"
     local k lk m hit hint unknown_seen=0 kl
     kl=$(printf '%s' "$known" | tr '[:upper:]' '[:lower:]')
@@ -1386,13 +1391,14 @@ install_control() (
     trap 'rc=$?; if [ "$rc" -ne 0 ]; then _stop_control_receiver || true; fi; exit "$rc"' EXIT
     local svc="$SYSTEMD_DIR/rigforge-control.service" asvc="$SYSTEMD_DIR/rigforge-control-apply.service" apath="$SYSTEMD_DIR/rigforge-control-apply.path"
     local usvc="$SYSTEMD_DIR/rigforge-control-upgrade.service" upath="$SYSTEMD_DIR/rigforge-control-upgrade.path"
+    local rsvc="$SYSTEMD_DIR/rigforge-control-restart.service" rpath="$SYSTEMD_DIR/rigforge-control-restart.path"
     _stop_control_receiver || return 1
     if [ "${CONTROL_MODE:-disabled}" = "disabled" ]; then
         local u units=()
-        for u in rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path; do [ ! -f "$SYSTEMD_DIR/$u" ] || units+=("$u"); done
+        for u in rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path; do [ ! -f "$SYSTEMD_DIR/$u" ] || units+=("$u"); done
         if [ "${#units[@]}" -gt 0 ]; then
             sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now "${units[@]}" 2>/dev/null || return 1
-            sudo rm -f "$svc" "$asvc" "$apath" "$usvc" "$upath" && sudo systemctl daemon-reload 2>/dev/null || return 1
+            sudo rm -f "$svc" "$asvc" "$apath" "$usvc" "$upath" "$rsvc" "$rpath" && sudo systemctl daemon-reload 2>/dev/null || return 1
             log "Writable control path disabled."
         fi
         return 0
@@ -1406,6 +1412,10 @@ install_control() (
         envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
         <"$(_lib_dir)/systemd/rigforge-control-apply.service.template" | _unit_split_env | sudo tee "$asvc" >/dev/null || return 1
     sudo tee "$apath" <"$(_lib_dir)/systemd/rigforge-control-apply.path.template" >/dev/null || return 1
+    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" \
+        envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' \
+        <"$(_lib_dir)/systemd/rigforge-control-restart.service.template" | _unit_split_env | sudo tee "$rsvc" >/dev/null || return 1
+    sudo tee "$rpath" <"$(_lib_dir)/systemd/rigforge-control-restart.path.template" >/dev/null || return 1
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
         RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" \
             envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
@@ -1417,7 +1427,7 @@ install_control() (
     fi
     install_api_firewall || return 1
     sudo systemctl daemon-reload || return 1
-    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-apply.path 2>/dev/null || return 1
+    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-apply.path rigforge-control-restart.path 2>/dev/null || return 1
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
         sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-upgrade.path 2>/dev/null || return 1
     fi
@@ -1722,6 +1732,7 @@ decide_rebuild() {
 }
 
 _reown_worker() {
+    [ ! -f "$CONFIG_JSON" ] || chmod 600 "$CONFIG_JSON" 2>/dev/null || true
     [ "$(id -u)" -eq 0 ] || return 0
     local owner
     case "$OS_TYPE" in
@@ -1729,11 +1740,8 @@ _reown_worker() {
     Darwin) owner="$REAL_USER" ;;
     *) return 0 ;;
     esac
-    if ! _rg_claim_worker && ! _rg_worker_kept >/dev/null && [ -e "${WORKER_ROOT:-}" ]; then sudo chown -R "$owner" "$WORKER_ROOT" 2>/dev/null || true; fi
-    if [ -f "$CONFIG_JSON" ]; then
-        sudo chown "$owner" "$CONFIG_JSON" 2>/dev/null || true
-        sudo chmod 600 "$CONFIG_JSON" 2>/dev/null || true
-    fi
+    if ! _rg_claim_worker && ! _rg_worker_kept >/dev/null && [ -e "${WORKER_ROOT:-}" ]; then sudo chown -R "$owner" "${@:-$WORKER_ROOT}" 2>/dev/null || true; fi
+    if [ -f "$CONFIG_JSON" ]; then sudo chown "$owner" "$CONFIG_JSON" 2>/dev/null || true; fi
     [ "$OS_TYPE" = Linux ] || return 0
     if [ "${SHARED_HOST:-false}" = true ] && [ "${RIGFORGE_APPLIANCE:-0}" != 1 ] && [ -d "$WORKER_ROOT" ]; then sudo touch "$WORKER_ROOT/xmrig.log" 2>/dev/null || true; fi
     if [ -n "${MINER_USER:-}" ]; then
@@ -2154,11 +2162,12 @@ uninstall() {
         sudo rm -f "$SYSTEMD_DIR/rigforge-api.socket" "$SYSTEMD_DIR/rigforge-api@.service" \
             "$SYSTEMD_DIR/rigforge-api.service" "$SYSTEMD_DIR/rigforge-api-refresh.service" "$SYSTEMD_DIR/rigforge-api-refresh.timer"
     fi
-    if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ]; then
+    if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-restart.path" ]; then
         # #308: tear down the remote-upgrade units too, or uninstall leaves a live code-update surface.
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path 2>/dev/null || true
+        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path 2>/dev/null || true
         sudo rm -f "$SYSTEMD_DIR/rigforge-control.service" "$SYSTEMD_DIR/rigforge-control-apply.service" "$SYSTEMD_DIR/rigforge-control-apply.path" \
-            "$SYSTEMD_DIR/rigforge-control-upgrade.service" "$SYSTEMD_DIR/rigforge-control-upgrade.path"
+            "$SYSTEMD_DIR/rigforge-control-upgrade.service" "$SYSTEMD_DIR/rigforge-control-upgrade.path" \
+            "$SYSTEMD_DIR/rigforge-control-restart.service" "$SYSTEMD_DIR/rigforge-control-restart.path"
     fi
     for _d in "${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" "${RIGFORGE_CONTROL_UPGRADE_STATE:-/var/lib/rigforge-control-upgrade}"; do
         _d=${_d%/}
@@ -3372,25 +3381,6 @@ autotune() {
     _AUTOTUNE_DIRTY=0 # #347: a deliberate final mode is in place; the abort-restore stands down
 }
 
-# Raw /2/summary JSON from the worker's HTTP API (loopback), or empty when curl/API_CMD is
-# missing/unreachable (#143). Pithead's dashboard separately reads `/1/summary` from the stack host —
-# both are valid XMRig endpoints, the divergence is intentional. Overridable for tests via API_CMD
-# (evaluated as-is — a raw hashrate for _read_api_hashrate's own check below, a full JSON body for
-# every other caller). Shared by tune/autotune/status and the sister API's stats superset — was two
-# near-identical readers, _read_api_summary + _xmrig_summary_json (#353).
-# ALWAYS returns 0 with an empty body when the API is unreachable — curl's exit never escapes. There
-# was a "propagate" mode that let it, so an unreachable miner would "surface upstream"; nothing
-# upstream ever read that status (every caller branches on an empty body) and it broke two ways under
-# the ERR trap (#364). Unguarded callers aborted outright: on a rig (bash 5.2) an API refusing
-# connections killed tune/autotune's sampling loop with exit 7 mid-sweep — the failure #210 hit on
-# miner-0. And on bash 3.2 (macOS) even GUARDED callers printed the banner: set -E inherits the trap
-# into the $( ) each caller reads through, and 3.2 does not carry the caller's suppressed-errexit
-# context (`( ... ) || true`) into that child, so the trap fires there once per frame the failure
-# unwinds — `status` emitted "[ERROR] rigforge aborted while running 'status'" TWICE for a stopped
-# miner while still exiting 0. Swallowing here kills both shapes for every reader at once. The API is
-# open (read-only) with no token by default; only send a Bearer when ACCESS_TOKEN is set (XMRig 401s a
-# token it never asked for). Branches on the Bearer header rather than an empty-array curl arg — an
-# empty array trips set -u on bash 3.2 (macOS).
 _bearer_curl() { # <token> <curl args...>
     local token="$1"
     shift
@@ -3411,8 +3401,6 @@ _read_api_summary() {
     fi
 }
 
-# Same never-fails contract as its reader: `|| true` covers the jq leg too, so a malformed body (or a
-# missing jq) can't ride pipefail out and trip the ERR trap in a caller's $( ) either (#364).
 _read_api_hashrate() {
     if [ -n "${API_CMD:-}" ]; then
         eval "$API_CMD" || true
@@ -3490,9 +3478,8 @@ backup() {
     log "Restore with: $0 restore $archive"
 }
 
-# restore [-y|--yes] <archive>: put config.json + tuning back from a backup archive.
 restore() {
-    local assume_yes=0 archive="" arg names
+    local assume_yes=0 archive="" arg names home wr old src
     for arg in "$@"; do
         case "$arg" in
         -y | --yes) assume_yes=1 ;;
@@ -3519,13 +3506,16 @@ restore() {
     tar -xzf "$archive" -C "$STAGE_DIR" --no-same-owner --no-same-permissions 2>/dev/null || error "Could not extract $archive — is it a RigForge backup?"
     [ -z "$(find "$STAGE_DIR" \( ! -type f ! -type d \) -o \( -type f -links +1 \))" ] || error "Archive has a member that is not a regular file or directory; refusing it."
     [ -f "$STAGE_DIR/config.json" ] || error "Archive has no config.json — not a RigForge backup."
+    home=$(jq -r '.HOME_DIR // empty' "$CONFIG_JSON" 2>/dev/null || true)
+    _worker_root_for_home "$home" >/dev/null || home=
+    wr=$(_worker_root_for_home "$home")
+    old=$(jq -r 'if type == "object" then .HOME_DIR // "" | tostring else "" end' "$STAGE_DIR/config.json" 2>/dev/null | tr -cd '[:alnum:]._/-' || true)
+    jq --arg h "$home" 'if type != "object" then . elif $h == "" then del(.HOME_DIR) else .HOME_DIR = $h end' "$STAGE_DIR/config.json" >"$STAGE_DIR/home.json" && mv -f "$STAGE_DIR/home.json" "$STAGE_DIR/config.json" || error "Could not read the backup's config.json — existing config left untouched."
     chmod 600 "$STAGE_DIR/config.json"
     (CONFIG_JSON="$STAGE_DIR/config.json" && parse_config) >/dev/null 2>&1 || error "Backup's config.json failed validation — existing config left untouched."
-    if [ -f "$STAGE_DIR/rigforge-backup.json" ]; then
-        local src
-        src=$(jq -r '.source_host // empty' "$STAGE_DIR/rigforge-backup.json" 2>/dev/null)
-        [ -n "$src" ] && log "Backup was made on host: $src"
-    fi
+    [ -z "$old" ] || [ "$(_worker_root_for_home "${old%/}")" = "$(_worker_root_for_home "${home%/}")" ] || warn "The backup's HOME_DIR '$old' is not kept; the restored config and tuning use this install's worker folder $wr."
+    src=$(jq -r '.source_host // empty' "$STAGE_DIR/rigforge-backup.json" 2>/dev/null | tr -cd '[:alnum:]._:-' || true)
+    [ -z "$src" ] || log "Backup was made on host: $src"
 
     local backups snap && backups="$(_state_dir)/config-backups"
     if [ -f "$CONFIG_JSON" ]; then
@@ -3538,13 +3528,14 @@ restore() {
     fi
     _config_replace "$STAGE_DIR/config.json" || error "Could not write $CONFIG_JSON."
     _stamp_config_meta restore
-    local restored="config.json" wr f
-    wr=$(_worker_root_from_config)
+    local restored="config.json" f owned=("$CONFIG_JSON")
     [ "$(id -u)" -ne 0 ] || WORKER_ROOT="$wr" _rg_claim_worker || ! WORKER_ROOT="$wr" _rg_worker_kept >/dev/null || error "Could not keep $wr root-owned; the tuning was not restored."
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
         if [ -f "$STAGE_DIR/$f" ]; then
+            [ -d "$wr" ] || owned+=("$wr")
             mkdir -p "$wr" 2>/dev/null || sudo mkdir -p "$wr"
             cp "$STAGE_DIR/$f" "$wr/$f" 2>/dev/null || sudo cp "$STAGE_DIR/$f" "$wr/$f"
+            owned+=("$wr/$f")
             [ "$f" != tune-overrides.json ] || sudo rm -f "$wr/tune-overrides-pre.json" 2>/dev/null || true
             restored="$restored $f"
         fi
@@ -3557,13 +3548,9 @@ restore() {
         ;;
     esac
     log "Next: 'sudo $0 setup' to build + apply (or 'sudo $0 apply' if XMRig is already built)."
-    WORKER_ROOT="$wr" _reown_worker # restored config.json + tuning were written as root
+    WORKER_ROOT="$wr" _reown_worker "${owned[@]}"
 }
 
-# Structural secret redaction for the support bundle (#147): jq path operations only — NEVER sed
-# over secret values (a regex that misses one quoting variant leaks; a JSON path can't). Tokens and
-# pool passwords go entirely; the pool user (usually a wallet) keeps first-4…last-4 so a maintainer
-# can still tell rigs apart and spot the same-wallet-wrong-field misconfig.
 _redact_config() {
     jq 'def mask: if length > 12 then .[0:4] + "…" + .[-4:] else "<redacted>" end; (if (.ACCESS_TOKEN // "") != "" then .ACCESS_TOKEN = "<redacted>" else . end) | (if (.ACCESS_TOKENS // {}) != {} then .ACCESS_TOKENS = (.ACCESS_TOKENS | map_values("<redacted>")) else . end) | (if .http?."access-token" != null then .http."access-token" = "<redacted>" else . end) | (if .pools then .pools = (.pools | map((if (.pass // "") != "" then .pass = "<redacted>" else . end) | (if (.user // "") != "" then .user = (.user | mask) else . end))) else . end)'
 }
@@ -4084,16 +4071,7 @@ for path in sys.argv[1:]:
 PY
 }
 
-_config_replace() {
-    local tmp="$CONFIG_JSON.new.$$"
-    (umask 077 && cp "$1" "$tmp") && chmod 600 "$tmp" && mv -f "$tmp" "$CONFIG_JSON" && return 0
-    rm -f "$tmp"
-    return 1
-}
-# Merge an allowlisted, parse-valid staged change into config.json after snapshotting the old one.
-# rc 0 = committed, 1 = invalid/rejected, 2 = install failed with old config restored, and 3 =
-# storage failed after rename and recovery is uncertain. The caller records the matching terminal.
-_control_commit() { # <staged.json> <backups-dir>
+_control_commit() {
     local staged="$1" backups="$2"
     local CONTROL_WRITABLE_KEYS="pools DONATION autotune watchdog watchdog_interval_min max_temp_c"
     local change allow badkeys stamp backup cand msg
@@ -4146,10 +4124,8 @@ _control_commit() { # <staged.json> <backups-dir>
             return 1
         fi
     fi
-    # Build the candidate: current config with ONLY the allowlisted staged keys overlaid (pools and
-    # other arrays replace, scalars replace). Filter again so a stray key can never ride in.
     cand="$CONFIG_JSON.control.$$"
-    if ! (umask 077 && jq -n --slurpfile base "$CONFIG_JSON" --argjson chg "$change" --argjson a "$allow" '$base[0] * ($chg | with_entries(select(.key as $k | $a | index($k))))' >"$cand" 2>/dev/null); then
+    if ! (umask 077 && jq -n --slurpfile base "$CONFIG_JSON" --slurpfile chg /dev/fd/3 --argjson a "$allow" '$base[0] * ($chg[0] | with_entries(select(.key as $k | $a | index($k))))' >"$cand" 2>/dev/null 3<<<"$change"); then
         rm -f "$cand"
         echo "rejected merge-failed"
         return 1
@@ -4324,7 +4300,7 @@ _control_status_put() {
 }
 _control_status() {
     local f="$1" cid="$3" body
-    body=$(jq -n --arg s "$2" --arg c "$3" --arg k "$4" --arg r "$5" --arg b "$6" --arg src control --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{status: $s, change_id: $c, source: $src, applied_at: $when, changed_keys: ($k | split(",") | map(select(length > 0))), reason: (if $r == "" then null else $r end), backup: (if $b == "" then null else $b end), warnings: ($k | split(",") | map(select(. == "watchdog" or . == "max_temp_c")) | map("thermal protection changed: " + .))}')
+    body=$(jq -n --arg s "$2" --arg c "$3" --arg k "$4" --arg r "$5" --arg b "$6" --arg v "${RIGFORGE_CONTROL_VERB:-}" --arg src control --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{status: $s, change_id: $c, source: $src, applied_at: $when, changed_keys: ($k | split(",") | map(select(length > 0))), reason: (if $r == "" then null else $r end), backup: (if $b == "" then null else $b end), warnings: ($k | split(",") | map(select(. == "watchdog" or . == "max_temp_c")) | map("thermal protection changed: " + .))} + (if $v == "" then {} else {verb: $v} end)')
     (
         umask 022
         mkdir -p -- "$(dirname "$f")" && cd -P -- "$(dirname "$f")" || exit 0
@@ -4340,13 +4316,9 @@ _control_status() {
     [ "$2" = started ] || RIGFORGE_CONTROL_TERMINAL_WRITTEN=1
 }
 
-# #509/#535: control_apply and control_upgrade record an outcome on every branch, but the work between
-# them can still end the process (error()'s bare `exit 1`, systemd's SIGTERM): a claimed change with no
-# terminal record and nothing to re-drive it, a poller stuck on `pending`/`started`. Both verbs arm this
-# EXIT floor once they claim; RUN is <status-file> <cid> <keys-csv> <verb's reason>. Globals, since a
-# verb's locals are out of scope when the trap fires and `set -u` would fail it, making the rc 1.
-RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=()
+RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=() RIGFORGE_CONTROL_ACTIVE=""
 _control_run_incomplete() {
+    [ -z "$RIGFORGE_CONTROL_ACTIVE" ] || rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true
     [ -n "${RIGFORGE_CONTROL_TERMINAL_WRITTEN:-}" ] && return 0
     [ "${#RIGFORGE_CONTROL_RUN[@]}" -eq 4 ] || return 0
     _control_status "${RIGFORGE_CONTROL_RUN[0]}" failed "${RIGFORGE_CONTROL_RUN[1]}" "${RIGFORGE_CONTROL_RUN[2]}" "${RIGFORGE_CONTROL_RUN[3]}" ""
@@ -4358,7 +4330,35 @@ _with_control_lock() {
     flock -x 8 || error "Could not take the privileged control lock."
     "$@"
 }
-_control_claim_staged() { # <untrusted spool file> <change id>: echo frozen root-only path
+_control_spool_take() {
+    cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$3/${1##*/}" ] || exit 4
+    newest=$(ls -t -- "$2"-*.json 2>/dev/null | head -1) || true
+    [ -n "$newest" ] || exit 3
+    ls -t -- "$2"-*.json | tail -n +2 | while IFS= read -r f; do rm -f -- "$f"; done
+    cid=${newest%.json}
+    printf '%s\n' "${cid#"$2"-}"
+    _control_claim_staged "$newest" "${cid#"$2"-}" || exit 1
+}
+_control_spool_claim() {
+    local base claimed="" rc=0
+    cid="" staged="" RIGFORGE_CONTROL_ACTIVE=""
+    base=$(cd -P -- "$(dirname "$1")" 2>/dev/null && pwd -P) && { [ -e "$1" ] || [ -L "$1" ]; } || rc=3
+    if [ "$rc" -eq 0 ]; then
+        RIGFORGE_CONTROL_ACTIVE="$base/active-${2/pending/apply}"
+        (cd -P -- "$base" && _control_status_put "$base" "${RIGFORGE_CONTROL_ACTIVE##*/}" "$$") 2>/dev/null || true
+        claimed=$(_control_spool_take "$1" "$2" "$base") || { rc=$? && rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true; }
+    fi
+    cid=${claimed%%$'\n'*}
+    case "$rc" in
+    0) staged=${claimed#*$'\n'} ;;
+    3) log "control: nothing staged." ;;
+    *)
+        [ "$rc" -ne 1 ] || _control_status "$3" failed "$cid" "$4" "$5" ""
+        warn "control: the staged entry was not taken from the spool."
+        ;;
+    esac
+}
+_control_claim_staged() {
     local src="$1" cid="$2" proc="${RIGFORGE_CONTROL_PROCESSING:-/run/rigforge-control}" staged claim
     staged="$proc/$cid.json"
     claim="$proc/.claim-$cid"
@@ -4374,7 +4374,7 @@ _control_claim_staged() { # <untrusted spool file> <change id>: echo frozen root
         rm -rf -- "$claim"
         return 1
     fi
-    if ! (umask 077 && head -c 65537 "$claim" >"$staged") || [ "$(wc -c <"$staged" 2>/dev/null || echo 65537)" -gt 65536 ] || ! chmod 600 "$staged" || ! _fsync_paths "$staged" || ! rm -f "$claim" || ! _fsync_paths "$proc"; then
+    if ! (umask 077 && head -c 65537 "$claim" >"$staged") || ! touch -r "$claim" "$staged" || [ "$(wc -c <"$staged" 2>/dev/null || echo 65537)" -gt 65536 ] || ! chmod 600 "$staged" || ! _fsync_paths "$staged" || ! rm -f "$claim" || ! _fsync_paths "$proc"; then
         rm -rf -- "$claim" "$staged"
         return 1
     fi
@@ -4392,26 +4392,12 @@ control_apply() {
     spool="$state/spool"
     status="$state/status.json"
     backups="$(_state_dir)/config-backups"
-    local newest older cid change_keys result rc backup staged
-    newest=$(ls -t "$spool"/pending-*.json 2>/dev/null | head -1) || true
-    if [ -z "$newest" ]; then
-        log "control-apply: nothing staged."
-        return 0
-    fi
-    older=$(ls -t "$spool"/pending-*.json 2>/dev/null | tail -n +2) || true
-    if [ -n "$older" ]; then
-        printf '%s\n' "$older" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
-    fi
-    cid=$(basename "$newest" .json)
-    cid="${cid#pending-}"
-    if ! staged=$(_control_claim_staged "$newest" "$cid"); then
-        _control_status "$status" failed "$cid" "?" "could not secure the staged change" ""
-        warn "control-apply: could not freeze change $cid in the root-only processing directory."
-        return 0
-    fi
+    local cid change_keys result rc backup staged
+    _control_spool_claim "$spool" pending "$status" "?" "could not secure the staged change"
+    [ -n "$staged" ] || return 0
     change_keys=$(jq -r 'keys | join(",")' "$staged" 2>/dev/null || echo "?")
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "$change_keys" "the apply run ended before recording an outcome (aborted or killed mid-apply); config.json may already hold the change — check config-backups/ and re-run apply")
-    trap _control_run_incomplete EXIT # #509: the spool entry is claimed; nothing else will retry it
+    trap _control_run_incomplete EXIT
     rc=0
     result=$(_control_commit "$staged" "$backups" || exit $?) || rc=$?
     rm -f "$staged"
@@ -4506,26 +4492,11 @@ control_upgrade() {
     local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" spool status
     spool="$state/spool"
     status="$state/status.json"
-    local newest older cid target installed old_tag staged
-    newest=$(ls -t "$spool"/upgrade-*.json 2>/dev/null | head -1) || true
-    if [ -z "$newest" ]; then
-        log "control-upgrade: nothing staged."
-        return 0
-    fi
-    older=$(ls -t "$spool"/upgrade-*.json 2>/dev/null | tail -n +2) || true
-    [ -n "$older" ] && printf '%s\n' "$older" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
-    cid=$(basename "$newest" .json)
-    cid="${cid#upgrade-}"
-    if ! staged=$(_control_claim_staged "$newest" "$cid"); then
-        _control_status "$status" failed "$cid" version "could not secure staged upgrade (processing directory, move, or symlink)" ""
-        warn "control-upgrade: could not freeze $cid in the root-only processing directory."
-        return 0
-    fi
-    # #320: a NON-terminal record once the intent is claimed (D8 move done, nothing can swap it), so a
-    # poller can tell this run from the PREVIOUS change's outcome; the terminal record below overwrites
-    # it. A run that dies first gets the EXIT floor's `failed` (#535): only SIGKILL or power loss is left.
+    local cid target installed old_tag staged
+    _control_spool_claim "$spool" upgrade "$status" version "could not secure staged upgrade (processing directory, move, or symlink)"
+    [ -n "$staged" ] || return 0
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" version "the upgrade run ended before recording an outcome (aborted or killed mid-fetch/build); the checkout may be half-updated and this upgrade will not be retried — check the installed version and re-request the upgrade")
-    trap _control_run_incomplete EXIT # #535: the spool entry is claimed; nothing else will retry it
+    trap _control_run_incomplete EXIT
     _control_status "$status" started "$cid" version "" ""
     target=$(jq -r 'if (type == "object" and (keys | sort) == ["version"] and (.version | type == "string")) then .version else empty end' "$staged" 2>/dev/null)
     rm -f "$staged"
@@ -5936,6 +5907,8 @@ Info:
              rigforge-api-refresh systemd timer ("api": "enabled" in config.json)
   control-apply (internal) persist + apply a config change staged by the control server — run by
              the rigforge-control-apply.path unit ("control": "enabled" in config.json)
+  control-restart (internal) restart the miner for a restart staged by the control server — run by
+             the rigforge-control-restart.path unit ("control": "enabled" in config.json)
   control-upgrade (internal) fetch + redeploy a newer RigForge release staged by the control server —
              run by the rigforge-control-upgrade.path unit ("control_upgrade": "enabled" in config.json)
   support-bundle  collect doctor/version/configs/log-tail into a redacted tarball for bug reports
@@ -5950,7 +5923,7 @@ USAGE
 if [ "$_RIGFORGE_SOURCED" = "0" ]; then
     _impl_handover "$@"
     case "${1:-setup}" in
-    autotune | watchdog | api-refresh | msr-apply | control-apply | control-upgrade | status | logs | start | up | stop | down | restart | enable | disable | version | --version | -v | help | -h | --help)
+    autotune | watchdog | api-refresh | msr-apply | control-apply | control-upgrade | control-restart | status | logs | start | up | stop | down | restart | enable | disable | version | --version | -v | help | -h | --help)
         [ -z "${2:-}" ] || error "Unexpected argument for $1: '$2'. Run '$0 help'."
         ;;
     esac
@@ -5992,6 +5965,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
     msr-apply) msr_apply ;;
     control-apply) _with_control_lock control_apply ;;
     control-upgrade) _with_control_lock control_upgrade ;;
+    control-restart) control_restart ;;
     status) svc_status ;;
     logs) svc_logs ;;
     start | up) svc_start ;;

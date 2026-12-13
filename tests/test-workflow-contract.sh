@@ -35,6 +35,7 @@ FORK_GUARD = ("github.event_name != 'pull_request' || "
               "github.event.pull_request.head.repo.full_name == github.repository")
 JOB_IF_ALLOWED = {
     "apt-feed": FORK_GUARD,
+    "apt-channel": FORK_GUARD,
     "gitleaks": "github.event_name != 'schedule'",
     "backlog-expiry": "github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'develop-v'))",
     "zizmor-issue": "${{ always() && (github.event_name == 'schedule' || inputs.file_issue) && (needs.zizmor.result == 'success' || needs.zizmor.result == 'failure') }}",
@@ -133,7 +134,7 @@ for wf in sys.argv[1:]:
                 allowed_ifs = ("runner.os == 'Linux'",)
             elif sidv == "assert_categorize":
                 allowed_ifs = ("always()",)
-            elif job == "e2e" and sidv in ("assert_deploy", "assert_appliance", "assert_isolation", "setup_allowlist_image"):
+            elif job == "e2e" and sidv in ("assert_deploy", "assert_appliance", "assert_isolation", "assert_deb_install", "setup_allowlist_image"):
                 allowed_ifs = ("${{ !cancelled() }}",)
             elif job == "e2e" and sidv == "assert_allowlist":
                 allowed_ifs = ("${{ !cancelled() && steps.setup_allowlist_image.outcome == 'success' }}",)
@@ -236,7 +237,8 @@ for want in \
     'run: bash tests/e2e/linux.sh deploy' \
     'run: bash tests/e2e/linux.sh appliance' \
     'run: bash tests/e2e/linux.sh isolation' \
-    'run: bash scripts/require-success.sh "deploy=$DEPLOY" "appliance=$APPLIANCE" "isolation=$ISOLATION" "allowlist=$ALLOWLIST"' \
+    'run: bash tests/test-deb-install.sh' \
+    'run: bash scripts/require-success.sh "deploy=$DEPLOY" "appliance=$APPLIANCE" "isolation=$ISOLATION" "allowlist=$ALLOWLIST" "deb-install=$DEB_INSTALL"' \
     'run: make coverage' \
     'run: sudo bash tests/test-apt-feed.sh' \
     'run: timeout 1800 bash tests/test-stock-home.sh "$TEST_REVISION" "$TEST_EXPECTATION"' \
@@ -246,6 +248,9 @@ for want in \
     'run: diff-cover coverage/cobertura.xml --compare-branch="origin/$BASE_REF" --fail-under="${PATCH_COVERAGE_MIN}"'; do
     grep -qxF "        $want" "$CI" || fail "ci.yml gate weakened: '$want' is no longer the exact step command"
 done
+
+grep -qxF '. "$ROOT/tests/stock-home-report.sh"' tests/test-stock-home.sh || fail "test-stock-home.sh no longer sources the failure report that the fixture test covers"
+grep -qxF '	bash tests/test-stock-home-report.sh' Makefile || fail "Makefile test-suite no longer runs the stock-home report fixture"
 
 for want in \
     'FILE_BUDGET_REQUIRE_BASE: "1"' \

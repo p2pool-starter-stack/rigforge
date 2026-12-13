@@ -51,6 +51,24 @@ so run `rigforge backup` before and `rigforge restore` after. Brew cannot do the
 HugePages, MSR): on Linux, that is `rigforge setup`'s job, and Linuxbrew's user-owned prefix is not a
 safe place for code that root-run units execute, so prefer the git route below on a Linux rig.
 
+### Install with apt (Debian / Ubuntu on Linux)
+
+The apt steps (signing key, source entry, `apt install rigforge`) are in the
+[README](../README.md), under **Prefer `apt`?**. Installing changes nothing on the host: the
+package puts the release bundle (without the developer notes under `docs/dev`) in the root-owned
+`/usr/lib/rigforge`, adds the one-shot upgrade unit, and installs a `/usr/bin/rigforge` that runs
+it with `RIGFORGE_LIB=/usr/lib/rigforge` and `RIGFORGE_STATE=/var/lib/rigforge`
+([where files live](operations.md#where-files-live)). Provision with `sudo rigforge setup`, which
+creates `config.json`, the XMRig build and every other piece of state under `/var/lib/rigforge`;
+that directory is root's, so run `backup` and `restore` with `sudo` too.
+
+`apt upgrade rigforge` on a configured host queues the
+[package upgrade](operations.md#upgrading-through-apt). `apt remove` stops and disables the units `setup` rendered for the package (never those of a git install)
+and keeps `/var/lib/rigforge`. `apt purge` also deletes it, the control state under
+`/var/lib/rigforge-control*`, every unit, timer and path `setup` rendered, the API firewall rules
+file and the logrotate rule. Neither reverts system tuning (GRUB, HugePages, MSR, fstab, limits);
+that is `rigforge uninstall`, run before `apt purge`.
+
 ---
 
 ## 2. Get the code
