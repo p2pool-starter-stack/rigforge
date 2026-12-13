@@ -1,4 +1,4 @@
-.PHONY: help test test-suite test-suite-parallel test-e2e test-e2e-macos smoke coverage e2e-real e2e-pithead e2e-docs-replay lint lint-topology lint-file-budget lint-env-docs fmt lint-yaml lint-md lint-links lint-all lint-actions dev-setup ci check rust-check rust-goldens rust-mutants rust-fmt rust-clippy rust-test rust-deny rust-musl rust-version rust-msrv
+.PHONY: help test test-suite test-suite-parallel test-suite-manifest-compare test-e2e test-e2e-macos smoke coverage e2e-real e2e-pithead e2e-docs-replay lint lint-topology lint-file-budget lint-env-docs fmt lint-yaml lint-md lint-links lint-all lint-actions dev-setup ci check rust-check rust-goldens rust-mutants rust-fmt rust-clippy rust-test rust-deny rust-musl rust-version rust-msrv
 
 MUSL_TARGET ?= x86_64-unknown-linux-musl
 
@@ -54,10 +54,14 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-suite-inventory.sh
 	bash tests/test-suite-inventory-generate.sh
 	bash tests/test-suite-profile.sh
+	bash tests/test-suite-manifest.sh
 	bash tests/test-suite-parallel.sh
 
 test-suite-parallel: ## The same suite in two isolated workers (opt-in; serial test-suite stays the kcov path); per-worker timings are printed
 	python3 tests/suite-parallel.py
+
+test-suite-manifest-compare: ## Run the whole suite serially and in two workers and fail unless their manifests match (opt-in, about 15 minutes; see docs/dev/suite-manifest.md)
+	bash tests/suite-manifest-compare.sh
 
 test-e2e: ## Full end-to-end run in disposable Linux containers (needs Docker)
 	bash tests/e2e/linux.sh

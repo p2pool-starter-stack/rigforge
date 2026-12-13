@@ -45,6 +45,7 @@ standalone suite `run.sh` or `make test-suite` runs. `test-suite-inventory.sh` f
 header or suite call is missing from it, and `test-suite-profile.sh` covers
 `RIGFORGE_SUITE_PROFILE=1 make test-suite`, which prints per-section seconds to stderr. See
 [docs/dev/suite-profile.md](../docs/dev/suite-profile.md).
+`suite-manifest.py` turns a suite run into a manifest and compares serial and isolated runs (`make test-suite-manifest-compare` runs both in full, opt-in); `test-suite-manifest.sh` injects failed, killed, truncated and absent children. See [docs/dev/suite-manifest.md](../docs/dev/suite-manifest.md).
 
 > The split exists so CI proves everything it can on a hosted CI machine, while the things it
 > physically can't do (compile XMRig, reserve HugePages, write MSRs, set the governor, hash) are

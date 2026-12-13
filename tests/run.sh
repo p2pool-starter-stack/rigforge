@@ -6706,7 +6706,7 @@ assert_rc "appliance + missing jq fails hard (#797)" "$apjq_rc" "1"
 assert_contains "appliance + missing jq names the fix (#797)" "$apjq_out" "bake jq into the image"
 assert_absent "appliance + missing jq never installs (#797)" "$apjq_out" "Installing prerequisite"
 
-# tune with no built worker fails clearly.
+echo "== black-box: tune with no build, and an unknown tune flag =="
 TN2="$(mktemp -d "$SANDBOX/tune2.XXXXXX")"
 cp "$ROOT/VERSION" "$TN2/"
 cat >"$TN2/config.json" <<EOF
