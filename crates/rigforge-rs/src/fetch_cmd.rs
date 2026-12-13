@@ -4,7 +4,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use rigforge_core::fetch::{FetchError, Spec, curl_spec, git_spec, resolve_proxy};
+use rigforge_core::fetch::{FetchError, Spec, curl_spec, git_spec, resolve_proxy, unreadable};
 
 fn report(message: &str) -> ExitCode {
     let _ = writeln!(std::io::stderr(), "[ERROR] {message}");
@@ -13,16 +13,12 @@ fn report(message: &str) -> ExitCode {
 
 fn proxy_for(config: &Path) -> Result<Option<String>, FetchError> {
     let appliance = std::env::var_os("RIGFORGE_APPLIANCE").is_some_and(|v| v == "1");
+    let source = config.to_string_lossy();
     if !config.is_file() {
-        return resolve_proxy(None, appliance);
+        return resolve_proxy(None, &source, appliance);
     }
-    let bytes = std::fs::read(config).map_err(|_| {
-        FetchError(
-            "Cannot read tor_socks5 from config.json (unreadable or not a JSON object) — refusing to fetch without knowing whether a proxy is required."
-                .to_owned(),
-        )
-    })?;
-    resolve_proxy(Some(&bytes), appliance)
+    let bytes = std::fs::read(config).map_err(|_| unreadable(&source))?;
+    resolve_proxy(Some(&bytes), &source, appliance)
 }
 
 fn replace_process(spec: &Spec) -> ExitCode {

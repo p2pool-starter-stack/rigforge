@@ -66,7 +66,7 @@ out=$(STANDIN_PROXY_RC=1 native _tor_socks5)
 has "a proxy refusal from the binary is a refusal, not a direct fetch" "$out" "rc=1"
 
 out=$(STANDIN_PROXY_EMPTY=1 native _fetch_curl https://example.test/)
-has "with no proxy configured the shell fetches itself" "$(cat "$D/log")" "standin fetch proxy"
+has "with no proxy configured the shell runs curl itself" "$(STANDIN_PROXY_EMPTY=1 RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/standin" bash -c 'source "$1"; CONFIG_JSON="$2"; curl() { echo shell-curl "$@"; }; _fetch_curl a b' _ "$SCRIPT" "$D/config.json")" "shell-curl a b"
 case "$(cat "$D/log")" in
 *"fetch curl"*)
     echo "  FAIL with no proxy configured the binary is not asked to fetch"
@@ -99,6 +99,31 @@ has "an unknown selection is an error for the fetch layer too" "$out" "Unknown R
 out=$(RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/standin" CFG="$D/absent.json" call _tor_socks5)
 has "an absent config means no proxy without starting the binary" "$out" "rc=0"
 check "an absent config does not start the binary" "" "$(cat "$D/log")"
+
+broken() { RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/missing" call "$@"; }
+out=$(broken _fetch_preflight -C "$D")
+has "preflight names the unusable selection, not an invalid config" "$(
+    export RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/missing"
+    source "$SCRIPT"
+    CONFIG_JSON="$D/config.json"
+    set +e
+    _fetch_preflight -C "$D"
+    echo "$FETCH_PREFLIGHT_REASON"
+)" "is missing or not executable"
+has "preflight refuses without a usable selection" "$out" "rc=1"
+out=$(RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/missing" call _doctor_tor_socks5)
+has "doctor warns that fetches refuse to run, naming the binary" "$out" "is missing or not executable"
+out=$(broken _tor_staged_donation_conflict '{"DONATION":5}')
+has "a staged change is rejected while the selection is unusable" "$out" "rejected rigforge-impl-selection-unusable"
+has "the rejection is a conflict (status 0)" "$out" "rc=0"
+out=$(broken _detect_pkg_manager)
+has "installing packages stops while the selection is unusable" "$out" "is missing or not executable"
+has "installing packages stops with a failure status" "$out" "rc=1"
+out=$(RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/standin" call _detect_pkg_manager)
+has "a usable selection lets package detection run" "$out" "rc=0"
+printf '{"tor_socks5":"bad host:1"}\n' >"$D/bad.json"
+out=$(STANDIN_PROXY_RC=1 CFG="$D/bad.json" native _tor_socks5)
+has "a refusal from the binary ends the shell as the shell's own error does" "$out" "rc=1"
 
 [ "$fail" = 0 ] || exit 1
 echo "fetch native: all checks passed"

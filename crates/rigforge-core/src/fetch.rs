@@ -76,16 +76,21 @@ fn is_hostname(host: &str) -> bool {
     }
 }
 
-pub fn resolve_proxy(config: Option<&[u8]>, appliance: bool) -> Result<Option<String>, FetchError> {
+pub fn unreadable(source: &str) -> FetchError {
+    FetchError(format!(
+        "Cannot read tor_socks5 from {source} (unreadable or not a JSON object) — refusing to fetch without knowing whether a proxy is required."
+    ))
+}
+
+pub fn resolve_proxy(
+    config: Option<&[u8]>,
+    source: &str,
+    appliance: bool,
+) -> Result<Option<String>, FetchError> {
     let Some(bytes) = config else {
         return Ok(None);
     };
-    let unreadable = || {
-        FetchError(
-            "Cannot read tor_socks5 from config.json (unreadable or not a JSON object) — refusing to fetch without knowing whether a proxy is required."
-                .to_owned(),
-        )
-    };
+    let unreadable = || unreadable(source);
     let document = parse_one(bytes, &CONFIG).map_err(|_| unreadable())?;
     if !matches!(document, Value::Obj(_)) {
         return Err(unreadable());

@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use rigforge_core::fetch::{curl_spec, git_spec, resolve_proxy, validate_host_port};
 
 fn resolve(json: &str, appliance: bool) -> Result<Option<String>, String> {
-    resolve_proxy(Some(json.as_bytes()), appliance).map_err(|e| e.to_string())
+    resolve_proxy(Some(json.as_bytes()), "c.json", appliance).map_err(|e| e.to_string())
 }
 
 fn words(list: &[&str]) -> Vec<OsString> {
@@ -18,8 +18,8 @@ fn texts(list: &[OsString]) -> Vec<&str> {
 
 #[test]
 fn a_missing_config_or_an_unset_key_means_no_proxy() {
-    assert_eq!(resolve_proxy(None, false), Ok(None));
-    assert_eq!(resolve_proxy(None, true), Ok(None));
+    assert_eq!(resolve_proxy(None, "c.json", false), Ok(None));
+    assert_eq!(resolve_proxy(None, "c.json", true), Ok(None));
     assert_eq!(resolve(r#"{"pools":[]}"#, false), Ok(None));
     assert_eq!(resolve(r#"{"tor_socks5":null}"#, false), Ok(None));
 }
@@ -56,7 +56,10 @@ fn a_config_that_cannot_be_read_is_refused_never_read_as_no_proxy() {
     for bad in ["{bad", "", "[]", "\"x\"", "null", "{} {}"] {
         for appliance in [false, true] {
             let err = resolve(bad, appliance).expect_err(bad);
-            assert!(err.contains("Cannot read tor_socks5"), "{bad}: {err}");
+            assert!(
+                err.contains("Cannot read tor_socks5 from c.json"),
+                "{bad}: {err}"
+            );
         }
     }
 }
