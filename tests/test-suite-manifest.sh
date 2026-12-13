@@ -353,13 +353,15 @@ manifest compare "$WORK/two-forward.m" "$WORK/two-swapped.m" --grouped >/dev/nul
 expect_refusal "section order is not free in the flat comparison" "reordered" manifest compare "$WORK/two-forward.m" "$WORK/two-swapped.m"
 printf 'PASS: the grouped comparison ignores section order but keeps every skip\n'
 
-sed 's/^pass\t/fial\t/' "$WORK/child-a.m" >"$WORK/unknown-kind.m"
+awk -F'\t' -v OFS='\t' '$1 == "pass" {$1 = "fial"} {print}' "$WORK/child-a.m" >"$WORK/unknown-kind.m"
 expect_refusal "a row of an unknown kind is refused" "unknown-kind.m: manifest has a malformed row" \
     manifest merge "$WORK/unknown-kind.m"
 expect_refusal "covered files can be required of both manifests" "covered files are required but both manifests have no covered rows" \
     manifest compare "$WORK/serial.m" "$WORK/serial.m" --require-covered
 manifest compare "$WORK/cov-a.m" "$WORK/cov-a.m" --require-covered >/dev/null 2>&1 || fail "--require-covered refused manifests that have covered rows"
 
+expect_refusal "a command that cannot start is named" "cannot start /nonexistent/cmd" \
+    manifest run "$WORK/nostart.m" -- /nonexistent/cmd
 rc=0
 manifest compare "$WORK/serial.m" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] || fail "a bad call exited $rc, expected 2"

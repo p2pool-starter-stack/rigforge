@@ -26,7 +26,7 @@ manifest is a tab-separated text file, written after the command ends:
 - `exit`, `summary`, `count`, `end`: the exit status, the suite's own final tally
   (`tests/run.sh`'s counter), the tally of rows and the row count that proves the
   file is whole. The row tally is higher than the summary on the real suite
-  (2910 against 2864 on the CI run of this change's head) because standalone suites
+  (2950 against 2904 on a full run of `tests/run.sh`) because standalone suites
   that `tests/run.sh` calls print ticks of their own. A manifest therefore needs
   the summary to be at most the row tally, not equal to it.
 

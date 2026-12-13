@@ -270,7 +270,10 @@ def compare(path_a, path_b, allow_skips=(), grouped=False, require_covered=False
 
 
 def run(out, covered, command):
-    child = subprocess.Popen(command, stdout=subprocess.PIPE)
+    try:
+        child = subprocess.Popen(command, stdout=subprocess.PIPE)
+    except OSError as exc:
+        raise ManifestError("cannot start %s: %s" % (command[0], exc))
     captured = []
     for raw in child.stdout:
         sys.stdout.buffer.write(raw)
