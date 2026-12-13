@@ -38,8 +38,11 @@ fn main() -> ExitCode {
     } else {
         None
     };
-    let color = std::io::stdout().is_terminal()
-        && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
+    let no_color = std::env::var_os("NO_COLOR");
+    let color = verbs::use_color(
+        std::io::stdout().is_terminal(),
+        no_color.as_deref().map(OsStrExt::as_bytes),
+    );
     let ctx = Context {
         argv0: argv0.as_bytes(),
         color,

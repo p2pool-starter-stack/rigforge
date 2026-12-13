@@ -39,6 +39,10 @@ impl Outcome {
     }
 }
 
+pub fn use_color(stdout_is_terminal: bool, no_color: Option<&[u8]>) -> bool {
+    stdout_is_terminal && no_color.is_none_or(<[u8]>::is_empty)
+}
+
 pub fn is_native(verb: &[u8]) -> bool {
     NATIVE_VERBS.iter().any(|v| v.as_bytes() == verb)
 }
@@ -107,7 +111,7 @@ fn version(ctx: &Context<'_>) -> Outcome {
 }
 
 fn is_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+    b == 0 || matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 
 fn completion(ctx: &Context<'_>, shell: &[u8]) -> Outcome {
@@ -169,6 +173,21 @@ mod tests {
             &args(&["version"]),
         );
         assert_eq!(got, Some(Outcome::ok(b"RigForge 1.2.3\n".to_vec())));
+    }
+
+    #[test]
+    fn version_drops_nul_bytes_like_a_shell_variable() {
+        let got = run(&ctx(Some(b"1.2\x00.3\n"), false), &args(&["version"]));
+        assert_eq!(got, Some(Outcome::ok(b"RigForge 1.2.3\n".to_vec())));
+    }
+
+    #[test]
+    fn colour_needs_a_terminal_and_an_empty_no_color() {
+        assert!(use_color(true, None));
+        assert!(use_color(true, Some(b"")));
+        assert!(!use_color(true, Some(b"1")));
+        assert!(!use_color(false, None));
+        assert!(!use_color(false, Some(b"")));
     }
 
     #[test]
