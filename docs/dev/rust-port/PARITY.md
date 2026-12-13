@@ -36,10 +36,10 @@ Evidence for every row: the native list in `util/impl-handover.sh` is empty, and
 Every `rigforge.sh <verb>` that a unit runs must be a verb the dispatcher knows. Regenerate with:
 
 ```bash
-grep -hE 'Exec[A-Za-z]*=' systemd/*.template rigforge.sh | grep -oE 'rigforge\.sh +[a-z-]+' | awk '{print $2}' | sort -u
+grep -hE 'Exec[A-Za-z]*=' systemd/*.template rigforge.sh | grep -oE 'rigforge\.sh"? +[a-z-]+' | awk '{print $2}' | sort -u
 ```
 
-Today: `api-refresh autotune control-apply control-upgrade msr-apply watchdog`. `tests/test-impl-dispatch.sh` asserts each is a dispatcher label.
+Today: `api-refresh autotune control-apply control-restart control-upgrade msr-apply watchdog` (the restart unit runs the quoted form `rigforge.sh" control-restart`, which is why the pattern takes an optional closing quote). `tests/test-impl-dispatch.sh` asserts each is a dispatcher label.
 
 ## Components
 

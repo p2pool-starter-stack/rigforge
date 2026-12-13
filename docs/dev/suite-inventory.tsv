@@ -282,7 +282,7 @@ make	tests/test-homebrew-formula.sh	Makefile	test-suite	-	6
 make	tests/test-e2e-gate.sh	Makefile	test-suite	-	44
 make	tests/manifest-selftest.sh	Makefile	test-suite	-	8
 make	tests/test-release-bundle.sh	Makefile	test-suite	-	-
-make	tests/test-impl-dispatch.sh	Makefile	test-suite	-	144
+make	tests/test-impl-dispatch.sh	Makefile	test-suite	-	145
 make	tests/test-env-override-gate.sh	Makefile	test-suite	-	14
 make	tests/test-server-deadline.py	Makefile	test-suite	-	13
 make	tests/test-build-deb.sh	Makefile	test-suite	-	36
