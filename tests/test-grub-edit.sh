@@ -244,6 +244,11 @@ GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_DROPIN_DIR="$GRUB_DROPIN_DIR" GRUB_CFG="$GRUB_
 SHIM
         chmod +x "$TMP/ubin/sudo" "$TMP/ubin/update-grub"
         mkdir -p "$TMP/ubin-nogrub"
+        for _d in /usr/bin /bin /usr/sbin /sbin; do
+            for _f in "$_d"/*; do
+                [ -x "$_f" ] && [ "${_f##*/}" != update-grub ] && ln -sf "$_f" "$TMP/ubin-nogrub/${_f##*/}" 2>/dev/null
+            done
+        done
         ln -sf "$TMP/ubin/sudo" "$TMP/ubin-nogrub/sudo"
         unedit() {
             PATH="${UN_PATH:-$TMP/ubin:$PATH}" UN_ROOT="$TMP" RIGFORGE_HOME="$TMP/un" RIGFORGE_APPLIANCE=0 NO_COLOR=1 RIGFORGE_TEST_OVERRIDES=1 \
@@ -305,10 +310,21 @@ SHIM
         check "uninstall regenerates once the managed line is stripped and the drop-in is gone" "$(grep -c 'hugepages' "$TMP/grub.cfg")" 0
 
         clean
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+        (
+            source "$ROOT/rigforge.sh"
+            printf '%s\nGRUB_CMDLINE_LINUX_DEFAULT="x"\n' "$GRUB_DROPIN_MARKER" >"$TMP/grub.d/99-rigforge.cfg"
+        )
+        entry_cfg 'hugepages=3 msr.allow_writes=on'
+        unedit
+        check "a drop-in removal alone regenerates the config" "$(grep -c 'hugepages\|msr.allow_writes' "$TMP/grub.cfg")" 0
+        check "a drop-in removal alone asks for a reboot" "$(grep -c 'Reboot to fully release' "$TMP/un.out")" 1
+
+        clean
         printf 'GRUB_CMDLINE_LINUX_DEFAULT="locked"\n' >"$TMP/grub.d/50-cloudimg-settings.cfg"
         printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
         edit
-        UN_PATH="$TMP/ubin-nogrub:/usr/bin:/bin"
+        UN_PATH="$TMP/ubin-nogrub"
         if PATH="$UN_PATH" command -v update-grub >/dev/null; then
             printf 'SKIP: this host has update-grub on its base PATH\n'
         else

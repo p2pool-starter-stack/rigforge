@@ -67,7 +67,10 @@ grub_dropin_remove() {
     ! _grub_dropin_owned "$file.new" || sudo rm -f "$file.new"
     _grub_dropin_owned "$file" || return 1
     [ "$(tail -n1 "$file")" != "$GRUB_DROPIN_CREATED_DIR" ] || made=true
-    sudo rm -f "$file" || return 1
+    sudo rm -f "$file" || {
+        warn "Could not remove $file: the HugePages parameters stay in the GRUB config."
+        return 1
+    }
     [ "$made" = false ] || sudo rmdir "$dir" 2>/dev/null || true
     log "Removed RigForge's GRUB drop-in $file."
 }
