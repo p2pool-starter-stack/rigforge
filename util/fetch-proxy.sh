@@ -3,9 +3,23 @@
 
 TOR_SOCKS5_LOCAL_DEFAULT="127.0.0.1:9050"
 
+_fetch_native() {
+    type -t _impl_native_helper >/dev/null && _impl_native_helper
+}
+
+_fetch_rs() {
+    local sub="$1"
+    shift
+    RIGFORGE_APPLIANCE="${RIGFORGE_APPLIANCE:-0}" "$_IMPL_BIN" fetch "$sub" "$CONFIG_JSON" "$@"
+}
+
 _tor_socks5() {
     local t v
     [ -f "$CONFIG_JSON" ] || return 0
+    if _fetch_native; then
+        _fetch_rs proxy
+        return
+    fi
     t=$(jq -r 'if has("tor_socks5") then (.tor_socks5 | type) else "unset" end' "$CONFIG_JSON" 2>/dev/null) || error "Cannot read tor_socks5 from $CONFIG_JSON (unreadable or not a JSON object) — refusing to fetch without knowing whether a proxy is required."
     case "$t" in
     unset)
@@ -27,6 +41,10 @@ _tor_socks5() {
 
 _fetch_curl() {
     local s5
+    if _fetch_native; then
+        _fetch_rs curl "$@"
+        return
+    fi
     s5=$(_tor_socks5) || return 1
     if [ -n "$s5" ]; then
         env -u NO_PROXY -u no_proxy curl -q --proxy "socks5h://$s5" "$@"
@@ -37,6 +55,10 @@ _fetch_curl() {
 
 _fetch_git() {
     local s5
+    if _fetch_native; then
+        _fetch_rs git "$@"
+        return
+    fi
     s5=$(_tor_socks5) || return 1
     if [ -n "$s5" ]; then
         env -u NO_PROXY -u no_proxy GIT_CONFIG_NOSYSTEM=1 HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent git -c "http.proxy=socks5h://$s5" -c "remote.origin.proxy=socks5h://$s5" -c protocol.allow=never -c protocol.https.allow=always "$@"

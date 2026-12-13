@@ -2,6 +2,7 @@
 
 pub mod emit;
 pub mod error;
+pub mod fetch;
 pub mod json;
 pub mod limits;
 pub mod num;
