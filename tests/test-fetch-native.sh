@@ -28,7 +28,10 @@ cat >"$D/standin" <<'X'
 #!/usr/bin/env bash
 echo "standin $*" >>"$STANDIN_LOG"
 echo "appliance=${RIGFORGE_APPLIANCE:-unset}" >>"$STANDIN_LOG"
-[ "$2" != proxy ] || echo "10.0.0.1:1080"
+if [ "$2" = proxy ]; then
+    [ -n "${STANDIN_PROXY_EMPTY:-}" ] || echo "10.0.0.1:1080"
+    exit "${STANDIN_PROXY_RC:-0}"
+fi
 exit "${STANDIN_RC:-0}"
 X
 chmod +x "$D/standin"
@@ -59,8 +62,18 @@ out=$(native _fetch_git -C /x fetch origin)
 has "rust mode runs git through the binary with the caller's arguments" "$(cat "$D/log")" "standin fetch git $D/config.json -C /x fetch origin"
 out=$(STANDIN_RC=7 native _fetch_curl https://example.test/)
 has "the binary's exit status comes back from the fetch" "$out" "rc=7"
-out=$(STANDIN_RC=1 native _tor_socks5)
+out=$(STANDIN_PROXY_RC=1 native _tor_socks5)
 has "a proxy refusal from the binary is a refusal, not a direct fetch" "$out" "rc=1"
+
+out=$(STANDIN_PROXY_EMPTY=1 native _fetch_curl https://example.test/)
+has "with no proxy configured the shell fetches itself" "$(cat "$D/log")" "standin fetch proxy"
+case "$(cat "$D/log")" in
+*"fetch curl"*)
+    echo "  FAIL with no proxy configured the binary is not asked to fetch"
+    fail=1
+    ;;
+*) echo "  ok   with no proxy configured the binary is not asked to fetch" ;;
+esac
 
 out=$(native _tor_apt_proxy_opts)
 has "apt options are built from the binary's proxy" "$out" "Acquire::http::Proxy=socks5h://10.0.0.1:1080"

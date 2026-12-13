@@ -41,12 +41,12 @@ _tor_socks5() {
 
 _fetch_curl() {
     local s5
-    if _fetch_native; then
-        _fetch_rs curl "$@"
-        return
-    fi
     s5=$(_tor_socks5) || return 1
     if [ -n "$s5" ]; then
+        if _fetch_native; then
+            _fetch_rs curl "$@"
+            return
+        fi
         env -u NO_PROXY -u no_proxy curl -q --proxy "socks5h://$s5" "$@"
     else
         curl "$@"
@@ -55,12 +55,12 @@ _fetch_curl() {
 
 _fetch_git() {
     local s5
-    if _fetch_native; then
-        _fetch_rs git "$@"
-        return
-    fi
     s5=$(_tor_socks5) || return 1
     if [ -n "$s5" ]; then
+        if _fetch_native; then
+            _fetch_rs git "$@"
+            return
+        fi
         env -u NO_PROXY -u no_proxy GIT_CONFIG_NOSYSTEM=1 HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent git -c "http.proxy=socks5h://$s5" -c "remote.origin.proxy=socks5h://$s5" -c protocol.allow=never -c protocol.https.allow=always "$@"
     else
         git "$@"
