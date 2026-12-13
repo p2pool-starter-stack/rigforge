@@ -3,32 +3,9 @@
 
 TOR_SOCKS5_LOCAL_DEFAULT="127.0.0.1:9050"
 
-_fetch_selection_gate() {
-    _impl_select
-}
-
-_fetch_selection_error() {
-    local msg
-    msg=$(_impl_select 2>&1) || {
-        msg=$(printf '%s' "$msg" | sed "s/$(printf '\033')\[[0-9;]*m//g")
-        printf '%s' "${msg#\[ERROR\] }"
-        return 1
-    }
-}
-
-_fetch_rs() {
-    local sub="$1"
-    shift
-    RIGFORGE_APPLIANCE="${RIGFORGE_APPLIANCE:-0}" "$_IMPL_BIN" fetch "$sub" "$CONFIG_JSON" "$@"
-}
-
 _tor_socks5() {
     local t v
     [ -f "$CONFIG_JSON" ] || return 0
-    if _impl_native_helper; then
-        _fetch_rs proxy || exit 1
-        return 0
-    fi
     t=$(jq -r 'if has("tor_socks5") then (.tor_socks5 | type) else "unset" end' "$CONFIG_JSON" 2>/dev/null) || error "Cannot read tor_socks5 from $CONFIG_JSON (unreadable or not a JSON object) — refusing to fetch without knowing whether a proxy is required."
     case "$t" in
     unset)
@@ -46,6 +23,12 @@ _tor_socks5() {
     [ -n "$v" ] || error "tor_socks5 is an empty string — remove the key, or give it a host:port such as 127.0.0.1:9050."
     _validate_host_port "$v" "tor_socks5" 9050
     printf '%s\n' "$v"
+}
+
+_fetch_rs() {
+    local sub="$1"
+    shift
+    RIGFORGE_APPLIANCE="${RIGFORGE_APPLIANCE:-0}" "$_IMPL_BIN" fetch "$sub" "$CONFIG_JSON" "$@"
 }
 
 _fetch_curl() {
@@ -77,12 +60,8 @@ _fetch_git() {
 }
 
 _fetch_preflight() {
-    local s5 url sel
+    local s5 url
     FETCH_PREFLIGHT_REASON=""
-    sel=$(_fetch_selection_error) || {
-        FETCH_PREFLIGHT_REASON="$sel — refusing to fetch"
-        return 1
-    }
     s5=$(_tor_socks5 2>/dev/null) || {
         FETCH_PREFLIGHT_REASON="tor_socks5 in config.json is invalid — refusing to fetch"
         return 1
@@ -110,11 +89,7 @@ _fetch_proxy_reachable() {
 }
 
 _doctor_tor_socks5() {
-    local s5 sel
-    sel=$(_fetch_selection_error) || {
-        _ck_warn "$sel — RigForge's own fetches refuse to run until the selection is repaired" tor-socks5
-        return 0
-    }
+    local s5
     s5=$(_tor_socks5 2>/dev/null) || {
         _ck_warn "tor_socks5 in config.json is invalid — RigForge's own fetches will refuse to run until it is a host:port" tor-socks5
         return 0
@@ -159,11 +134,7 @@ _tor_proxy_env() {
 }
 
 _tor_staged_donation_conflict() {
-    local tor sel
-    sel=$(_fetch_selection_error) || {
-        echo "rejected rigforge-impl-selection-unusable (the fetch layer cannot tell whether tor_socks5 is set: $sel)"
-        return 0
-    }
+    local tor
     tor=$(_tor_socks5 2>/dev/null)
     [ -n "$tor" ] || return 1
     printf '%s' "$1" | jq -e 'has("DONATION") and ((if .DONATION == null then 0 else .DONATION end | tostring) != "0")' >/dev/null 2>&1 || return 1

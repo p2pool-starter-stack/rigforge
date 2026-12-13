@@ -50,14 +50,6 @@ pub fn run(args: &[OsString]) -> ExitCode {
         Err(error) => return report(&error.to_string()),
     };
     match sub.to_str() {
-        Some("proxy") if rest.is_empty() => {
-            if let Some(proxy) = proxy
-                && writeln!(std::io::stdout().lock(), "{proxy}").is_err()
-            {
-                return ExitCode::FAILURE;
-            }
-            ExitCode::SUCCESS
-        }
         Some("curl") => replace_process(&curl_spec(proxy.as_deref(), &rest)),
         Some("git") => replace_process(&git_spec(proxy.as_deref(), &rest)),
         _ => usage(),
@@ -67,7 +59,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
 fn usage() -> ExitCode {
     let _ = writeln!(
         std::io::stderr(),
-        "usage: rigforge-rs fetch (proxy|curl|git) <config.json> [args...]"
+        "usage: rigforge-rs fetch (curl|git) <config.json> [args...]"
     );
     ExitCode::from(2)
 }

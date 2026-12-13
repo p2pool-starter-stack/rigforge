@@ -53,36 +53,18 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_proxy_subcommand_prints_the_resolved_proxy() {
-    let dir = scratch("proxy");
-    let config = write_config(&dir, r#"{"tor_socks5":"127.0.0.1:9150"}"#);
-    let out = fetch(&config, "proxy", &[], false);
-    assert!(out.status.success());
-    assert_eq!(text(&out.stdout), "127.0.0.1:9150\n");
-
-    let config = write_config(&dir, r#"{"pools":[]}"#);
-    let out = fetch(&config, "proxy", &[], true);
-    assert_eq!(text(&out.stdout), "127.0.0.1:9050\n");
-    let out = fetch(&config, "proxy", &[], false);
-    assert!(out.status.success());
-    assert_eq!(text(&out.stdout), "");
-
-    let missing = dir.join("absent.json");
-    let out = fetch(&missing, "proxy", &[], true);
-    assert!(out.status.success());
-    assert_eq!(text(&out.stdout), "");
-}
-
-#[test]
-fn the_proxy_subcommand_refuses_an_invalid_config_with_status_one() {
+fn an_invalid_config_refuses_the_fetch_with_status_one_and_runs_nothing() {
     let dir = scratch("invalid");
+    let origin = sink();
+    let url = format!("http://{}/", origin.addr);
     for body in [
         "{bad",
         r#"{"tor_socks5":"socks5://x:9050"}"#,
         r#"{"tor_socks5":""}"#,
+        r#"{"tor_socks5":9050}"#,
     ] {
         let config = write_config(&dir, body);
-        let out = fetch(&config, "proxy", &[], false);
+        let out = run_curl(&config, &url);
         assert_eq!(out.status.code(), Some(1), "{body}");
         assert_eq!(text(&out.stdout), "");
         let err = text(&out.stderr);
@@ -91,6 +73,31 @@ fn the_proxy_subcommand_refuses_an_invalid_config_with_status_one() {
             "{err}"
         );
     }
+    assert_eq!(origin.hits.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_unreadable_config_names_its_path() {
+    let dir = scratch("path");
+    let config = write_config(&dir, "{bad");
+    let out = fetch(&config, "curl", &["http://127.0.0.1:1/"], false);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains(config.to_string_lossy().as_ref()));
+}
+
+#[test]
+fn the_appliance_default_proxy_fails_closed_when_nothing_listens() {
+    let dir = scratch("appliance");
+    let origin = sink();
+    let url = format!("http://{}/", origin.addr);
+    let config = write_config(&dir, r#"{"pools":[]}"#);
+    let out = fetch(&config, "curl", &["-sS", "--max-time", "10", &url], true);
+    assert!(!out.status.success());
+    assert_eq!(origin.hits.load(Ordering::SeqCst), 0);
+    let opted_out = write_config(&dir, r#"{"tor_socks5":null}"#);
+    let out = fetch(&opted_out, "curl", &["-sS", "--max-time", "10", &url], true);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(origin.hits.load(Ordering::SeqCst), 1);
 }
 
 #[test]

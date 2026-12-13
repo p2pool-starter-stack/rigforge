@@ -121,7 +121,8 @@ if [ -f /opt/rigforge-rs ]; then
     before="$(upstream_hits)"
     out="$(rf upgrade --check)"
     mv "$WORK/bin/rigforge-rs.off" "$WORK/bin/rigforge-rs"
-    assert_contains "without the binary the fetch is refused, not made by the shell" "$out" "is missing or not executable"
+    assert_contains "without the binary the fetch fails closed, not made by the shell" "$out" "through tor_socks5 (no direct fallback)"
+    assert_eq "without the binary the release check found nothing" "$(printf %s "$out" | grep -c "A newer RigForge")" "0"
     assert_eq "nothing reached the upstream without the binary" "$(upstream_hits)" "$before"
 fi
 

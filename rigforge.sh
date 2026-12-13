@@ -786,7 +786,6 @@ _activate_xmrig_build() {
 # manager is found. Split from install_dependencies so the setup --dry-run plan (#146) reuses the
 # EXACT list and check — never a second copy to drift.
 _detect_pkg_manager() {
-    _fetch_selection_gate
     DEP_LIST=""
     DEP_CHECK=""
     DEP_INSTALL=""
@@ -875,7 +874,6 @@ install_dependencies() {
     fi
     _package_install && { log "Package install ($(_package_channel)): the package manager owns the dependencies — skipping package install." && return 0; }
     if [ "$OS_TYPE" == "Darwin" ]; then
-        _fetch_selection_gate
         log "Installing macOS dependencies..."
         if command -v brew &>/dev/null; then
             local brew_prefix=""
