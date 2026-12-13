@@ -39,7 +39,9 @@ python3 tests/suite-manifest.py merge child1.manifest child2.manifest > isolated
 python3 tests/suite-manifest.py compare serial.manifest isolated.manifest
 ```
 
-`merge` is the aggregate guard for isolated workers: it concatenates the children in
+`merge` is the aggregate guard for a driver that records one manifest per worker
+(`suite-parallel.py` aggregates its workers itself and is recorded as one stream with
+`run`; its own faults are covered below): it concatenates the children in
 the order given, sums the children's summaries, lists each covered file once, and
 exits 1, naming the child, when a manifest is absent, empty or truncated, a child
 recorded a failed assertion row or a nonzero exit, a child has no summary (it
@@ -49,7 +51,8 @@ error (2).
 `compare` applies the same checks to both manifests, then exits 1 with one line per
 difference: rows missing from or added to the isolated run, a repeat count changed,
 the same rows reordered, the summaries or platform counts differing, and covered
-files differing. A skip is compared with its section, so one that moves to another
+files differing (`--require-covered` also fails when either side has none, for a
+comparison of two kcov runs). A skip is compared with its section, so one that moves to another
 section is a difference; a skip that differs fails unless its reason matches
 `--allow-skip REGEX`.
 
@@ -78,8 +81,9 @@ directory and runs the grouped comparison. It takes about fifteen minutes (both 
 run in full), so it is opt-in and not part of `make test-suite`; a pull request that
 changes how the suite is split should quote its result. `tests/test-suite-manifest.sh`
 runs the real `suite-parallel.py` on a small fixture suite inside `make test-suite`
-and checks that its manifest is identical to the serial one and that a lost or
-changed assertion is named.
+and checks that its manifest is identical to the serial one, that a lost or
+changed assertion is named, and that a killed worker or a failed assertion in a
+worker makes both the driver and the comparison fail.
 
 The kcov job (`tests/coverage.sh`) emits no manifest; record one with
 `--covered coverage/cobertura.xml` when comparing covered files.

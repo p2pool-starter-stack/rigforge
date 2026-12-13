@@ -178,10 +178,10 @@ order:
 - `section`: a `== ... ==` header in `tests/run.sh`, plus `(preamble)` for what runs
   before the first header (191 rows). A header that expands a variable is listed
   as written, for example `linux $HOST_OS deployment`.
-- `sourced`: a suite sourced into `tests/run.sh`, sharing its pass counter (11).
+- `sourced`: a suite sourced into `tests/run.sh`, sharing its pass counter (12).
 - `chained`: a suite `tests/run.sh` runs as a subprocess, including the ones run by
-  loops and the Python ones (48).
-- `make`: a suite `make test-suite` runs after `tests/run.sh` (34).
+  loops and the Python ones (50).
+- `make`: a suite `make test-suite` runs after `tests/run.sh` (38).
 
 Columns: kind, unit, caller, call site (the run.sh section header above the call, or
 the make target), stream passes, standalone passes.

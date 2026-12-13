@@ -9,6 +9,7 @@ FAIL_LINE = re.compile(r"^\s*\x1b\[1;31m✗\x1b\[0m (.*)$")
 SKIP_LINE = re.compile(r"^\s*SKIP:\s*(.*)$")
 SUMMARY = re.compile(r"rigforge tests: \x1b\[1;32m(\d+) passed\x1b\[0m, (?:0 failed|\x1b\[1;31m(\d+) failed)")
 BANNER = re.compile(r"^suite-parallel: worker \d+ \(")
+KINDS = ("section", "pass", "fail", "skip", "platform", "covered", "exit", "summary", "count", "end")
 MAGIC = "# rigforge-suite-manifest 1"
 PLATFORMS = ("macos", "darwin", "linux", "arm64", "aarch64", "x86_64", "epyc", "ryzen", "x3d", "intel", "threadripper", "apple")
 
@@ -113,7 +114,7 @@ def load(path, label):
     if not body or not body[-1].startswith("end\t"):
         raise ManifestError("%s: manifest is truncated (no end row)" % label)
     rows = [tuple(line.split("\t", 1)) for line in body]
-    if any(len(row) != 2 for row in rows):
+    if any(len(row) != 2 or row[0] not in KINDS for row in rows):
         raise ManifestError("%s: manifest has a malformed row" % label)
     try:
         declared = int(rows[-1][1])
@@ -234,7 +235,7 @@ def diff_blocks(blocks_a, blocks_b):
     return problems
 
 
-def compare(path_a, path_b, allow_skips=(), grouped=False):
+def compare(path_a, path_b, allow_skips=(), grouped=False, require_covered=False):
     rows_a = settle(load(path_a, "serial"), "serial")
     rows_b = settle(load(path_b, "isolated"), "isolated")
     problems = []
@@ -252,6 +253,8 @@ def compare(path_a, path_b, allow_skips=(), grouped=False):
         problems.append("platform variants differ: %s vs %s" % (plat_a, plat_b))
     cov_a = sequence(rows_a, ("covered",))
     cov_b = sequence(rows_b, ("covered",))
+    if require_covered and not (cov_a and cov_b):
+        problems.append("covered files are required but %s no covered rows" % ("both manifests have" if not (cov_a or cov_b) else "one manifest has"))
     if cov_a != cov_b:
         problems.append("covered files differ: %s" % sorted(text for _, text in set(cov_a) ^ set(cov_b)))
     skips_a = sequence(rows_a, ("skip",))
@@ -261,7 +264,7 @@ def compare(path_a, path_b, allow_skips=(), grouped=False):
         for row in sorted(set(left) | set(right)):
             if left.get(row, 0) != right.get(row, 0) and not any(re.search(pattern, row[1].split("\t")[0]) for pattern in allow_skips):
                 problems.append("skip differs without an allowed reason: %s in section %s (%d -> %d)" % (row[1].split("\t")[0], row[1].split("\t")[1], left.get(row, 0), right.get(row, 0)))
-        if not problems and sorted(skips_a) == sorted(skips_b):
+        if not grouped and not problems and sorted(skips_a) == sorted(skips_b):
             problems.append("skips reordered")
     return problems
 
@@ -283,7 +286,7 @@ def run(out, covered, command):
 
 USAGE = (
     "usage: suite-manifest.py run OUT [--covered REPORT] -- command... | merge CHILD... | "
-    "compare SERIAL ISOLATED [--grouped] [--allow-skip REGEX]...\n"
+    "compare SERIAL ISOLATED [--grouped] [--require-covered] [--allow-skip REGEX]...\n"
 )
 
 
@@ -304,17 +307,21 @@ def main(argv):
         if len(argv) >= 4 and argv[1] == "compare":
             allow = []
             grouped = False
+            require_covered = False
             rest = argv[4:]
             while rest:
                 if rest[0] == "--grouped":
                     grouped, rest = True, rest[1:]
+                    continue
+                if rest[0] == "--require-covered":
+                    require_covered, rest = True, rest[1:]
                     continue
                 if rest[0] != "--allow-skip" or len(rest) < 2:
                     sys.stderr.write(USAGE)
                     return 2
                 allow.append(rest[1])
                 rest = rest[2:]
-            problems = compare(argv[2], argv[3], allow, grouped)
+            problems = compare(argv[2], argv[3], allow, grouped, require_covered)
             for problem in problems:
                 sys.stderr.write("suite-manifest: %s\n" % problem)
             if problems:

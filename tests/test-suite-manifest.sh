@@ -281,6 +281,10 @@ ok "alpha sees $SHARED"
 ALPHA_VAR=set
 echo "== beta =="
 ok "beta one"
+case "${FAULT:-}" in
+kill) kill -9 $$ ;;
+bad) bad "beta bad" ;;
+esac
 echo "  SKIP: beta extra needs python3"
 bash -c 'printf "  \033[1;32m✓\033[0m nested beta tick\n"'
 ok "beta sees ${ALPHA_VAR:-unset}"
@@ -302,6 +306,22 @@ manifest compare "$WORK/fx-serial.m" "$WORK/fx-isolated.m" --grouped >"$WORK/gro
 printf 'PASS: the real isolated driver and the serial run have identical grouped manifests\n'
 expect_refusal "an ungrouped comparison sees the worker order and banners" "suite-parallel: worker" \
     manifest compare "$WORK/fx-serial.m" "$WORK/fx-isolated.m"
+driver_run() { manifest run "$1" -- python3 -I "$ROOT/tests/suite-parallel.py" --run-sh "$WORK/fx/tests/run.sh" --groups "$WORK/fx/groups.tsv" --root "$WORK/fx" >/dev/null 2>&1; }
+rc=0
+export FAULT=kill
+driver_run "$WORK/fx-killed.m" || rc=$?
+unset FAULT
+[ "$rc" != 0 ] || fail "the isolated driver passed with a killed worker"
+expect_refusal "a killed isolated worker fails the comparison" "isolated: the child died before its summary" \
+    manifest compare "$WORK/fx-serial.m" "$WORK/fx-killed.m" --grouped
+rc=0
+export FAULT=bad
+driver_run "$WORK/fx-bad.m" || rc=$?
+unset FAULT
+[ "$rc" != 0 ] || fail "the isolated driver passed with a failed assertion"
+expect_refusal "a failed assertion in an isolated worker fails the comparison" "isolated: 1 failed assertion.*beta bad" \
+    manifest compare "$WORK/fx-serial.m" "$WORK/fx-bad.m" --grouped
+
 awk -F'\t' '$1 == "pass" && $2 == "gamma" {next} {print}' "$WORK/fx-isolated.m" | grep -v '^end	' >"$WORK/fx-lost.m"
 printf 'end\t%s\n' "$(($(wc -l <"$WORK/fx-lost.m")))" >>"$WORK/fx-lost.m"
 sed -i.bak 's/^count	6	0$/count	5	0/' "$WORK/fx-lost.m"
@@ -310,6 +330,35 @@ expect_refusal "a lost assertion in the isolated run names its section" "missing
 awk -F'\t' '$1 == "pass" && $2 == "beta one" {print "pass\tbeta two"; next} {print}' "$WORK/fx-isolated.m" >"$WORK/fx-swapped.m"
 expect_refusal "a changed assertion in the isolated run fails" "added in isolated in section beta: pass beta two" \
     manifest compare "$WORK/fx-serial.m" "$WORK/fx-swapped.m" --grouped
+
+group_two_forward() {
+    section "unit: one"
+    ok "first"
+    echo "  SKIP: needs one"
+    section "unit: two"
+    ok "second"
+    echo "  SKIP: needs two"
+}
+group_two_swapped() {
+    section "unit: two"
+    ok "second"
+    echo "  SKIP: needs two"
+    section "unit: one"
+    ok "first"
+    echo "  SKIP: needs one"
+}
+run_manifest "$WORK/two-forward.m" group_two_forward
+run_manifest "$WORK/two-swapped.m" group_two_swapped
+manifest compare "$WORK/two-forward.m" "$WORK/two-swapped.m" --grouped >/dev/null 2>&1 || fail "section order with its skips is not free in the grouped comparison"
+expect_refusal "section order is not free in the flat comparison" "reordered" manifest compare "$WORK/two-forward.m" "$WORK/two-swapped.m"
+printf 'PASS: the grouped comparison ignores section order but keeps every skip\n'
+
+sed 's/^pass\t/fial\t/' "$WORK/child-a.m" >"$WORK/unknown-kind.m"
+expect_refusal "a row of an unknown kind is refused" "unknown-kind.m: manifest has a malformed row" \
+    manifest merge "$WORK/unknown-kind.m"
+expect_refusal "covered files can be required of both manifests" "covered files are required but both manifests have no covered rows" \
+    manifest compare "$WORK/serial.m" "$WORK/serial.m" --require-covered
+manifest compare "$WORK/cov-a.m" "$WORK/cov-a.m" --require-covered >/dev/null 2>&1 || fail "--require-covered refused manifests that have covered rows"
 
 rc=0
 manifest compare "$WORK/serial.m" >/dev/null 2>&1 || rc=$?
