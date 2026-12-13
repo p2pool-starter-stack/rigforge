@@ -148,6 +148,7 @@ jobs:
         id: assert_test_suite
         env:
           RIGFORGE_SUITE_PROFILE: "1"
+          RIGFORGE_IMPL: bash
         run: make test-suite
       - name: "assert: categorize outcome"
         id: assert_categorize
