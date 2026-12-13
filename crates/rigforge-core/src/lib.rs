@@ -8,7 +8,6 @@ pub mod limits;
 pub mod num;
 pub mod ops;
 pub mod sha256;
-pub mod system;
 pub mod text;
 pub mod verbs;
 

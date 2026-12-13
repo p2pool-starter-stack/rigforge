@@ -24,9 +24,10 @@ fn main() -> ExitCode {
         .filter(|l| !l.is_empty())
         .unwrap_or(home);
     let args: Vec<Vec<u8>> = rest.into_iter().map(OsStringExt::into_vec).collect();
-    let needs_version = args
-        .first()
-        .is_some_and(|verb| matches!(verb.as_slice(), b"version" | b"--version" | b"-v"));
+    let needs_version = args.first().is_some_and(|verb| {
+        matches!(verb.as_slice(), b"version" | b"--version" | b"-v")
+            && args.get(1).is_none_or(Vec::is_empty)
+    });
     let version_file = if needs_version {
         match read_version_file(PathBuf::from(lib)) {
             Ok(text) => text,

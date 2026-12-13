@@ -176,13 +176,27 @@ fn the_binary_is_really_the_one_that_runs_in_rust_mode() {
             "{verb}"
         );
     }
-    for verb in ["status", "doctor", "bogus-verb"] {
-        let out = run(&t, "rust", stand_in.as_os_str(), &strs(&[verb]));
-        assert!(
-            !String::from_utf8_lossy(&out.stdout).contains("native-ran"),
-            "{verb} must stay on the Bash path"
-        );
-    }
+    let list = fs::read_to_string(repo().join("util/impl-handover.sh")).expect("read handover");
+    let line = list
+        .lines()
+        .find_map(|l| l.strip_prefix("_IMPL_NATIVE_VERBS=\""))
+        .expect("native list");
+    let mut native: Vec<&str> = line.trim_end_matches('"').split(' ').collect();
+    native.sort_unstable();
+    assert_eq!(
+        native,
+        [
+            "--help",
+            "--version",
+            "-h",
+            "-v",
+            "completion",
+            "help",
+            "version"
+        ]
+    );
+    let out = run(&t, "rust", stand_in.as_os_str(), &strs(&["bogus-verb"]));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("native-ran"));
 }
 
 #[test]
@@ -204,4 +218,17 @@ fn a_verb_that_is_not_native_is_refused_by_the_binary() {
         .expect("runs");
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn an_extra_argument_is_refused_before_an_unreadable_version_file_is_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tree("v-unreadable", Some("1.0.0\n"));
+    let path = t.join("VERSION");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("chmod");
+    if fs::File::open(&path).is_ok() {
+        return;
+    }
+    same(&t, &strs(&["version", "x"]));
+    same(&t, &strs(&["-v", "x"]));
 }
