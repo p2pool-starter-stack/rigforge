@@ -252,6 +252,10 @@ These are why a reboot is needed on Linux:
   in effect and does not ask for a reboot. If `grub.cfg` is unreadable even through `sudo`, has no kernel entry, or
   `GRUB_DEFAULT`, in `/etc/default/grub` or a later `grub.d` drop-in, selects an entry other than the first, setup warns that it could not verify and keeps the
   reboot request.
+  `uninstall` deletes `/etc/default/grub.d/99-rigforge.cfg` (and a leftover `99-rigforge.cfg.new`) when it is a regular
+  file with the first-line marker, strips the managed tokens from `/etc/default/grub` and runs `update-grub` once, so
+  `/etc/default/grub.d` holds what it held before setup and the generated config no longer carries them. A symlink
+  or an administrator-owned `99-rigforge.cfg` without the marker, and every other drop-in, are left untouched.
 - MSR access. Loads the `msr` module and sets the hardware-prefetcher / cache model-specific
   registers XMRig recommends for the CPU. (Blocked by Secure Boot; see
   [troubleshooting](operations.md#troubleshooting).)

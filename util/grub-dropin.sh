@@ -51,12 +51,25 @@ _grub_selected_is_first() {
     [ -z "$sel" ] || [ "$sel" = 0 ]
 }
 
+_grub_dropin_dir() {
+    printf '%s' "${GRUB_DROPIN_DIR:-${GRUB_DEFAULT%/*}/grub.d}"
+}
+
+grub_dropin_remove() {
+    local file
+    file="$(_grub_dropin_dir)/$GRUB_DROPIN_NAME"
+    sudo rm -f "$file.new"
+    [ -f "$file" ] && [ ! -L "$file" ] && [ "$(head -n1 "$file" 2>/dev/null)" = "$GRUB_DROPIN_MARKER" ] || return 1
+    sudo rm -f "$file" || return 1
+    log "Removed RigForge's GRUB drop-in $file."
+}
+
 grub_dropin_ensure() {
     local tokens dir cfg file body entry
     GRUB_DROPIN_WROTE=false
     tokens=$(_grub_managed_tokens "$1")
     [ -n "$tokens" ] || return 0
-    dir="${GRUB_DROPIN_DIR:-${GRUB_DEFAULT%/*}/grub.d}"
+    dir=$(_grub_dropin_dir)
     cfg="${GRUB_CFG:-}"
     if [ -z "$cfg" ]; then
         if [ "$GRUB_DEFAULT" = /etc/default/grub ]; then cfg=/boot/grub/grub.cfg; else cfg="${GRUB_DEFAULT%/*}/grub.cfg"; fi

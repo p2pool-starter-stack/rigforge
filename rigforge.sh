@@ -2200,6 +2200,8 @@ uninstall() {
         fi
         sudo rmdir "$HUGEPAGES_1G_DIR" 2>/dev/null || true
 
+        local _regen=false
+        grub_dropin_remove && _regen=true
         if [ -f "$GRUB_DEFAULT" ] && grub_cmdline_editable "$GRUB_DEFAULT"; then
             local cur stripped
             cur=$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"$/\1/p' "$GRUB_DEFAULT" | head -n1)
@@ -2207,13 +2209,16 @@ uninstall() {
             if [ "$cur" != "$stripped" ]; then
                 [ -e "$GRUB_DEFAULT.bak" ] || sudo cp "$GRUB_DEFAULT" "$GRUB_DEFAULT.bak"
                 sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$(_sed_escape_replacement "$stripped")\"|" "$GRUB_DEFAULT"
-                if command -v update-grub >/dev/null; then
-                    sudo update-grub
-                    REBOOT_REQUIRED=true
-                else
-                    warn "'update-grub' not found — revert your bootloader config manually."
-                fi
+                _regen=true
                 log "Reverted RigForge's GRUB kernel parameters."
+            fi
+        fi
+        if [ "$_regen" = true ]; then
+            if command -v update-grub >/dev/null; then
+                sudo update-grub
+                REBOOT_REQUIRED=true
+            else
+                warn "'update-grub' not found — revert your bootloader config manually."
             fi
         fi
 
