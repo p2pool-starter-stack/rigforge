@@ -1,10 +1,6 @@
 # shellcheck shell=bash
-# ACCESS_TOKENS phase for e2e-pithead.sh (#516), split out to stay under e2e-pithead.sh's file
-# budget (docs/dev/file-budget.tsv) — same convention as e2e-pithead-control.sh. Sourced by
-# e2e-pithead.sh AFTER phase()/ok()/bad()/set_cfg()/$CFG are defined; must not be run standalone.
-# Probe without a bearer or a write: HTTP 401 establishes a listening, gated service,
-# not successful revocation. The revoked bearer must still get its own HTTP 401 below.
-_access_tokens_ready() { # <api|control> <port> <setup|revocation>
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-wait.sh"
+_access_tokens_ready() {
     local service="$1" port="$2" stage="$3" path=health started=$SECONDS code=000 rc=0 active=0 remaining
     [ "$service" != control ] || path=status
     while [ "$((SECONDS - started))" -lt 30 ]; do
@@ -65,13 +61,7 @@ phase_access_tokens() {
     rm -f "$resp"
     [ "$code" = 202 ] && [ -n "$cid" ] && ok "a non-master ACCESS_TOKENS entry authenticates :8082's POST /apply (#516, change_id=$cid)" ||
         bad ":8082 POST /apply with the bench entry returned HTTP '$code' (expected 202)"
-    while [ "$waited" -lt 300 ]; do
-        body=$(_control_curl "$bench" -fsS --max-time 5 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null || true)
-        st=$(printf '%s' "$body" | jq -r '.status // empty' 2>/dev/null || true)
-        case "$st" in applied | rejected | rolled_back | failed) break ;; esac
-        sleep 5
-        waited=$((waited + 5))
-    done
+    wait_change_terminal "$bench" "$port" "$cid" 300
     [ "$st" = applied ] && ok "DONATION $cur -> $new reached 'applied' via the bench entry within ${waited}s (#516)" ||
         bad "bench-entry DONATION change $cid did not reach 'applied' within 300s (last status: ${st:-unreachable})"
 
