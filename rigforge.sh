@@ -699,7 +699,7 @@ parse_config() {
 # `_` are the comment convention (config.reference.json's own _docs); RIG_NAME is reserved for the
 # #1 image seed. Warn NAMES only, never values — a fat-fingered token must not land in a log.
 _warn_unknown_config_keys() {
-    local known="pools ACCESS_TOKEN ACCESS_TOKENS ACCESS_TOKENS_UPDATE DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id"
+    local known="pools ACCESS_TOKEN ACCESS_TOKENS ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id"
     local known_pool="url user pass keepalive tls enabled tls-fingerprint socks5 rig-id nicehash algo coin sni daemon daemon-poll-interval daemon-job-timeout daemon-zmq-port"
     local k lk m hit hint unknown_seen=0 kl
     kl=$(printf '%s' "$known" | tr '[:upper:]' '[:lower:]')
@@ -1390,13 +1390,14 @@ install_control() (
     trap 'rc=$?; if [ "$rc" -ne 0 ]; then _stop_control_receiver || true; fi; exit "$rc"' EXIT
     local svc="$SYSTEMD_DIR/rigforge-control.service" asvc="$SYSTEMD_DIR/rigforge-control-apply.service" apath="$SYSTEMD_DIR/rigforge-control-apply.path"
     local usvc="$SYSTEMD_DIR/rigforge-control-upgrade.service" upath="$SYSTEMD_DIR/rigforge-control-upgrade.path"
+    local rsvc="$SYSTEMD_DIR/rigforge-control-restart.service" rpath="$SYSTEMD_DIR/rigforge-control-restart.path"
     _stop_control_receiver || return 1
     if [ "${CONTROL_MODE:-disabled}" = "disabled" ]; then
         local u units=()
-        for u in rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path; do [ ! -f "$SYSTEMD_DIR/$u" ] || units+=("$u"); done
+        for u in rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path; do [ ! -f "$SYSTEMD_DIR/$u" ] || units+=("$u"); done
         if [ "${#units[@]}" -gt 0 ]; then
             sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now "${units[@]}" 2>/dev/null || return 1
-            sudo rm -f "$svc" "$asvc" "$apath" "$usvc" "$upath" && sudo systemctl daemon-reload 2>/dev/null || return 1
+            sudo rm -f "$svc" "$asvc" "$apath" "$usvc" "$upath" "$rsvc" "$rpath" && sudo systemctl daemon-reload 2>/dev/null || return 1
             log "Writable control path disabled."
         fi
         return 0
@@ -1410,6 +1411,10 @@ install_control() (
         envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
         <"$(_lib_dir)/systemd/rigforge-control-apply.service.template" | _unit_split_env | sudo tee "$asvc" >/dev/null || return 1
     sudo tee "$apath" <"$(_lib_dir)/systemd/rigforge-control-apply.path.template" >/dev/null || return 1
+    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" \
+        envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' \
+        <"$(_lib_dir)/systemd/rigforge-control-restart.service.template" | _unit_split_env | sudo tee "$rsvc" >/dev/null || return 1
+    sudo tee "$rpath" <"$(_lib_dir)/systemd/rigforge-control-restart.path.template" >/dev/null || return 1
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
         RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" \
             envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
@@ -1421,7 +1426,7 @@ install_control() (
     fi
     install_api_firewall || return 1
     sudo systemctl daemon-reload || return 1
-    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-apply.path 2>/dev/null || return 1
+    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-apply.path rigforge-control-restart.path 2>/dev/null || return 1
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
         sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-upgrade.path 2>/dev/null || return 1
     fi
@@ -2156,11 +2161,12 @@ uninstall() {
         sudo rm -f "$SYSTEMD_DIR/rigforge-api.socket" "$SYSTEMD_DIR/rigforge-api@.service" \
             "$SYSTEMD_DIR/rigforge-api.service" "$SYSTEMD_DIR/rigforge-api-refresh.service" "$SYSTEMD_DIR/rigforge-api-refresh.timer"
     fi
-    if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ]; then
+    if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-restart.path" ]; then
         # #308: tear down the remote-upgrade units too, or uninstall leaves a live code-update surface.
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path 2>/dev/null || true
+        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path 2>/dev/null || true
         sudo rm -f "$SYSTEMD_DIR/rigforge-control.service" "$SYSTEMD_DIR/rigforge-control-apply.service" "$SYSTEMD_DIR/rigforge-control-apply.path" \
-            "$SYSTEMD_DIR/rigforge-control-upgrade.service" "$SYSTEMD_DIR/rigforge-control-upgrade.path"
+            "$SYSTEMD_DIR/rigforge-control-upgrade.service" "$SYSTEMD_DIR/rigforge-control-upgrade.path" \
+            "$SYSTEMD_DIR/rigforge-control-restart.service" "$SYSTEMD_DIR/rigforge-control-restart.path"
     fi
     for _d in "${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" "${RIGFORGE_CONTROL_UPGRADE_STATE:-/var/lib/rigforge-control-upgrade}"; do
         _d=${_d%/}
@@ -4293,7 +4299,7 @@ _control_status_put() {
 }
 _control_status() {
     local f="$1" cid="$3" body
-    body=$(jq -n --arg s "$2" --arg c "$3" --arg k "$4" --arg r "$5" --arg b "$6" --arg src control --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{status: $s, change_id: $c, source: $src, applied_at: $when, changed_keys: ($k | split(",") | map(select(length > 0))), reason: (if $r == "" then null else $r end), backup: (if $b == "" then null else $b end), warnings: ($k | split(",") | map(select(. == "watchdog" or . == "max_temp_c")) | map("thermal protection changed: " + .))}')
+    body=$(jq -n --arg s "$2" --arg c "$3" --arg k "$4" --arg r "$5" --arg b "$6" --arg v "${RIGFORGE_CONTROL_VERB:-}" --arg src control --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{status: $s, change_id: $c, source: $src, applied_at: $when, changed_keys: ($k | split(",") | map(select(length > 0))), reason: (if $r == "" then null else $r end), backup: (if $b == "" then null else $b end), warnings: ($k | split(",") | map(select(. == "watchdog" or . == "max_temp_c")) | map("thermal protection changed: " + .))} + (if $v == "" then {} else {verb: $v} end)')
     (
         umask 022
         mkdir -p -- "$(dirname "$f")" && cd -P -- "$(dirname "$f")" || exit 0
@@ -4309,13 +4315,9 @@ _control_status() {
     [ "$2" = started ] || RIGFORGE_CONTROL_TERMINAL_WRITTEN=1
 }
 
-# #509/#535: control_apply and control_upgrade record an outcome on every branch, but the work between
-# them can still end the process (error()'s bare `exit 1`, systemd's SIGTERM): a claimed change with no
-# terminal record and nothing to re-drive it, a poller stuck on `pending`/`started`. Both verbs arm this
-# EXIT floor once they claim; RUN is <status-file> <cid> <keys-csv> <verb's reason>. Globals, since a
-# verb's locals are out of scope when the trap fires and `set -u` would fail it, making the rc 1.
-RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=()
+RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=() RIGFORGE_CONTROL_ACTIVE=""
 _control_run_incomplete() {
+    [ -z "$RIGFORGE_CONTROL_ACTIVE" ] || rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true
     [ -n "${RIGFORGE_CONTROL_TERMINAL_WRITTEN:-}" ] && return 0
     [ "${#RIGFORGE_CONTROL_RUN[@]}" -eq 4 ] || return 0
     _control_status "${RIGFORGE_CONTROL_RUN[0]}" failed "${RIGFORGE_CONTROL_RUN[1]}" "${RIGFORGE_CONTROL_RUN[2]}" "${RIGFORGE_CONTROL_RUN[3]}" ""
@@ -4338,9 +4340,13 @@ _control_spool_take() {
 }
 _control_spool_claim() {
     local base claimed="" rc=0
-    cid="" staged=""
+    cid="" staged="" RIGFORGE_CONTROL_ACTIVE=""
     base=$(cd -P -- "$(dirname "$1")" 2>/dev/null && pwd -P) && { [ -e "$1" ] || [ -L "$1" ]; } || rc=3
-    [ "$rc" -ne 0 ] || claimed=$(_control_spool_take "$1" "$2" "$base") || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        RIGFORGE_CONTROL_ACTIVE="$base/active-${2/pending/apply}"
+        (cd -P -- "$base" && _control_status_put "$base" "${RIGFORGE_CONTROL_ACTIVE##*/}" "$$") 2>/dev/null || true
+        claimed=$(_control_spool_take "$1" "$2" "$base") || { rc=$? && rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true; }
+    fi
     cid=${claimed%%$'\n'*}
     case "$rc" in
     0) staged=${claimed#*$'\n'} ;;
@@ -4367,7 +4373,7 @@ _control_claim_staged() {
         rm -rf -- "$claim"
         return 1
     fi
-    if ! (umask 077 && head -c 65537 "$claim" >"$staged") || [ "$(wc -c <"$staged" 2>/dev/null || echo 65537)" -gt 65536 ] || ! chmod 600 "$staged" || ! _fsync_paths "$staged" || ! rm -f "$claim" || ! _fsync_paths "$proc"; then
+    if ! (umask 077 && head -c 65537 "$claim" >"$staged") || ! touch -r "$claim" "$staged" || [ "$(wc -c <"$staged" 2>/dev/null || echo 65537)" -gt 65536 ] || ! chmod 600 "$staged" || ! _fsync_paths "$staged" || ! rm -f "$claim" || ! _fsync_paths "$proc"; then
         rm -rf -- "$claim" "$staged"
         return 1
     fi
@@ -5900,6 +5906,8 @@ Info:
              rigforge-api-refresh systemd timer ("api": "enabled" in config.json)
   control-apply (internal) persist + apply a config change staged by the control server — run by
              the rigforge-control-apply.path unit ("control": "enabled" in config.json)
+  control-restart (internal) restart the miner for a restart staged by the control server — run by
+             the rigforge-control-restart.path unit ("control": "enabled" in config.json)
   control-upgrade (internal) fetch + redeploy a newer RigForge release staged by the control server —
              run by the rigforge-control-upgrade.path unit ("control_upgrade": "enabled" in config.json)
   support-bundle  collect doctor/version/configs/log-tail into a redacted tarball for bug reports
@@ -5916,7 +5924,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
     # muscle memory, a typo'd `apply --now`) instead of silently running as if nothing was passed.
     # Verbs with their own flags (setup/upgrade/tune/apply/backup/restore/...) validate in their loops.
     case "${1:-setup}" in
-    autotune | watchdog | api-refresh | msr-apply | control-apply | control-upgrade | status | logs | start | up | stop | down | restart | enable | disable | version | --version | -v | help | -h | --help)
+    autotune | watchdog | api-refresh | msr-apply | control-apply | control-upgrade | control-restart | status | logs | start | up | stop | down | restart | enable | disable | version | --version | -v | help | -h | --help)
         [ -z "${2:-}" ] || error "Unexpected argument for $1: '$2'. Run '$0 help'."
         ;;
     esac
@@ -5963,6 +5971,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
     msr-apply) msr_apply ;;
     control-apply) _with_control_lock control_apply ;;
     control-upgrade) _with_control_lock control_upgrade ;;
+    control-restart) control_restart ;;
     status) svc_status ;;
     logs) svc_logs ;;
     start | up) svc_start ;;

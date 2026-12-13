@@ -21,7 +21,8 @@ try:
     globals().update({k: v for k, v in runpy.run_path(os.path.join(os.environ.get("CREDENTIALS_DIRECTORY") or os.path.dirname(os.path.abspath(__file__)), "control-guard.py")).items() if not k.startswith("__")})
 except OSError:
     print("control-server: control-guard.py was not supplied by this unit; no update scope or failed-auth limit until rigforge.sh apply re-renders it", file=sys.stderr)
-    load_update_tokens, authorize = lambda _: set(), lambda h, s, t, u, sc=None, sd="": (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc == "update" else None
+    load_update_tokens = load_restart_tokens = lambda _: set()
+    authorize = lambda h, s, t, u, sc=None, sd="", rt=(): (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc in ("update", "restart") else None
 # The keys the control path may change. Operationally-mutable only — identity, trust, filesystem
 # paths, and the control path's own auth are NOT here (remote mutation of those is escalation).
 # Kept in lockstep with control_apply()'s CONTROL_WRITABLE_KEYS in rigforge.sh (a drift test guards it).
@@ -74,14 +75,8 @@ def unsafe_reasons(change):
         if mt is None or (isinstance(mt, str) and not mt.strip()):
             out.append("max_temp_c cannot be unset (that removes the thermal cutoff)")
         else:
-            # max_temp_c is a WHOLE number of degC (matches parse_config's `^[0-9]+$` gate). Accept an
-            # int or an all-digit string in band; reject floats / non-numeric here so the receiver's
-            # verdict is identical to the applier + parse_config — no "staged at the receiver, then
-            # rejected downstream" divergence (bool is an int subclass, so exclude it explicitly).
             v = None
-            if isinstance(mt, bool):
-                v = None
-            elif isinstance(mt, int):
+            if isinstance(mt, int) and not isinstance(mt, bool):
                 v = mt
             elif isinstance(mt, str) and mt.strip().isdigit():
                 v = int(mt.strip())
@@ -127,21 +122,13 @@ def load_upgrade_enabled(cfg_path):
     return str(v).strip().lower() in ("enabled", "true", "on")
 
 
-def stage_change(spool, body_bytes, prefix="pending"):
-    """Write the accepted change to spool/<prefix>-<id>.json atomically; return the change id.
-
-    The temp name is dot-prefixed so no path-unit glob matches a half-written file; os.replace is
-    atomic within the dir, and both file and dir are fsynced so the change survives a crash the
-    instant it is acknowledged. #308: config changes stage as pending-*.json (watched by the apply
-    path unit); upgrade requests stage as upgrade-*.json (a DISTINCT glob) so the apply unit never
-    fires on an upgrade intent and vice-versa.
-    """
-    cid = os.urandom(8).hex()
+def stage_change(spool, body_bytes, prefix="pending", cid=None):
+    cid = cid or os.urandom(8).hex()
     os.makedirs(spool, exist_ok=True)
     with open(os.path.join(spool, ".queue.lock"), "a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         names = os.listdir(spool)
-        if sum(n.startswith(".tmp-") or (n.endswith(".json") and n.startswith(("pending-", "upgrade-"))) for n in names) >= MAX_PENDING:
+        if sum(n.startswith(".tmp-") or (n.endswith(".json") and n.startswith(("pending-", "upgrade-", "restart-"))) for n in names) >= MAX_PENDING:
             raise SpoolFull("control queue is full")
         tmp = os.path.join(spool, ".tmp-" + cid)
         final = os.path.join(spool, prefix + "-" + cid + ".json")
@@ -175,7 +162,7 @@ def _utcnow():
 PENDING_KEEP = 20  # matches _control_status's cap on kept per-change records in rigforge.sh
 
 
-def stage_pending(state_dir, cid):
+def stage_pending(state_dir, cid, extra=None):
     """Record an accepted apply as pending until its root consumer writes a terminal outcome.
 
     This DynamicUser-owned directory stays separate from root-owned changes/. Lost runs remain
@@ -185,7 +172,7 @@ def stage_pending(state_dir, cid):
     os.makedirs(pdir, exist_ok=True)
     if sum(e.name.startswith(".tmp-") for e in os.scandir(pdir)) >= PENDING_KEEP:
         raise OSError("pending marker temporary-file limit reached")
-    body = json.dumps({"status": "pending", "change_id": cid, "accepted_at": _utcnow()}).encode()
+    body = json.dumps({**(extra or {}), "status": "pending", "change_id": cid, "accepted_at": _utcnow()}).encode()
     tmp = os.path.join(pdir, ".tmp-" + cid)
     try:
         with open(tmp, "wb") as f:
@@ -263,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
     def _authed(self, scope=None):
-        verdict = authorize(self.headers.get("Authorization"), self.client_address[0], TOKENS, UPDATE_TOKENS, scope, STATE_DIR)
+        verdict = authorize(self.headers.get("Authorization"), self.client_address[0], TOKENS, UPDATE_TOKENS, scope, STATE_DIR, RESTART_TOKENS)
         if verdict:
             self._send(verdict[0], verdict[1], {"error": verdict[2]})
         return not verdict
@@ -323,9 +310,11 @@ class Handler(BaseHTTPRequestHandler):
         return obj
 
     def do_POST(self):
-        if not self._authed():
-            return
         path = self.path.split("?", 1)[0]
+        if not self._authed("restart" if path == "/restart" else None):
+            return
+        if path == "/restart":
+            return self._send(*restart_response(STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "restart"})))
         if path == "/apply":
             return self._handle_apply()
         if path == "/upgrade":
@@ -407,7 +396,7 @@ if __name__ == "__main__":
     bind, port, STATE_DIR, cfg = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     CFG_PATH = cfg
     TOKENS = load_tokens(cfg)
-    UPDATE_TOKENS = load_update_tokens(cfg)
+    UPDATE_TOKENS, RESTART_TOKENS = load_update_tokens(cfg), load_restart_tokens(cfg)
     UPGRADE_ENABLED = load_upgrade_enabled(cfg)
     os.makedirs(os.path.join(STATE_DIR, "spool"), exist_ok=True)
     Handler.timeout = 10

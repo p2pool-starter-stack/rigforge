@@ -61,6 +61,7 @@ phase_control() {
     [ "$(jq -r '.DONATION' "$CFG")" = "$new" ] &&
         ok "config.json carries DONATION=$new (control-apply persisted it)" ||
         bad "config.json DONATION is '$(jq -r '.DONATION' "$CFG")', expected $new"
+    control_restart_leg "$tok" "$port"
     tor_donation_refusal "$tok" "$port"
     appliance_pool_refusal "$tok" "$port"
     refresh_profile_start || bad "could not instrument timer-driven refreshes"
@@ -153,4 +154,38 @@ appliance_pool_refusal() (
         [ "$before" = "$(sha256sum "$CFG")" ] &&
         ok "appliance pool edit rejected with ownership reason and config unchanged (#583)" ||
         bad "appliance pool edit did not reject atomically with ownership reason"
+)
+
+control_restart_leg() (
+    local tok="$1" port="$2" resp code cid st waited=0 before after
+    resp=$(mktemp) || bad "could not allocate the restart response file"
+    trap 'rm -f "$resp"' EXIT
+    before=$(systemctl show xmrig.service -p ActiveEnterTimestampMonotonic --value 2>/dev/null) || before=""
+    [[ "$before" =~ ^[0-9]+$ ]] || bad "could not read the miner's start time before POST /restart (got '$before') (#874)"
+    code=$(_control_curl "$tok" -s -o "$resp" -w '%{http_code}' --max-time 10 -X POST "http://127.0.0.1:$port/restart" 2>/dev/null || true)
+    cid=$(jq -r '.change_id // empty' "$resp" 2>/dev/null || true)
+    if [ "$code" = 202 ] && [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
+        ok "POST /restart accepted (change_id=$cid) (#874)"
+    else
+        bad "POST /restart returned HTTP '$code' (expected 202) (#874)"
+    fi
+    code=$(_control_curl "$tok" -s -o "$resp" -w '%{http_code}' --max-time 10 -X POST "http://127.0.0.1:$port/restart" 2>/dev/null || true)
+    case "$code" in
+    409 | 429) ok "an immediate second POST /restart is refused with HTTP $code, not queued (#874)" ;;
+    *) bad "an immediate second POST /restart returned HTTP '$code' (expected 409 or 429) (#874)" ;;
+    esac
+    while [ "$waited" -lt 300 ]; do
+        st=$(_control_curl "$tok" -fsS --max-time 5 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null |
+            jq -r '.status // empty' 2>/dev/null || true)
+        case "$st" in applied | rejected | failed) break ;; esac
+        sleep 5
+        waited=$((waited + 5))
+    done
+    [ "$st" = applied ] &&
+        ok "restart $cid reached 'applied' within ${waited}s through the path unit and root oneshot (#874)" ||
+        bad "restart $cid did not reach 'applied' within 300s (last status: ${st:-unreachable}) (#874)"
+    after=$(systemctl show xmrig.service -p ActiveEnterTimestampMonotonic --value 2>/dev/null) || after=""
+    [[ "$before" =~ ^[0-9]+$ ]] && [[ "$after" =~ ^[0-9]+$ ]] && [ "$after" -gt "$before" ] && systemctl is-active --quiet xmrig.service &&
+        ok "the miner service was really restarted and is active (#874)" ||
+        bad "the miner service start time is not strictly newer after the restart (before=$before after=$after) (#874)"
 )
