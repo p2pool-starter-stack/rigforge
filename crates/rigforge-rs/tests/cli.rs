@@ -14,6 +14,7 @@ fn repo_version() -> String {
 fn version_flag_prints_the_repository_version() {
     let output = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"))
         .arg("--version")
+        .env_remove("RIGFORGE_HOME")
         .output()
         .expect("the built binary runs");
     assert!(output.status.success(), "exit {}", output.status);
