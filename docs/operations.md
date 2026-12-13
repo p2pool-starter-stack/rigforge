@@ -815,7 +815,7 @@ How a change flows:
    (a rig's thermal protection) is refused with `400` — remove thermal protection locally with
    `rigforge.sh` if that's really intended (#257). The receiver validates the shape, stages the
    change, and returns `202 Accepted` with a change id. It holds no privilege and never touches the
-   miner, so a write cannot cost hashrate. Apply and upgrade share a 20-request durable queue; a full
+   miner, so a write cannot cost hashrate. Apply, upgrade and restart share a 20-request durable queue; a full
    queue returns retryable `503` without staging another file. The token is write-capable and travels
    in cleartext HTTP —
    isolate the mining LAN (#256; see [Security](../SECURITY.md#what-rigforge-exposes-and-what-it-doesnt)).
@@ -831,6 +831,63 @@ How a change flows:
    rendered before this guard existed does not supply `control-guard.py`: the receiver then logs that
    to the journal, keeps the previous token check, refuses update-scoped calls and applies no limit,
    until `rigforge.sh apply` re-renders the unit.
+
+   **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
+   local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the
+   request's cooldown and its `pending` record, then stages a `restart-*.json` request and returns
+   `202` with a `change_id`. If it cannot write either record it stages nothing and returns `500`.
+   A request refused with `500` or `503` after the cooldown was recorded still starts the 60-second
+   window.
+   The root oneshot `rigforge-control-restart.service` (fired by `rigforge-control-restart.path`,
+   installed whenever `control` is enabled, no further opt-in) runs it and waits for a live hashrate.
+   Only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_RESTART` may call
+   `POST /restart`: an ungranted named token gets `403`, a wrong, missing or derived read token `401`.
+   The grant covers only that call. Any token that may call `/apply` can still restart an active
+   miner indirectly, because a full-path change such as `DONATION` restarts it as part of the apply.
+   A restart is **refused, not queued**, while another request is in flight, each with its own `409`
+   reason, taken from the operation that blocks it: `a restart is already in flight`, `an upgrade is
+   in flight` and `an apply is in flight`. A request counts as in flight while it is staged in the
+   spool, and from the moment a root oneshot claims it until that oneshot exits, through an
+   `active-<verb>` marker the oneshot keeps in the receiver's state directory. A marker older than
+   ten minutes, left by a oneshot that was killed, no longer counts, and neither does a `started`
+   restart record older than ten minutes. An upgrade whose last status is `started` still counts.
+   The `pending` records of applies that were superseded or have finished never block a restart.
+   Restarts are limited to one per 60 seconds, twice: the receiver answers a request inside that
+   window with `429` and `retry_after` seconds, and the root oneshot keeps its own root-owned stamp
+   and records `throttled` for a restart that reaches it inside 60 seconds of the last one it ran,
+   whatever the receiver admitted. A replayed request cannot keep the miner restarting. A request
+   that races an apply or upgrade past those checks is refused by the oneshot when the privileged
+   control lock is held, and polls as `rejected` with that reason by `change_id`; the refusal never
+   overwrites the shared `GET /status` record of the run that holds the lock. A config that no
+   longer parses, or a lock that cannot be opened, also ends the request with a `failed` record
+   under its `change_id`. The bearer carries no nonce, so a captured request replayed after that
+   60-second window restarts the miner again; keep the control port on the isolated mining LAN.
+   The oneshot refuses with `rejected`, and never starts the miner, while the watchdog holds it
+   stopped above `max_temp_c` (its thermal-hold marker is present) or the temperature already reads
+   above `max_temp_c`. If the watchdog takes a thermal hold while the restart runs, the oneshot
+   stops the miner again and records `failed`; the watchdog starts it once the rig cools, as after
+   any thermal stop. A request the oneshot reaches more than ten minutes after the receiver accepted
+   it is refused as `rejected` (expired) and never restarts the miner. Poll `GET :8082/status?change_id=<id>` like any
+   change: `pending` until the oneshot picks it up, `applied` once the miner reports a live
+   hashrate, `failed` if it restarted but never went live, all with empty `changed_keys` and
+   `verb: "restart"`. `/apply` and `/upgrade` are unchanged and still accept every configured
+   token. A control unit rendered before #699 does not load `control-guard.py` and answers
+   `/restart` with `403`. A checkout updated by hand (`git pull`) without `rigforge.sh apply` or
+   `upgrade` serves the route but has no restart path unit yet: the staged request then waits in
+   the spool and later requests get `409 a restart is already in flight` until `rigforge.sh apply`
+   installs the units, which then run it, or refuse it as expired once it is over ten minutes old.
+   The restart units outlive a rollback or a downgrade to a release without the restart verb,
+   because that release does not know them. The restart oneshot checks the checkout it runs from:
+   when that release does not ship the restart unit, the oneshot disables
+   `rigforge-control-restart.path`, removes both restart units and reloads systemd instead of
+   running anything. That happens the next time the path unit fires, so with nothing staged the
+   inert units stay installed; remove them by hand if you stay on the older release:
+   `sudo systemctl disable --now rigforge-control-restart.path`, delete
+   `rigforge-control-restart.path` and `rigforge-control-restart.service` from the systemd unit
+   directory, then `sudo systemctl daemon-reload`. A restart still staged stays in the spool,
+   unread, and polls as `pending` with a growing `age_seconds` until a later upgrade reinstalls
+   the units and the oneshot refuses it as expired. The age is taken from the staged request file,
+   which the oneshot copies with its timestamp into its own root-only directory before reading it.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead

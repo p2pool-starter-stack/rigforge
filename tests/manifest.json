@@ -266,6 +266,18 @@
       "needs": []
     },
     {
+      "name": "verify-channel",
+      "file": "tests/test-verify-channel.sh",
+      "phases": [],
+      "timeout_seconds": 300,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "e2e-gate",
       "file": "tests/test-e2e-gate.sh",
       "phases": [],
@@ -678,6 +690,31 @@
       "exit_codes": {
         "0": "pass",
         "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-parallel",
+      "file": "tests/test-suite-parallel.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-parallel-driver",
+      "file": "tests/suite-parallel.py",
+      "phases": [],
+      "timeout_seconds": 3600,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail",
+        "2": "usage"
       },
       "needs": []
     },

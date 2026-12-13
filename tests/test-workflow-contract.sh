@@ -35,6 +35,7 @@ FORK_GUARD = ("github.event_name != 'pull_request' || "
               "github.event.pull_request.head.repo.full_name == github.repository")
 JOB_IF_ALLOWED = {
     "apt-feed": FORK_GUARD,
+    "apt-channel": FORK_GUARD,
     "gitleaks": "github.event_name != 'schedule'",
     "backlog-expiry": "github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'develop-v'))",
     "zizmor-issue": "${{ always() && (github.event_name == 'schedule' || inputs.file_issue) && (needs.zizmor.result == 'success' || needs.zizmor.result == 'failure') }}",
