@@ -83,7 +83,10 @@ prebuilt worker, fake unit, appliance mode or command stub. A closed loopback po
 and one configured mining thread leave it without mining jobs; the real miner is stopped after setup.
 The historical case requires setup to complete while its denied sister entrypoint leaves port
 8081 unavailable. The current case requires an active DynamicUser service and authenticated port
-8081 before any apply, then tests failed apply and recovery. HOME permissions remain `0750`.
+8081 before any apply, then tests failed apply and recovery. It also requires the default entry of the
+real `update-grub` output to carry the HugePages and MSR parameters, and fails on any unverified,
+not-in-effect, skipped or left-untouched GRUB warning in the setup log. It prints which `grub.d` drop-ins
+assign `GRUB_CMDLINE_LINUX_DEFAULT` (or `none`) and whether setup wrote `99-rigforge.cfg`. HOME permissions remain `0750`.
 Both tests uninstall through the real CLI on exit. On failure, `tests/stock-home-report.sh` prints
 the last 40 lines of each diagnostic log and the matched markers between a fresh `::stop-commands::`
 token and its resume line, with the runner-temp prefix replaced by `<runner-temp>`. An unreadable log
@@ -320,3 +323,7 @@ that opt-in submission IDs reach both release perf records. These run in `make t
 The real stress window and temperature behavior still require a reserved hardware run.
 Stub tests cannot prove physical stability, thermal sensor accuracy or upstream submission service
 availability. Record that hardware proof before merging a self-test control change.
+
+## Waiting for readiness in the live scripts
+
+`tests/e2e-wait.sh` holds the wait helpers. `wait_for <deadline_s> <interval_s> <command...>` replaces a fixed `sleep` after a config apply: the live scripts (`e2e-real.sh`, `e2e-pithead*.sh`) wait for a readiness witness (`_port_listening <port>`, an active unit, or `_http_answers <url>`, which accepts any HTTP code other than `000`), after which the existing assertion judges the posture. It prints `wait_for: ready after <n>s: <command>` or `wait_for: not ready after <n>s: <command>` so a job log shows the observed readiness time. `wait_change_terminal <token> <port> <change_id> <deadline_s>` polls the control `/status` for a change ID until it is `applied`, `rejected`, `rolled_back` or `failed`, and sets `st` and `waited`; `e2e-pithead-control.sh` and `e2e-pithead-tokens.sh` share it with a 300 s deadline. Both deadlines are elapsed wall time, so probe transport time counts against them, and a witness that never appears falls through to the existing assertion, which fails. Observation windows (profiler/replay streams, freshness bounds, natural timer refresh, API sample counts and intervals, performance tolerances) are unchanged. `tests/test-access-token-readiness.sh` covers both helpers on a virtual clock.
