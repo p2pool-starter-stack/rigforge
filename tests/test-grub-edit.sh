@@ -243,8 +243,10 @@ GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_DROPIN_DIR="$GRUB_DROPIN_DIR" GRUB_CFG="$GRUB_
 '
 SHIM
         chmod +x "$TMP/ubin/sudo" "$TMP/ubin/update-grub"
+        mkdir -p "$TMP/ubin-nogrub"
+        ln -sf "$TMP/ubin/sudo" "$TMP/ubin-nogrub/sudo"
         unedit() {
-            PATH="$TMP/ubin:$PATH" UN_ROOT="$TMP" RIGFORGE_HOME="$TMP/un" RIGFORGE_APPLIANCE=0 NO_COLOR=1 RIGFORGE_TEST_OVERRIDES=1 \
+            PATH="${UN_PATH:-$TMP/ubin:$PATH}" UN_ROOT="$TMP" RIGFORGE_HOME="$TMP/un" RIGFORGE_APPLIANCE=0 NO_COLOR=1 RIGFORGE_TEST_OVERRIDES=1 \
                 GRUB_DEFAULT="$TMP/grub" GRUB_CFG="$TMP/grub.cfg" GRUB_DROPIN_DIR="$TMP/grub.d" \
                 SYSTEMD_DIR="$TMP/un/systemd" LOGROTATE_DIR="$TMP/un/logrotate" FSTAB="$TMP/un/fstab" LIMITS_CONF="$TMP/un/limits" \
                 MODULES_FILE="$TMP/un/modules" MODULES_LOAD_DIR="$TMP/un/modules-load.d" HUGEPAGES_1G_DIR="$TMP/un/hugepages" \
@@ -301,6 +303,21 @@ SHIM
         unedit
         check "uninstall removes the drop-in and its stale temporary file" "$(ls "$TMP/grub.d")" 50-cloudimg-settings.cfg
         check "uninstall regenerates once the managed line is stripped and the drop-in is gone" "$(grep -c 'hugepages' "$TMP/grub.cfg")" 0
+
+        clean
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="locked"\n' >"$TMP/grub.d/50-cloudimg-settings.cfg"
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+        edit
+        UN_PATH="$TMP/ubin-nogrub:/usr/bin:/bin"
+        if PATH="$UN_PATH" command -v update-grub >/dev/null; then
+            printf 'SKIP: this host has update-grub on its base PATH\n'
+        else
+            check "the drop-in is there before an uninstall without update-grub" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" yes
+            unedit
+            check "uninstall without update-grub still removes the drop-in" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" no
+            check "uninstall without update-grub tells the operator to regenerate by hand" "$(grep -c "'update-grub' not found" "$TMP/un.out")" 1
+        fi
+        unset UN_PATH
 
         clean
         rmdir "$TMP/grub.d"
