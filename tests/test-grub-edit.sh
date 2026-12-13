@@ -250,7 +250,7 @@ SHIM
                 MODULES_FILE="$TMP/un/modules" MODULES_LOAD_DIR="$TMP/un/modules-load.d" HUGEPAGES_1G_DIR="$TMP/un/hugepages" \
                 BIN_DIR="$TMP/un/bin" ROOT_GUARD_STAMP="$TMP/un/root-guard" RIGFORGE_APPLIANCE_MARKER="$TMP/un/appliance" \
                 RIGFORGE_CONTROL_STATE="$TMP/un/ctl" RIGFORGE_CONTROL_UPGRADE_STATE="$TMP/un/ctlu" \
-                bash "$ROOT/rigforge.sh" uninstall --yes </dev/null >"$TMP/un.out" 2>&1
+                env -u RIGFORGE_STATE -u RIGFORGE_LIB -u RIGFORGE_PACKAGE_MARKER bash "$ROOT/rigforge.sh" uninstall --yes </dev/null >"$TMP/un.out" 2>&1
         }
         dir_state() {
             (cd "$TMP/grub.d" && for f in * .[!.]*; do [ ! -e "$f" ] && [ ! -L "$f" ] || printf '%s %s\n' "$f" "$(cksum <"$f" 2>/dev/null || readlink "$f")"; done)
