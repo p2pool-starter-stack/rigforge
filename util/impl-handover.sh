@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 
-_IMPL_NATIVE_VERBS=""
+_IMPL_NATIVE_VERBS="version --version -v help -h --help completion"
 
 _impl_handover() {
     local root="${BASH_SOURCE[0]%/util/impl-handover.sh}" verb="${1:-setup}" v native=0

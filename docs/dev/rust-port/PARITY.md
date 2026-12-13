@@ -1,6 +1,6 @@
 # Rust port parity ledger
 
-Status of every verb and component of RigForge as native (Rust only), hybrid (Rust and Bash share the work), or Bash fallback (Bash only). Today every row is **Bash fallback**: the dispatcher exists and the native-verb list is empty, so `RIGFORGE_IMPL=rust` runs exactly what `bash` runs. A pull request that makes a verb native changes its row, its evidence and the list below in the same change.
+Status of every verb and component of RigForge as native (Rust only), hybrid (Rust and Bash share the work), or Bash fallback (Bash only). Today `version`, `help` and `completion` are **native** and every other row is **Bash fallback**: with `RIGFORGE_IMPL=rust` the native verbs run in the binary and everything else runs exactly what `bash` runs. A pull request that makes a verb native changes its row, its evidence and the list below in the same change.
 
 ## How the implementation is chosen
 
@@ -8,9 +8,9 @@ Status of every verb and component of RigForge as native (Rust only), hybrid (Ru
 - The function first asks whether the verb is native (listed in `_IMPL_NATIVE_VERBS`). If it is not, it returns at once: the selection is not read, the marker is not opened and the binary is not looked for. A verb that only exists in Bash has nothing to choose between, so nothing about the switch (an unknown value, a damaged marker, a lost binary) can stop it. This keeps a rig mining and repairable: the miner unit's `msr-apply` pre-start step, `watchdog` and `control-upgrade` run the Bash path whatever the selection says.
 - Selection, for a native verb: the environment variable `RIGFORGE_IMPL` (`bash` or `rust`; unset or empty means "look further"), else the one-line marker file `.rigforge-impl` in the lib directory (one bounded shell-builtin read of at most 4096 bytes; a symlinked or non-regular marker is refused like an unreadable one, so it cannot leak another file's first line or block the reader; trailing blanks and CR trimmed), else `bash`. An unknown value, or an empty or unreadable marker, is an error: a native verb never runs Bash because the selection could not be read. When an unusable value is named in an error message, backslashes and control characters are replaced with `?`, because `error` prints with `echo -e` and a planted marker must not inject terminal escapes. The variable beats the marker, so `RIGFORGE_IMPL=bash` always leaves a broken selection. Units run with no environment and call `rigforge.sh`, so the marker is what reaches them; no unit template changes.
 - Binary: `RIGFORGE_BIN`, honoured only with `RIGFORGE_TEST_OVERRIDES=1` like the other sandbox overrides, else `bin/rigforge-rs` in the lib directory (`RIGFORGE_LIB`, else the directory of `rigforge.sh`), which also holds the marker. With `rust` selected, a native verb needs the binary: one that is not a regular executable file is an error, and the message names the binary, the marker when the selection came from it, and `run with RIGFORGE_IMPL=bash`.
-- A verb in `_IMPL_NATIVE_VERBS` (empty today, set only by `tests/test-impl-dispatch.sh`) is handed over with `exec -a "$0" <binary> "$@"` after exporting `RIGFORGE_HOME` and the four load-time values (`XMRIG_VERSION`, `XMRIG_COMMIT`, `RIGFORGE_APPLIANCE`, `MIN_CLOCK_PCT`). `execfail` plus `set +e` turn a file that cannot be executed into the error above; without `set +e` a Linux bash 5.2 under `set -e` exits silently on a failed `exec` even inside `||`. Every other verb runs the Bash path with the same argv, streams and exit status.
+- A verb in `_IMPL_NATIVE_VERBS` (today `version --version -v help -h --help completion`; `tests/test-impl-dispatch.sh` overrides it in its copies of the tree) is handed over with `exec -a "$0" <binary> "$@"` after exporting `RIGFORGE_HOME` and the four load-time values (`XMRIG_VERSION`, `XMRIG_COMMIT`, `RIGFORGE_APPLIANCE`, `MIN_CLOCK_PCT`). `execfail` plus `set +e` turn a file that cannot be executed into the error above; without `set +e` a Linux bash 5.2 under `set -e` exits silently on a failed `exec` even inside `||`. Every other verb runs the Bash path with the same argv, streams and exit status.
 - `RIGFORGE_IMPL` is deliberately not forwarded through the `sudo` re-exec (`tests/test-sudo-env-forward.sh` pins the forwarded names); under `sudo` the marker decides. Verbs that re-exec through `sudo` (`tune`, `bios`) therefore need `sudo RIGFORGE_IMPL=bash rigforge.sh <verb>`, or a fixed marker, to repair a broken selection.
-- `tests/run.sh` does not export `RIGFORGE_IMPL`. CI runs `make test-suite` once with `RIGFORGE_IMPL=bash` set explicitly (the `Test suite` job in `.github/workflows/ci.yml`) and once with `RIGFORGE_IMPL=rust RIGFORGE_BIN=<built binary>` (job `suite` in `.github/workflows/rust.yml`). With the native list empty the second run is trivially the first; it proves that the binary builds and runs (the job starts it once) and that selecting `rust` does not disturb the Bash path. `tests/test-impl-dispatch.sh` additionally shows an explicitly-set `bash` takes the same path as an unset variable.
+- `tests/run.sh` does not export `RIGFORGE_IMPL`. CI runs `make test-suite` once with `RIGFORGE_IMPL=bash` set explicitly (the `Test suite` job in `.github/workflows/ci.yml`) and once with `RIGFORGE_IMPL=rust RIGFORGE_BIN=<built binary>` (job `suite` in `.github/workflows/rust.yml`). In that run the black-box `version`, `help` and `completion` invocations of the suite reach the binary; every other verb still runs Bash. `tests/test-impl-dispatch.sh` additionally shows an explicitly-set `bash` takes the same path as an unset variable.
 
 ## Verbs
 
@@ -20,18 +20,24 @@ Regenerate the list of verbs with:
 sed -n '/_RIGFORGE_SOURCED" = "0" \]; then/,/^fi$/p' rigforge.sh | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n' | sort -u
 ```
 
-Evidence for every row: the native list in `util/impl-handover.sh` is empty, and `tests/test-impl-dispatch.sh` runs `help`, `bogus-verb` and `help extra` in rust mode against a stand-in binary that records whether it was started (it never is). The same test runs them with an unknown value, with a damaged marker and with the binary missing, and gets the Bash result each time.
+Evidence for the Bash-fallback rows: `tests/test-impl-dispatch.sh` empties the native list in its copy of the tree and runs `help`, `bogus-verb` and `help extra` in rust mode against a stand-in binary that records whether it was started (it never is); it also runs them with an unknown value, with a damaged marker and with the binary missing, and gets the Bash result each time. Evidence for the native rows: `crates/rigforge-rs/tests/verbs.rs` (run by `make rust-test`) runs the real `rigforge.sh` with `RIGFORGE_IMPL=bash` and with `RIGFORGE_IMPL=rust` and compares stdout, stderr and exit status byte for byte over every alias, extra and empty arguments, escape sequences in arguments, arguments that are not UTF-8, and each shape of the `VERSION` file; a stand-in binary proves that exactly the native verbs reach the binary and `status`, `doctor` and an unknown verb do not. `tests/rust/mutants.tsv` rows for `echo.rs` and `verbs.rs` show the unit tests go red when the behaviour changes.
 
 | Verb | Status | Notes |
 | --- | --- | --- |
 | `api-refresh` | Bash fallback | Timer-driven every 15 s; first verb to go native |
-| `autotune`, `watchdog`, `control-apply`, `control-restart`, `control-upgrade`, `msr-apply` | Bash fallback | Run by units |
+| `autotune`, `control-apply`, `control-restart`, `control-upgrade` | Bash fallback | Run by units |
+| `watchdog`, `msr-apply` | Bash fallback | Run by units; Slice B of #721, after #714, because they run on a live rig and must not carry their own config parser |
 | `setup`, `upgrade`, `uninstall`, `package-upgrade`, `apply` | Bash fallback | |
 | `tune`, `bench`, `stress`, `bios` | Bash fallback | |
-| `doctor`, `status`, `logs`, `start` (`up`), `stop` (`down`), `restart`, `enable`, `disable` | Bash fallback | |
-| `backup`, `restore`, `support-bundle`, `completion` | Bash fallback | |
+| `doctor` | Bash fallback | Slice C of #721, after #716 |
+| `status`, `logs`, `start` (`up`), `stop` (`down`), `restart`, `enable`, `disable` | Bash fallback | Slice B of #721, after #714: they need the validated config (service name, shared-host guard) |
+| `backup`, `restore`, `support-bundle` | Bash fallback | |
+| `completion` | Native | Prints the same bash script, and the zsh prelude plus it; the text is `crates/rigforge-core/src/verbs/completion.bash`; any other shell or none is the Bash usage error |
 | `shared-host-check`, `shared-host-run` | Bash fallback | |
-| `version` (`--version`, `-v`), `help` (`-h`, `--help`) | Bash fallback | |
+| `version` (`--version`, `-v`) | Native | Reads `VERSION` from `RIGFORGE_LIB`, else `RIGFORGE_HOME` (the script directory the dispatcher exports); `unknown` when it is not a regular file |
+| `help` (`-h`, `--help`) | Native | Text is `crates/rigforge-core/src/verbs/usage.txt` with `$0` replaced by the name the script was called by (the dispatcher keeps it with `exec -a`) |
+
+Native verbs reject a non-empty second argument (`version`, `help` and their aliases) with the Bash message, in colour only when stdout is a terminal and `NO_COLOR` is empty, with backslash sequences in the argument interpreted the way Bash `echo -e` does (`crates/rigforge-core/src/echo.rs`). `completion` ignores extra arguments, as in Bash. The binary tells a hand-over from a direct call by `RIGFORGE_HOME`: with it set the argument list is a verb; without it only `--version` is understood and prints `rigforge-rs <version>`.
 
 Every `rigforge.sh <verb>` that a unit runs must be a verb the dispatcher knows. Regenerate with:
 
@@ -51,8 +57,8 @@ Regenerate with `ls util systemd crates`.
 | `util/*.sh` (including `impl-handover.sh`, the dispatcher) | Bash fallback | Sourced by `rigforge.sh` |
 | `util/api-server.py`, `util/control-server.py` | Python, unchanged | Run by the api and control units; not part of the refresh port |
 | `systemd/*.template` | Unchanged | Only run verbs through `rigforge.sh` |
-| `crates/rigforge-rs` binary | Builds, has no verbs | Dispatcher target |
-| `crates/rigforge-core` library | No port logic yet | The library native verbs will use |
+| `crates/rigforge-rs` binary | Native `version`, `help`, `completion` | Dispatcher target |
+| `crates/rigforge-core` library | `verbs`, `echo`, `system` and the text, JSON and number layer | The library native verbs use |
 
 ## Tests that cannot reach the binary
 
@@ -94,7 +100,7 @@ Other files that never reach the binary, each for its own reason:
 
 ## Owed by later pull requests
 
-- Criterion 3b from issue #706 (owner's split of 2026-11-29, `issues/706#issuecomment-7249227344`): the binary honours `SYSTEMD_DIR` and a `systemctl` found through `PATH`. It cannot be tested while no verb is native, and a stub written now would pass whatever the dispatcher did, so it must not be written vacuously. The first native verb pull request adds that test and puts `Refs #706 criterion 3b` in its description, so #880 can merge without silently dropping the criterion. Criterion 3a of the same split belongs to #880 and is met: the hand-over preserves argv0, `RIGFORGE_HOME` and the exported quartet across the exec, with the mutation runs quoted in that pull request. The split is tracked by linking #706 under the port umbrella #669; no standalone tracker issue.
+- Criterion 3b from issue #706 (owner's split of 2026-11-29, `issues/706#issuecomment-7249227344`): the binary honours `SYSTEMD_DIR` and a `systemctl` found through `PATH`. It cannot be tested while no verb is native, and a stub written now would pass whatever the dispatcher did, so it must not be written vacuously. The first native verb pull request adds that test and puts `Refs #706 criterion 3b` in its description, so #880 can merge without silently dropping the criterion. Criterion 3a of the same split belongs to #880 and is met: the hand-over preserves argv0, `RIGFORGE_HOME` and the exported quartet across the exec, with the mutation runs quoted in that pull request. The split is tracked by linking #706 under the port umbrella #669; no standalone tracker issue. State after Slice A of #721: `crates/rigforge-core/src/system.rs` reads `SYSTEMD_DIR` and starts `systemctl` by name through `PATH`, with unit tests, but none of `version`, `help` or `completion` calls it, so the test through a verb is still owed by the first native verb that uses `systemctl` (Slice B), whose pull request also says `Refs #706 criterion 3b`.
 - Persistence: units reach the selection through the marker, not an `Environment=` line (decision D3). Delivery (issue 709) must install the binary by `mv` of a finished file, write the marker only after the installed binary prints a `--version` equal to the `VERSION` file, and never write the marker where the binary is absent. The dispatcher starts no extra program to check this on every tick. A lost binary or a damaged marker stops only native verbs. The pull request that makes `msr-apply`, `watchdog`, `control-apply` or `control-upgrade` native must say what a rig does in that state, because the miner unit runs `msr-apply` before every start and `control-upgrade` is the remote repair path. Delivery must write the marker by `mv` of a finished file too, so a power cut cannot leave it empty.
 - Checklist for the pull request that makes the first verb native:
   - List every alias of the verb's case group in `_IMPL_NATIVE_VERBS` (`start` and `up`, `stop` and `down`, `version`, `--version` and `-v`, `help`, `-h` and `--help`). The list is compared with the first argument as typed. It stays a source constant of literal verb names: the loop expands it unquoted, so a glob character would expand against the process working directory.
@@ -106,7 +112,11 @@ Other files that never reach the binary, each for its own reason:
 - An empty first argument (`rigforge.sh ""`) reaches a native `setup` as one empty argument, where Bash drops it.
 - Early hand-over for native verbs (decision D21) and the proof that the binary reproduces what the skipped shell lines did for that verb.
 - Delivery (issue 709) and [ADR 0004](../../adr/0004-rust-binary-delivery-to-rigs-and-appliance.md): the release bundles stage the binary as `bin/rigforge-<tag>-<arch>-unknown-linux-musl`, while the dispatcher looks for `bin/rigforge-rs`. Delivery installs it under that name or changes the default, and verifies it against the release's `SHA256SUMS` before any root-run path executes it (ADR 0004 D2, D4).
-- Ledger of deliberate Rust and Bash differences: none yet, since no verb is native.
+- Slices of #721 (owner ruling): Slice A is `version`, `help` and `completion`, with the extra-argument rejection. Slice B, after #714, is `status`, `logs`, `start`, `stop`, `restart`, `enable`, `disable`, `msr-apply` and `watchdog`. Slice C, after #716, is `doctor` (`--json` through #716). The service verbs stay on Bash until then; the binary does not read `config.json` itself.
+- Ledger of deliberate Rust and Bash differences:
+  - `version` with a `VERSION` file that exists but cannot be read exits 1 with `rigforge-rs: cannot read VERSION`, where Bash aborts through its error trap. A `VERSION` file is read up to 64 KiB.
+  - `\u` and `\U` escapes in an argument that appears in an error message are written as UTF-8 whatever the locale, and a value that is not a Unicode scalar is written as the escape text; Bash uses the locale and writes surrogates as bytes.
+  - A write failure on stdout (for example a closed pipe) exits 1 where Bash dies of SIGPIPE.
 
 ## Root guard
 

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod echo;
 pub mod emit;
 pub mod error;
 pub mod json;
@@ -7,7 +8,9 @@ pub mod limits;
 pub mod num;
 pub mod ops;
 pub mod sha256;
+pub mod system;
 pub mod text;
+pub mod verbs;
 
 use std::ffi::OsString;
 
