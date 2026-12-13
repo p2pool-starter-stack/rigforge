@@ -7395,7 +7395,7 @@ if [ "$APISRV_SKIP" = 0 ]; then
     BTOK="fedcba9876543210fedcba9876543210"
     BREAD="246dfe871817d9ec44160b9badcc46f898410c95dbe467311a3f94a0897b774a"
     printf '{ "pools": [{"url": "h:3333"}], "ACCESS_TOKEN": "%s", "ACCESS_TOKENS": {"bench": "%s"} }\n' "$STOK" "$BTOK" >"$APISRV/config.json"
-    APIPORT=$((20000 + RANDOM % 20000))
+    APIPORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/api-server.py" 127.0.0.1 "$APIPORT" "$APISRV" "$APISRV/config.json" &
     APISRV_PID=$!
     srv_up=0
@@ -7456,7 +7456,7 @@ if command -v python3 >/dev/null 2>&1 && python3 -c 'import socket; s=socket.soc
     printf '%s' '{}' >"$V6/health.json"
     printf '%s' '{}' >"$V6/tune.json"
     printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"tok-v6" }\n' >"$V6/config.json"
-    V6PORT=$((20000 + RANDOM % 20000))
+    V6PORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/api-server.py" "::" "$V6PORT" "$V6" "$V6/config.json" &
     V6PID=$!
     v6up=0
@@ -8855,7 +8855,7 @@ else
     CTOK="tok-ctl1"
     CBTOK="tok-bench1" # #516: a named ACCESS_TOKENS entry (its own stack's control credential)
     printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s", "ACCESS_TOKENS":{"bench":"%s"} }\n' "$CTOK" "$CBTOK" >"$CSRV/config.json"
-    CPORT=$((20000 + RANDOM % 20000))
+    CPORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT" "$CSRV/state" "$CSRV/config.json" &
     CSRV_PID=$!
     U="http://127.0.0.1:$CPORT"
@@ -8945,7 +8945,7 @@ else
     CSRV2="$(mktemp -d "$SANDBOX/csrv2.XXXXXX")"
     mkdir -p "$CSRV2/state"
     printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s", "control_upgrade":"enabled" }\n' "$CTOK" >"$CSRV2/config.json"
-    CPORT2=$((20000 + RANDOM % 20000))
+    CPORT2=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT2" "$CSRV2/state" "$CSRV2/config.json" &
     CSRV2_PID=$!
     U2="http://127.0.0.1:$CPORT2"
@@ -9003,7 +9003,7 @@ else
     if python3 -c 'import socket; s=socket.socket(socket.AF_INET6); s.bind(("::1",0)); s.close()' 2>/dev/null; then
         printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s" }\n' "$CTOK" >"$CSRV/config.json"
         printf '{"status":"applied","change_id":"z6"}' >"$CSRV/state/status.json"
-        C6PORT=$((20000 + RANDOM % 20000))
+        C6PORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
         python3 "$ROOT/util/control-server.py" "::" "$C6PORT" "$CSRV/state" "$CSRV/config.json" &
         C6_PID=$!
         c6up=0
@@ -9425,7 +9425,7 @@ else
     mkdir -p "$CGSRV/state"
     CGTOK="tok-cg1"
     printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s" }\n' "$CGTOK" >"$CGSRV/config.json"
-    CGPORT=$((20000 + RANDOM % 20000))
+    CGPORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CGPORT" "$CGSRV/state" "$CGSRV/config.json" &
     CGSRV_PID=$!
     CGU="http://127.0.0.1:$CGPORT"
