@@ -255,6 +255,62 @@ printf 'end\t%s\n' "$(($(wc -l <"$WORK/smuggled.m")))" >>"$WORK/smuggled.m"
 expect_refusal "a fail row under a zero count is caught" "smuggled.m: the count row says" \
     manifest merge "$WORK/smuggled.m"
 
+mkdir -p "$WORK/fx/tests"
+cat >"$WORK/fx/tests/run.sh" <<'FX'
+#!/usr/bin/env bash
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PASS=0
+FAIL=0
+ok() { PASS=$((PASS + 1)); printf '  \033[1;32m✓\033[0m %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf '  \033[1;31m✗\033[0m %s\n' "$1"; }
+SANDBOX="$(mktemp -d)"
+SUITE_COMPLETE=0
+trap 'rc=$?
+    rm -rf "$SANDBOX"
+    if [ "$SUITE_COMPLETE" != 1 ]; then
+        echo "rigforge tests: aborted before final summary" >&2
+        [ "$rc" -ne 0 ] || rc=1
+    fi
+    exit "$rc"' EXIT
+SHARED=defined
+ok "preamble assertion"
+echo "== alpha =="
+ok "alpha sees $SHARED"
+ALPHA_VAR=set
+echo "== beta =="
+ok "beta one"
+echo "  SKIP: beta extra needs python3"
+bash -c 'printf "  \033[1;32m✓\033[0m nested beta tick\n"'
+ok "beta sees ${ALPHA_VAR:-unset}"
+echo "== gamma =="
+ok "gamma"
+SUITE_COMPLETE=1
+printf 'rigforge tests: \033[1;32m%d passed\033[0m, ' "$PASS"
+if [ "$FAIL" -gt 0 ]; then
+    printf '\033[1;31m%d failed\033[0m\n' "$FAIL"
+    exit 1
+fi
+printf '0 failed\n'
+FX
+printf 'main\tonly\tok "preamble assertion"\tok "preamble assertion"\nsecond\tsection\tbeta\t\nall\tshared\tALPHA_VAR=set\tALPHA_VAR=set\n' >"$WORK/fx/groups.tsv"
+manifest run "$WORK/fx-serial.m" -- bash "$WORK/fx/tests/run.sh" >/dev/null
+manifest run "$WORK/fx-isolated.m" -- python3 -I "$ROOT/tests/suite-parallel.py" --run-sh "$WORK/fx/tests/run.sh" --groups "$WORK/fx/groups.tsv" --root "$WORK/fx" >/dev/null 2>&1
+grep -q '^section	suite-parallel: worker 2 (second)$' "$WORK/fx-isolated.m" || fail "the isolated driver's worker banner is not in its manifest"
+manifest compare "$WORK/fx-serial.m" "$WORK/fx-isolated.m" --grouped >"$WORK/grouped.out" 2>&1 || fail "the real driver's isolated run differs from serial: $(cat "$WORK/grouped.out")"
+printf 'PASS: the real isolated driver and the serial run have identical grouped manifests\n'
+expect_refusal "an ungrouped comparison sees the worker order and banners" "suite-parallel: worker" \
+    manifest compare "$WORK/fx-serial.m" "$WORK/fx-isolated.m"
+awk -F'\t' '$1 == "pass" && $2 == "gamma" {next} {print}' "$WORK/fx-isolated.m" | grep -v '^end	' >"$WORK/fx-lost.m"
+printf 'end\t%s\n' "$(($(wc -l <"$WORK/fx-lost.m")))" >>"$WORK/fx-lost.m"
+sed -i.bak 's/^count	6	0$/count	5	0/' "$WORK/fx-lost.m"
+expect_refusal "a lost assertion in the isolated run names its section" "missing in isolated in section gamma: pass gamma" \
+    manifest compare "$WORK/fx-serial.m" "$WORK/fx-lost.m" --grouped
+awk -F'\t' '$1 == "pass" && $2 == "beta one" {print "pass\tbeta two"; next} {print}' "$WORK/fx-isolated.m" >"$WORK/fx-swapped.m"
+expect_refusal "a changed assertion in the isolated run fails" "added in isolated in section beta: pass beta two" \
+    manifest compare "$WORK/fx-serial.m" "$WORK/fx-swapped.m" --grouped
+
 rc=0
 manifest compare "$WORK/serial.m" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] || fail "a bad call exited $rc, expected 2"

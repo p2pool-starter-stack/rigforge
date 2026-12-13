@@ -8,6 +8,7 @@ PASS_LINE = re.compile(r"^\s*\x1b\[1;32m✓\x1b\[0m (.*)$")
 FAIL_LINE = re.compile(r"^\s*\x1b\[1;31m✗\x1b\[0m (.*)$")
 SKIP_LINE = re.compile(r"^\s*SKIP:\s*(.*)$")
 SUMMARY = re.compile(r"rigforge tests: \x1b\[1;32m(\d+) passed\x1b\[0m, (?:0 failed|\x1b\[1;31m(\d+) failed)")
+BANNER = re.compile(r"^suite-parallel: worker \d+ \(")
 MAGIC = "# rigforge-suite-manifest 1"
 PLATFORMS = ("macos", "darwin", "linux", "arm64", "aarch64", "x86_64", "epyc", "ryzen", "x3d", "intel", "threadripper", "apple")
 
@@ -28,8 +29,8 @@ def scan(lines):
         line = raw.rstrip("\n")
         match = HEADER.match(line)
         if match:
-            section = clean(match.group(1))
-            rows.append(("section", section))
+            rows.append(("section", clean(match.group(1))))
+            section = "(preamble)" if BANNER.match(clean(match.group(1))) else clean(match.group(1))
             continue
         match = PASS_LINE.match(line)
         if match:
@@ -179,25 +180,68 @@ def tally(rows):
     return counts
 
 
-def compare(path_a, path_b, allow_skips=()):
+def diff_rows(seq_a, seq_b, where):
+    problems = []
+    if seq_a == seq_b:
+        return problems
+    left, right = tally(seq_a), tally(seq_b)
+    for row in left:
+        if row not in right:
+            problems.append("missing in isolated%s: %s %s" % (where, row[0], row[1]))
+    for row in right:
+        if row not in left:
+            problems.append("added in isolated%s: %s %s" % (where, row[0], row[1]))
+    for row in left:
+        if row in right and left[row] != right[row]:
+            problems.append("count changed %d -> %d%s: %s %s" % (left[row], right[row], where, row[0], row[1]))
+    if not problems:
+        problems.append("reordered%s: the same rows appear in a different order" % where)
+    return problems
+
+
+def blocks(rows):
+    table = {}
+    order = []
+    name = "(preamble)"
+    for kind, text in rows:
+        if kind == "section" and BANNER.match(text):
+            name = "(preamble)"
+            continue
+        if kind == "section":
+            name = text
+            if name not in table:
+                table[name] = []
+                order.append(name)
+            continue
+        if kind in ("pass", "fail"):
+            if name not in table:
+                table[name] = []
+                order.append(name)
+            table[name].append((kind, text))
+    return dict((key, table[key]) for key in order if table[key] or key != "(preamble)")
+
+
+def diff_blocks(blocks_a, blocks_b):
+    problems = []
+    for name in blocks_a:
+        if name not in blocks_b:
+            problems.append("missing in isolated: section %s" % name)
+        else:
+            problems += diff_rows(blocks_a[name], blocks_b[name], " in section %s" % name)
+    for name in blocks_b:
+        if name not in blocks_a:
+            problems.append("added in isolated: section %s" % name)
+    return problems
+
+
+def compare(path_a, path_b, allow_skips=(), grouped=False):
     rows_a = settle(load(path_a, "serial"), "serial")
     rows_b = settle(load(path_b, "isolated"), "isolated")
     problems = []
-    seq_a = sequence(rows_a, ("section", "pass", "fail"))
-    seq_b = sequence(rows_b, ("section", "pass", "fail"))
-    if seq_a != seq_b:
-        left, right = tally(seq_a), tally(seq_b)
-        for row in left:
-            if row not in right:
-                problems.append("missing in isolated: %s %s" % row)
-        for row in right:
-            if row not in left:
-                problems.append("added in isolated: %s %s" % row)
-        for row in left:
-            if row in right and left[row] != right[row]:
-                problems.append("count changed %d -> %d: %s %s" % (left[row], right[row], row[0], row[1]))
-        if not problems:
-            problems.append("reordered: the same rows appear in a different order")
+    if grouped:
+        problems += diff_blocks(blocks(rows_a), blocks(rows_b))
+    else:
+        problems += diff_rows(sequence(rows_a, ("section", "pass", "fail")), sequence(rows_b, ("section", "pass", "fail")), "")
     sum_a = dict(rows_a)["summary"]
     sum_b = dict(rows_b)["summary"]
     if sum_a != sum_b:
@@ -239,7 +283,7 @@ def run(out, covered, command):
 
 USAGE = (
     "usage: suite-manifest.py run OUT [--covered REPORT] -- command... | merge CHILD... | "
-    "compare SERIAL ISOLATED [--allow-skip REGEX]...\n"
+    "compare SERIAL ISOLATED [--grouped] [--allow-skip REGEX]...\n"
 )
 
 
@@ -259,14 +303,18 @@ def main(argv):
             return 0
         if len(argv) >= 4 and argv[1] == "compare":
             allow = []
+            grouped = False
             rest = argv[4:]
             while rest:
+                if rest[0] == "--grouped":
+                    grouped, rest = True, rest[1:]
+                    continue
                 if rest[0] != "--allow-skip" or len(rest) < 2:
                     sys.stderr.write(USAGE)
                     return 2
                 allow.append(rest[1])
                 rest = rest[2:]
-            problems = compare(argv[2], argv[3], allow)
+            problems = compare(argv[2], argv[3], allow, grouped)
             for problem in problems:
                 sys.stderr.write("suite-manifest: %s\n" % problem)
             if problems:

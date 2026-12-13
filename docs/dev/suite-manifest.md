@@ -57,15 +57,29 @@ section is a difference; a skip that differs fails unless its reason matches
 costs seconds and needs no Docker. It proves each failure above and that merged
 children equal the serial manifest.
 
-## Not yet wired
+## Comparing the real modes
 
-The isolated worker mode is rigforge#876 (pull request #925), not yet merged.
-Until it lands, no real isolated run exists to compare with `tests/run.sh`, and
-the kcov job does not produce manifests. Two things must be settled then: its
-workers must write one manifest each and the aggregate must go through `merge`,
-and the serial and isolated streams must agree on section order (its single stream
-adds a `== suite-parallel: worker ... ==` banner section per worker and prints the
-workers one after the other, so the heavy section is not where the serial run has
-it). Running both modes twice is about fifteen minutes, so the comparison is an
-opt-in or CI step, not part of `make test-suite`. The offline fault-injection test
-is what runs in `make test-suite`.
+The isolated mode (`tests/suite-parallel.py`, `make test-suite-parallel`, rigforge#876)
+prints one stream: a `== suite-parallel: worker N (name) ==` banner per worker, then
+that worker's output, one summed summary last. It runs the heavy section after the
+main worker's, so the serial and isolated section order differ by design.
+`compare --grouped` handles that: it drops the banners, groups the rows under their
+section headers and compares each section's rows in order (missing, added,
+count-changed or reordered rows inside a section fail, named with the section),
+while the order of whole sections is free. Skips, summaries, platform counts and
+covered files are still compared as above.
+
+```sh
+make test-suite-manifest-compare
+```
+
+records the whole suite serially and through `suite-parallel.py` into a temporary
+directory and runs the grouped comparison. It takes about fifteen minutes (both modes
+run in full), so it is opt-in and not part of `make test-suite`; a pull request that
+changes how the suite is split should quote its result. `tests/test-suite-manifest.sh`
+runs the real `suite-parallel.py` on a small fixture suite inside `make test-suite`
+and checks that its manifest is identical to the serial one and that a lost or
+changed assertion is named.
+
+The kcov job (`tests/coverage.sh`) emits no manifest; record one with
+`--covered coverage/cobertura.xml` when comparing covered files.
