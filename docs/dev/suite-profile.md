@@ -176,7 +176,7 @@ above, not assumed.
 order:
 
 - `section`: a `== ... ==` header in `tests/run.sh`, plus `(preamble)` for what runs
-  before the first header (190 rows). A header that expands a variable is listed
+  before the first header (191 rows). A header that expands a variable is listed
   as written, for example `linux $HOST_OS deployment`.
 - `sourced`: a suite sourced into `tests/run.sh`, sharing its pass counter (11).
 - `chained`: a suite `tests/run.sh` runs as a subprocess, including the ones run by

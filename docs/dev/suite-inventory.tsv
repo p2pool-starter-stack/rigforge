@@ -188,8 +188,9 @@ section	black-box: tune reservation-aware threads (#65)	run.sh	black-box: tune r
 section	black-box: setup sizes the reservation for the tuned threads (#65)	run.sh	black-box: setup sizes the reservation for the tuned threads (#65)	6	-
 section	black-box: runtime HugePages reservation is grow-only (#328)	run.sh	black-box: runtime HugePages reservation is grow-only (#328)	7	-
 section	unit: hugepages pool ceiling bounds the grow-only write (#398)	run.sh	unit: hugepages pool ceiling bounds the grow-only write (#398)	13	-
-section	black-box: appliance mode (pithead#797 R1)	run.sh	black-box: appliance mode (pithead#797 R1)	91	-
+section	black-box: appliance mode (pithead#797 R1)	run.sh	black-box: appliance mode (pithead#797 R1)	87	-
 sourced	tests/test-donation-tor.sh	run.sh	black-box: appliance mode (pithead#797 R1)	8	-
+section	black-box: tune with no build, and an unknown tune flag	run.sh	black-box: tune with no build, and an unknown tune flag	4	-
 section	black-box: autotune live trial + merge (#46)	run.sh	black-box: autotune live trial + merge (#46)	12	-
 section	black-box: aborted autotune restores the pre-sweep prefetch mode (#347)	run.sh	black-box: aborted autotune restores the pre-sweep prefetch mode (#347)	7	-
 section	black-box: tune grid search (#6)	run.sh	black-box: tune grid search (#6)	5	-
