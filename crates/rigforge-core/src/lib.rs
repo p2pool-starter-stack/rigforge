@@ -8,6 +8,7 @@ pub mod num;
 pub mod ops;
 pub mod sha256;
 pub mod text;
+pub mod unit;
 
 use std::ffi::OsString;
 

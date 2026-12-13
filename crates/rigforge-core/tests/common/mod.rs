@@ -168,3 +168,47 @@ impl Rng {
         items.get(at)
     }
 }
+
+pub type Vars<'a> = [(&'a str, Option<&'a [u8]>)];
+
+#[cfg(unix)]
+pub fn run_envsubst(format: &str, input: &[u8], vars: &Vars) -> Result<Vec<u8>, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut command = Command::new("envsubst");
+    command.arg(format).env("LC_ALL", "C");
+    for (name, value) in vars {
+        match value {
+            Some(bytes) => command.env(name, std::ffi::OsStr::from_bytes(bytes)),
+            None => command.env_remove(name),
+        };
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("envsubst is required for the differential tests: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let data = input.to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&data);
+    });
+    let result = child.wait_with_output().map_err(|e| e.to_string())?;
+    let _ = writer.join();
+    if !result.status.success() {
+        return Err(format!(
+            "envsubst {format:?} exited {:?}: {}",
+            result.status.code(),
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    Ok(result.stdout)
+}
+
+pub fn lookup_in<'a>(vars: &'a Vars<'a>) -> impl Fn(&str) -> Option<Vec<u8>> + 'a {
+    move |name| {
+        vars.iter()
+            .find(|(n, _)| *n == name)
+            .and_then(|(_, v)| v.map(<[u8]>::to_vec))
+    }
+}

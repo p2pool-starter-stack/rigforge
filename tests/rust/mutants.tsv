@@ -88,3 +88,12 @@ crates/rigforge-core/src/limits.rs	pub const FILE_BYTES: usize = MIB;	pub const 
 crates/rigforge-core/src/limits.rs	pub const NODES_CONFIG: usize = 1_000_000;	pub const NODES_CONFIG: usize = 1_000_001;	--test limits_rules
 crates/rigforge-core/src/limits.rs	pub const NODES_FEED: usize = 100_000;	pub const NODES_FEED: usize = 100_001;	--test limits_rules
 crates/rigforge-core/src/text.rs	0xFC..=0xFD => (6, 0x01, 0x400_0000),	0xFC..=0xFD if false => (6, 0x01, 0x400_0000),	--test text_rules
+crates/rigforge-core/src/unit.rs	byte.is_ascii_alphanumeric() || byte == b'_'	byte.is_ascii_alphabetic() || byte == b'_'	--test unit_rules
+crates/rigforge-core/src/unit.rs	Some((b'{', tail)) => (true, tail),	Some((b'{', tail)) => (false, tail),	--test unit_rules
+crates/rigforge-core/src/unit.rs	if closer != Some(b'}') {	if false {	--test unit_rules
+crates/rigforge-core/src/unit.rs	Some((name, len + 2))	Some((name, len + 1))	--test unit_rules
+crates/rigforge-core/src/unit.rs	Some((name, used)) if variables.contains(&name) => {	Some((name, used)) => {	--test unit_rules
+crates/rigforge-core/src/unit.rs	out.extend_from_slice(&lookup(name).unwrap_or_default());	out.extend_from_slice(name.as_bytes());	--test unit_rules
+crates/rigforge-core/src/unit.rs	rest = after.get(used..).unwrap_or_default();	rest = after;	--test unit_rules
+crates/rigforge-core/src/unit.rs	out.push(b'$');	out.push(b' ');	--test unit_rules
+crates/rigforge-core/src/unit.rs	1 + tail.iter().take_while	tail.iter().take_while	--test unit_rules
