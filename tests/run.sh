@@ -181,10 +181,8 @@ EOF
     cat >"$bin/update-grub" <<'EOF'
 #!/usr/bin/env bash
 echo "[update-grub] $*" >> "${CALL_LOG:-/dev/null}"
-if [ -n "${GRUB_CFG:-}" ] && [ -f "${GRUB_DEFAULT:-}" ]; then
-    mkdir -p "$(dirname "$GRUB_CFG")"
-    GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_CFG="$GRUB_CFG" GRUB_DROPIN_DIR="${GRUB_DROPIN_DIR:-/nonexistent}" sh -c 'GRUB_CMDLINE_LINUX_DEFAULT=""; . "$GRUB_DEFAULT"; for f in "$GRUB_DROPIN_DIR"/*.cfg; do [ ! -e "$f" ] || . "$f"; done; printf "menuentry x {\n\tlinux /vmlinuz ro %s\n}\n" "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"'
-fi
+[ -n "${GRUB_CFG:-}" ] && [ -f "${GRUB_DEFAULT:-}" ] || exit 0
+mkdir -p "$(dirname "$GRUB_CFG")" && GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_CFG="$GRUB_CFG" GRUB_DROPIN_DIR="${GRUB_DROPIN_DIR:-/nonexistent}" sh -c 'GRUB_CMDLINE_LINUX_DEFAULT=""; . "$GRUB_DEFAULT"; for f in "$GRUB_DROPIN_DIR"/*.cfg; do [ ! -e "$f" ] || . "$f"; done; printf "menuentry x {\n\tlinux /vmlinuz ro %s\n}\n" "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"'
 exit 0
 EOF
     cat >"$bin/journalctl" <<'EOF'
