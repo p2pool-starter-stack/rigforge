@@ -4,6 +4,7 @@
 GRUB_DROPIN_NAME="99-rigforge.cfg"
 GRUB_DROPIN_MARKER="# RigForge managed: written by setup, safe to delete"
 GRUB_STRIP_SED='s/(^|[[:blank:]])(hugepagesz|hugepages|default_hugepagesz|msr\.allow_writes)=[^[:blank:]]*//g; s/^[[:blank:]]+//'
+GRUB_DROPIN_CREATED_DIR="# RigForge created this directory"
 GRUB_DROPIN_WROTE=false
 
 _grub_managed_tokens() {
@@ -51,12 +52,35 @@ _grub_selected_is_first() {
     [ -z "$sel" ] || [ "$sel" = 0 ]
 }
 
+_grub_dropin_dir() {
+    printf '%s' "${GRUB_DROPIN_DIR:-${GRUB_DEFAULT%/*}/grub.d}"
+}
+
+_grub_dropin_owned() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(head -n1 "$1" 2>/dev/null)" = "$GRUB_DROPIN_MARKER" ]
+}
+
+grub_dropin_remove() {
+    local dir file made=false
+    dir=$(_grub_dropin_dir)
+    file="$dir/$GRUB_DROPIN_NAME"
+    ! _grub_dropin_owned "$file.new" || sudo rm -f "$file.new"
+    _grub_dropin_owned "$file" || return 1
+    [ "$(tail -n1 "$file")" != "$GRUB_DROPIN_CREATED_DIR" ] || made=true
+    sudo rm -f "$file" || {
+        warn "Could not remove $file: the HugePages parameters stay in the GRUB config."
+        return 1
+    }
+    [ "$made" = false ] || sudo rmdir "$dir" 2>/dev/null || true
+    log "Removed RigForge's GRUB drop-in $file."
+}
+
 grub_dropin_ensure() {
     local tokens dir cfg file body entry
     GRUB_DROPIN_WROTE=false
     tokens=$(_grub_managed_tokens "$1")
     [ -n "$tokens" ] || return 0
-    dir="${GRUB_DROPIN_DIR:-${GRUB_DEFAULT%/*}/grub.d}"
+    dir=$(_grub_dropin_dir)
     cfg="${GRUB_CFG:-}"
     if [ -z "$cfg" ]; then
         if [ "$GRUB_DEFAULT" = /etc/default/grub ]; then cfg=/boot/grub/grub.cfg; else cfg="${GRUB_DEFAULT%/*}/grub.cfg"; fi
@@ -81,6 +105,9 @@ grub_dropin_ensure() {
         return 1
     fi
     body=$(_grub_dropin_body "$tokens")
+    if [ ! -d "$dir" ] || { _grub_dropin_owned "$file" && [ "$(tail -n1 "$file")" = "$GRUB_DROPIN_CREATED_DIR" ]; }; then
+        body="$body"$'\n'"$GRUB_DROPIN_CREATED_DIR"
+    fi
     if ! { sudo mkdir -p "$dir" && sudo rm -f "$file.new" && printf '%s\n' "$body" | sudo tee "$file.new" >/dev/null && sudo mv -f "$file.new" "$file"; }; then
         warn "Could not write $file: the HugePages reservation is not in effect in the generated GRUB config."
         return 1

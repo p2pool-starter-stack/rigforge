@@ -219,6 +219,136 @@ GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT console=ttyS0"'; do
     check "the drop-in is written for it" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" yes
     check "a verified repair requires the reboot" "$(grep -c '^REBOOT=true' "$TMP/out")" 1
 
+    if [ "$(uname -s)" = Linux ]; then
+        mkdir -p "$TMP/ubin" "$TMP/un"
+        cat >"$TMP/ubin/sudo" <<'SHIM'
+#!/usr/bin/env bash
+case "$1" in
+nft | systemctl | mount | umount) exit 0 ;;
+rm | rmdir)
+    for a in "${@:2}"; do
+        case "$a" in "$UN_ROOT"/* | -*) ;; *) exit 0 ;; esac
+    done
+    ;;
+esac
+exec "$@"
+SHIM
+        cat >"$TMP/ubin/update-grub" <<'SHIM'
+#!/usr/bin/env bash
+GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_DROPIN_DIR="$GRUB_DROPIN_DIR" GRUB_CFG="$GRUB_CFG" sh -c '
+    GRUB_CMDLINE_LINUX_DEFAULT=""
+    . "$GRUB_DEFAULT"
+    for f in "$GRUB_DROPIN_DIR"/*.cfg; do [ ! -e "$f" ] || . "$f"; done
+    printf "menuentry x {\n\tlinux /vmlinuz root=/dev/sda1 ro %s\n}\n" "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"
+'
+SHIM
+        chmod +x "$TMP/ubin/sudo" "$TMP/ubin/update-grub"
+        mkdir -p "$TMP/ubin-nogrub"
+        for _d in /usr/bin /bin /usr/sbin /sbin; do
+            for _f in "$_d"/*; do
+                [ -x "$_f" ] && [ "${_f##*/}" != update-grub ] && ln -sf "$_f" "$TMP/ubin-nogrub/${_f##*/}" 2>/dev/null
+            done
+        done
+        ln -sf "$TMP/ubin/sudo" "$TMP/ubin-nogrub/sudo"
+        unedit() {
+            PATH="${UN_PATH:-$TMP/ubin:$PATH}" UN_ROOT="$TMP" RIGFORGE_HOME="$TMP/un" RIGFORGE_APPLIANCE=0 NO_COLOR=1 RIGFORGE_TEST_OVERRIDES=1 \
+                GRUB_DEFAULT="$TMP/grub" GRUB_CFG="$TMP/grub.cfg" GRUB_DROPIN_DIR="$TMP/grub.d" \
+                SYSTEMD_DIR="$TMP/un/systemd" LOGROTATE_DIR="$TMP/un/logrotate" FSTAB="$TMP/un/fstab" LIMITS_CONF="$TMP/un/limits" \
+                MODULES_FILE="$TMP/un/modules" MODULES_LOAD_DIR="$TMP/un/modules-load.d" HUGEPAGES_1G_DIR="$TMP/un/hugepages" \
+                BIN_DIR="$TMP/un/bin" ROOT_GUARD_STAMP="$TMP/un/root-guard" RIGFORGE_APPLIANCE_MARKER="$TMP/un/appliance" \
+                RIGFORGE_CONTROL_STATE="$TMP/un/ctl" RIGFORGE_CONTROL_UPGRADE_STATE="$TMP/un/ctlu" \
+                env -u RIGFORGE_STATE -u RIGFORGE_LIB -u RIGFORGE_PACKAGE_MARKER bash "$ROOT/rigforge.sh" uninstall --yes </dev/null >"$TMP/un.out" 2>&1
+        }
+        dir_state() {
+            (cd "$TMP/grub.d" && for f in * .[!.]*; do [ ! -e "$f" ] && [ ! -L "$f" ] || printf '%s %s\n' "$f" "$(cksum <"$f" 2>/dev/null || readlink "$f")"; done)
+        }
+
+        clean
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="console=ttyS0"\n' >"$TMP/grub.d/50-cloudimg-settings.cfg"
+        printf 'GRUB_TIMEOUT=7\n' >"$TMP/grub.d/60-unrelated.cfg"
+        dir_state >"$TMP/dirs.before"
+        edit
+        check "setup then uninstall: setup added the drop-in" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" yes
+        check "setup then uninstall: the generated config carries the managed tokens" "$(grep -c 'msr.allow_writes=on' "$TMP/grub.cfg")" 1
+        unedit
+        check "uninstall removes the drop-in setup added" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" no
+        check "uninstall leaves grub.d exactly as setup found it" "$(dir_state | cmp - "$TMP/dirs.before" && echo same)" same
+        check "uninstall regenerates the config without the managed tokens" "$(grep -c 'hugepages\|msr.allow_writes' "$TMP/grub.cfg")" 0
+        check "uninstall regenerates the config keeping the unrelated parameters" "$(grep -c 'ro console=ttyS0$' "$TMP/grub.cfg")" 1
+        check "uninstall strips the managed tokens from /etc/default/grub" "$(cat "$TMP/grub")" 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"'
+        unedit
+        check "a second uninstall leaves grub.d as found" "$(dir_state | cmp - "$TMP/dirs.before" && echo same)" same
+
+        clean
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+        printf 'admin\n' >"$TMP/grub.d/99-rigforge.cfg"
+        printf 'admin\n' >"$TMP/grub.d/99-rigforge.cfg.new"
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="locked"\n' >"$TMP/grub.d/50-cloudimg-settings.cfg"
+        dir_state >"$TMP/dirs.before"
+        unedit
+        check "uninstall leaves an administrator-owned drop-in and temporary file of that name" "$(dir_state | cmp - "$TMP/dirs.before" && echo same)" same
+        rm -f "$TMP/grub.d/99-rigforge.cfg"
+        printf 'precious\n' >"$TMP/target"
+        ln -s "$TMP/target" "$TMP/grub.d/99-rigforge.cfg"
+        dir_state >"$TMP/dirs.before"
+        unedit
+        check "uninstall leaves a linked drop-in of that name" "$(dir_state | cmp - "$TMP/dirs.before" && echo same)" same
+        check "uninstall does not touch the link target" "$(cat "$TMP/target")" precious
+
+        clean
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="locked"\n' >"$TMP/grub.d/50-cloudimg-settings.cfg"
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet hugepages=3"\n' >"$TMP/grub"
+        cp "$TMP/grub.d/50-cloudimg-settings.cfg" "$TMP/dropin.keep"
+        (
+            source "$ROOT/rigforge.sh"
+            printf '%s\nGRUB_CMDLINE_LINUX_DEFAULT="x"\n' "$GRUB_DROPIN_MARKER" >"$TMP/grub.d/99-rigforge.cfg"
+            printf '%s\n' "$GRUB_DROPIN_MARKER" >"$TMP/grub.d/99-rigforge.cfg.new"
+        )
+        unedit
+        check "uninstall removes the drop-in and its stale temporary file" "$(ls "$TMP/grub.d")" 50-cloudimg-settings.cfg
+        check "uninstall regenerates once the managed line is stripped and the drop-in is gone" "$(grep -c 'hugepages' "$TMP/grub.cfg")" 0
+
+        clean
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+        (
+            source "$ROOT/rigforge.sh"
+            printf '%s\nGRUB_CMDLINE_LINUX_DEFAULT="x"\n' "$GRUB_DROPIN_MARKER" >"$TMP/grub.d/99-rigforge.cfg"
+        )
+        entry_cfg 'hugepages=3 msr.allow_writes=on'
+        unedit
+        check "a drop-in removal alone regenerates the config" "$(grep -c 'hugepages\|msr.allow_writes' "$TMP/grub.cfg")" 0
+        check "a drop-in removal alone asks for a reboot" "$(grep -c 'Reboot to fully release' "$TMP/un.out")" 1
+
+        clean
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="locked"\n' >"$TMP/grub.d/50-cloudimg-settings.cfg"
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+        edit
+        UN_PATH="$TMP/ubin-nogrub"
+        if PATH="$UN_PATH" command -v update-grub >/dev/null; then
+            printf 'SKIP: this host has update-grub on its base PATH\n'
+        else
+            check "the drop-in is there before an uninstall without update-grub" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" yes
+            unedit
+            check "uninstall without update-grub still removes the drop-in" "$([ -e "$TMP/grub.d/99-rigforge.cfg" ] && echo yes || echo no)" no
+            check "uninstall without update-grub tells the operator to regenerate by hand" "$(grep -c "'update-grub' not found" "$TMP/un.out")" 1
+        fi
+        unset UN_PATH
+
+        clean
+        rmdir "$TMP/grub.d"
+        printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$TMP/grub"
+        entry_cfg ''
+        ensure "$WANT" >"$TMP/ens"
+        check "setup creates a missing grub.d for its drop-in" "$(grep -c 'rc=0 wrote=true' "$TMP/ens")" 1
+        ensure "$WANT" >"$TMP/ens"
+        unedit
+        check "uninstall removes a grub.d that setup created" "$([ -e "$TMP/grub.d" ] && echo yes || echo no)" no
+        mkdir -p "$TMP/grub.d"
+    else
+        printf 'SKIP: the uninstall tests need Linux\n'
+    fi
+
     clean
     printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet hugepages=1"\n' >"$TMP/grub"
     check "an unreadable generated config is warned about" "$(ensure "$WANT" | grep -c 'Cannot read.*rc=2\|rc=2')" 1
