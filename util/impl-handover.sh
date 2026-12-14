@@ -35,11 +35,6 @@ _impl_select() {
     _IMPL_CHOICE=rust
 }
 
-_impl_native_helper() {
-    _impl_select
-    [ "$_IMPL_CHOICE" = rust ]
-}
-
 _impl_handover() {
     local verb="${1:-setup}" v native=0
     for v in $_IMPL_NATIVE_VERBS; do

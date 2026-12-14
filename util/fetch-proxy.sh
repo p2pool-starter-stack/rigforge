@@ -31,13 +31,26 @@ _fetch_rs() {
     RIGFORGE_APPLIANCE="${RIGFORGE_APPLIANCE:-0}" "$_IMPL_BIN" fetch "$sub" "$CONFIG_JSON" "$@"
 }
 
+_fetch_binary() {
+    local out sub="$1"
+    shift
+    _FETCH_RC=0
+    out=$(_impl_select 2>&1) || {
+        printf '%s\n' "$out" >&2
+        _FETCH_RC=1
+        return 0
+    }
+    _impl_select
+    [ "$_IMPL_CHOICE" = rust ] || return 1
+    _fetch_rs "$sub" "$@" || _FETCH_RC=$?
+}
+
 _fetch_curl() {
     local s5
     s5=$(_tor_socks5) || return 1
     if [ -n "$s5" ]; then
-        if _impl_native_helper; then
-            _fetch_rs curl "$@"
-            return
+        if _fetch_binary curl "$@"; then
+            return "$_FETCH_RC"
         fi
         env -u NO_PROXY -u no_proxy curl -q --proxy "socks5h://$s5" "$@"
     else
@@ -49,9 +62,8 @@ _fetch_git() {
     local s5
     s5=$(_tor_socks5) || return 1
     if [ -n "$s5" ]; then
-        if _impl_native_helper; then
-            _fetch_rs git "$@"
-            return
+        if _fetch_binary git "$@"; then
+            return "$_FETCH_RC"
         fi
         env -u NO_PROXY -u no_proxy GIT_CONFIG_NOSYSTEM=1 HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent git -c "http.proxy=socks5h://$s5" -c "remote.origin.proxy=socks5h://$s5" -c protocol.allow=never -c protocol.https.allow=always "$@"
     else
