@@ -99,6 +99,40 @@ fn a_missing_config_refuses_the_fetch_instead_of_going_direct() {
 }
 
 #[test]
+fn a_required_proxy_that_is_no_longer_configured_refuses_instead_of_going_direct() {
+    let dir = scratch("required");
+    let origin = sink();
+    let url = format!("http://{}/", origin.addr);
+    for body in [r#"{"pools":[]}"#, r#"{"tor_socks5":null}"#] {
+        let config = write_config(&dir, body);
+        let out = fetch(
+            &config,
+            "curl",
+            &["--require-proxy", "-sS", "--max-time", "10", &url],
+            false,
+        );
+        assert_eq!(out.status.code(), Some(1), "{body}");
+        assert!(text(&out.stderr).contains("refusing to fetch without the proxy"));
+        let out = fetch(&config, "git", &["--require-proxy", "--version"], false);
+        assert_eq!(out.status.code(), Some(1), "{body}");
+    }
+    assert_eq!(origin.hits.load(Ordering::SeqCst), 0);
+    let config = write_config(
+        &dir,
+        &format!(r#"{{"tor_socks5":"127.0.0.1:{}"}}"#, closed_port()),
+    );
+    let out = fetch(
+        &config,
+        "curl",
+        &["--require-proxy", "-sS", "--max-time", "10", &url],
+        false,
+    );
+    assert!(!out.status.success());
+    assert!(!text(&out.stderr).contains("refusing to fetch without the proxy"));
+    assert_eq!(origin.hits.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn the_appliance_default_proxy_fails_closed_when_nothing_listens() {
     let dir = scratch("appliance");
     let origin = sink();

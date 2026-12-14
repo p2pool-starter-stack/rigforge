@@ -44,11 +44,21 @@ pub fn run(args: &[OsString]) -> ExitCode {
     let (Some(sub), Some(config)) = (args.next(), args.next()) else {
         return usage();
     };
-    let rest: Vec<OsString> = args.cloned().collect();
+    let mut rest: Vec<OsString> = args.cloned().collect();
+    let required = rest.first().is_some_and(|a| a == "--require-proxy");
+    if required {
+        rest.remove(0);
+    }
     let proxy = match proxy_for(Path::new(config)) {
         Ok(proxy) => proxy,
         Err(error) => return report(&error.to_string()),
     };
+    if required && proxy.is_none() {
+        return report(&format!(
+            "tor_socks5 is no longer set in {} — refusing to fetch without the proxy.",
+            Path::new(config).display()
+        ));
+    }
     match sub.to_str() {
         Some("curl") => replace_process(&curl_spec(proxy.as_deref(), &rest)),
         Some("git") => replace_process(&git_spec(proxy.as_deref(), &rest)),
@@ -59,7 +69,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
 fn usage() -> ExitCode {
     let _ = writeln!(
         std::io::stderr(),
-        "usage: rigforge-rs fetch (curl|git) <config.json> [args...]"
+        "usage: rigforge-rs fetch (curl|git) <config.json> [--require-proxy] [args...]"
     );
     ExitCode::from(2)
 }

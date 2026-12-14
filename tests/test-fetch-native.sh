@@ -59,14 +59,14 @@ native() { RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_IMPL=rust RIGFORGE_BIN="$D/standin
 logged() { cat "$D/log"; }
 
 out=$(native _fetch_curl -fsS https://example.test/)
-has "rust mode with a proxy runs curl through the binary" "$(logged)" "standin fetch curl $D/proxied.json -fsS https://example.test/"
+has "rust mode with a proxy runs curl through the binary" "$(logged)" "standin fetch curl $D/proxied.json --require-proxy -fsS https://example.test/"
 has "the binary's status is the fetch's status" "$out" "rc=0"
 lacks "the shell's own curl is not used" "$out" "shell-curl"
 has "the appliance flag defaults to 0 when the shell has none" "$(logged)" "appliance=0"
 out=$(RIGFORGE_APPLIANCE=1 native _fetch_curl https://example.test/)
 has "the appliance flag is handed to the binary" "$(logged)" "appliance=1"
 out=$(native _fetch_git -C /x fetch origin)
-has "rust mode with a proxy runs git through the binary" "$(logged)" "standin fetch git $D/proxied.json -C /x fetch origin"
+has "rust mode with a proxy runs git through the binary" "$(logged)" "standin fetch git $D/proxied.json --require-proxy -C /x fetch origin"
 out=$(STANDIN_RC=7 native _fetch_curl https://example.test/)
 has "the binary's exit status comes back from the fetch" "$out" "rc=7"
 

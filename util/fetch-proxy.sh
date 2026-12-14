@@ -28,7 +28,7 @@ _tor_socks5() {
 _fetch_rs() {
     local sub="$1"
     shift
-    RIGFORGE_APPLIANCE="${RIGFORGE_APPLIANCE:-0}" "$_IMPL_BIN" fetch "$sub" "$CONFIG_JSON" "$@"
+    RIGFORGE_APPLIANCE="${RIGFORGE_APPLIANCE:-0}" "$_IMPL_BIN" fetch "$sub" "$CONFIG_JSON" --require-proxy "$@"
 }
 
 _fetch_binary() {
