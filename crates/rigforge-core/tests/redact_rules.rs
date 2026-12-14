@@ -49,7 +49,9 @@ fn redact_hides_every_secret_shape() -> TestResult {
 fn golden_program_is_the_one_in_rigforge_sh() -> TestResult {
     let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rigforge.sh");
     let text = std::fs::read_to_string(&script).map_err(|e| e.to_string())?;
-    let mut lines = text.lines().skip_while(|line| *line != "_redact_config() {");
+    let mut lines = text
+        .lines()
+        .skip_while(|line| *line != "_redact_config() {");
     lines.next();
     let line = lines.next().ok_or("no _redact_config body")?;
     let program = line
