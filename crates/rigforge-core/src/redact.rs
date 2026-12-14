@@ -59,7 +59,16 @@ fn map_values_redact(value: &Value) -> Result<Value> {
                 .map(|(key, _)| (key.clone(), redacted()))
                 .collect(),
         )),
+        Value::Arr(items) => Ok(Value::Arr(items.iter().map(|_| redacted()).collect())),
         _ => Err(Error::Type),
+    }
+}
+
+fn pool_items(pools: &Value) -> Vec<&Value> {
+    match pools {
+        Value::Arr(items) => items.iter().collect(),
+        Value::Obj(members) => members.iter().map(|(_, value)| value).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -88,7 +97,7 @@ fn redact_value(value: Value) -> Result<Value> {
     let tokens = alt(access(&current, "ACCESS_TOKENS")?, Value::Obj(Vec::new()));
     match &tokens {
         Value::Obj(members) if members.is_empty() => {}
-        Value::Obj(_) => {
+        Value::Obj(_) | Value::Arr(_) => {
             let mapped = map_values_redact(&tokens)?;
             current = set_key(current, "ACCESS_TOKENS", mapped)?;
         }
@@ -111,9 +120,9 @@ fn redact_value(value: Value) -> Result<Value> {
     let pools = access(&current, "pools")?;
     if !matches!(pools, Value::Null | Value::Bool(false)) {
         match &pools {
-            Value::Arr(items) => {
+            Value::Arr(_) | Value::Obj(_) => {
                 let mut mapped = Vec::new();
-                for pool in items {
+                for pool in pool_items(&pools) {
                     mapped.push(redact_pool(pool)?);
                 }
                 current = set_key(current, "pools", Value::Arr(mapped))?;

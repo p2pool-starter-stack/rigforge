@@ -24,6 +24,10 @@ redact_vectors() {
 {"pools":[{"pass":"","user":"worker1"}]}
 {"pools":[{"user":"worker1"}]}
 {"pools":[]}
+{"ACCESS_TOKENS":["a","b"]}
+{"ACCESS_TOKENS":[]}
+{"pools":{"a":{"pass":"x","user":"y"}}}
+{"pools":{}}
 {"ACCESS_TOKEN":"tok","ACCESS_TOKENS":{"bench":"s"},"http":{"access-token":"ht"},"pools":[{"url":"p:3333","user":"walletaddr4AbCdefGHiJklMnOpQrStUvWxYz0","pass":"pw"}],"DONATION":3}
 null
 [1]

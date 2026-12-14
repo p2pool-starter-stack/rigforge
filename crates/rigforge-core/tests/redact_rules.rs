@@ -8,7 +8,7 @@ const SECRET_CONFIG: &[u8] = b"{\"ACCESS_TOKEN\":\"supersecrettoken\",\"ACCESS_T
 #[test]
 fn redact_matches_jq() -> TestResult {
     let (accepted, rejected) = compare("redact-config", redact_bytes)?;
-    if accepted < 20 || rejected < 6 {
+    if accepted < 25 || rejected < 6 {
         return Err(format!(
             "redact-config: only {accepted} accepted and {rejected} rejected rows"
         ));
