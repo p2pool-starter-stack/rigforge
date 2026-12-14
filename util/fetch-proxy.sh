@@ -32,16 +32,18 @@ _fetch_rs() {
 }
 
 _fetch_binary() {
-    local out sub="$1"
+    local out sub="$1" choice
     shift
     _FETCH_RC=0
-    out=$(_impl_select 2>&1) || {
+    out=$(_impl_select 2>&1 && printf '\001%s\001%s' "$_IMPL_CHOICE" "$_IMPL_BIN") || {
         printf '%s\n' "$out" >&2
         _FETCH_RC=1
         return 0
     }
-    _impl_select
-    [ "$_IMPL_CHOICE" = rust ] || return 1
+    out=${out#$'\001'}
+    choice=${out%%$'\001'*}
+    [ "$choice" = rust ] || return 1
+    _IMPL_BIN=${out#*$'\001'}
     _fetch_rs "$sub" "$@" || _FETCH_RC=$?
 }
 

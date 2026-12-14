@@ -60,7 +60,7 @@ logged() { cat "$D/log"; }
 
 out=$(native _fetch_curl -fsS https://example.test/)
 has "rust mode with a proxy runs curl through the binary" "$(logged)" "standin fetch curl $D/proxied.json -fsS https://example.test/"
-has "the shell's own curl is not run" "$out" "rc=0"
+has "the binary's status is the fetch's status" "$out" "rc=0"
 lacks "the shell's own curl is not used" "$out" "shell-curl"
 has "the appliance flag defaults to 0 when the shell has none" "$(logged)" "appliance=0"
 out=$(RIGFORGE_APPLIANCE=1 native _fetch_curl https://example.test/)

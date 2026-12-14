@@ -86,6 +86,19 @@ fn an_unreadable_config_names_its_path() {
 }
 
 #[test]
+fn a_missing_config_refuses_the_fetch_instead_of_going_direct() {
+    let dir = scratch("missing");
+    let origin = sink();
+    let url = format!("http://{}/", origin.addr);
+    let out = run_curl(&dir.join("absent.json"), &url);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("Cannot read tor_socks5"));
+    let out = fetch(&dir.join("absent.json"), "git", &["--version"], false);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(origin.hits.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn the_appliance_default_proxy_fails_closed_when_nothing_listens() {
     let dir = scratch("appliance");
     let origin = sink();

@@ -15,7 +15,7 @@ fn proxy_for(config: &Path) -> Result<Option<String>, FetchError> {
     let appliance = std::env::var_os("RIGFORGE_APPLIANCE").is_some_and(|v| v == "1");
     let source = config.to_string_lossy();
     if !config.is_file() {
-        return resolve_proxy(None, &source, appliance);
+        return Err(unreadable(&source));
     }
     let bytes = std::fs::read(config).map_err(|_| unreadable(&source))?;
     resolve_proxy(Some(&bytes), &source, appliance)
