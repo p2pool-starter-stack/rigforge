@@ -28,6 +28,8 @@ redact_vectors() {
 {"ACCESS_TOKENS":[]}
 {"pools":{"a":{"pass":"x","user":"y"}}}
 {"pools":{}}
+{"pools":[{"url":"a:1","user":"w1","pass":"p1"},{"url":"b:2","user":"4AbCdefGHiJklMnOpQrStUvWxYz0123456789ABCD","pass":"p2secret"},{"user":"short","pass":""}]}
+{"pools":{"a":{"user":"w1","pass":"p1"},"b":{"user":"4AbCdefGHiJklMnOpQrStUvWxYz0123456789ABCD","pass":"p2secret"}}}
 {"ACCESS_TOKEN":"tok","ACCESS_TOKENS":{"bench":"s"},"http":{"access-token":"ht"},"pools":[{"url":"p:3333","user":"walletaddr4AbCdefGHiJklMnOpQrStUvWxYz0","pass":"pw"}],"DONATION":3}
 null
 [1]
