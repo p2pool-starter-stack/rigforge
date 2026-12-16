@@ -8,6 +8,7 @@ trap 'rm -rf "$TASK_TMP"' EXIT
 source "$ROOT/tests/e2e-pithead-tokens.sh"
 source "$ROOT/tests/e2e-pithead-control.sh"
 source "$ROOT/tests/e2e-hammer.sh"
+source "$ROOT/tests/e2e-wait.sh"
 for fn in _restore_xmrig _cleanup snapshot_config set_cfg; do
     eval "$(sed -n "/^$fn()/,/^}/p" "$ROOT/tests/e2e-pithead.sh")"
 done
@@ -197,3 +198,51 @@ rc=0
 check "$rc" 1 'deadline tick refuses an unlimited curl timeout'
 grep -Eq 'elapsed_s=30 transport_rc=0 http_code=000 active=1' "$TASK_TMP/deadline.log"
 printf 'PASS: deadline tick before curl\n'
+
+(
+    unset SECONDS
+    SECONDS=0
+    probes=0
+    ready_on_third() {
+        probes=$((probes + 1))
+        [ "$probes" -ge 3 ]
+    }
+    wait_for 30 1 ready_on_third >"$TASK_TMP/wait-ready.log"
+    check "$probes|$SECONDS" "3|2" 'wait_for returns at the first success without a fixed settle'
+    check "$(cat "$TASK_TMP/wait-ready.log")" '  wait_for: ready after 2s: ready_on_third' 'wait_for logs the observed readiness time'
+    SECONDS=0
+    probes=0
+    slow_never() {
+        probes=$((probes + 1))
+        SECONDS=$((SECONDS + 4))
+        return 1
+    }
+    rc=0
+    wait_for 10 3 slow_never >"$TASK_TMP/wait-never.log" || rc=$?
+    check "$rc" 1 'wait_for fails when the deadline passes'
+    check "$(cat "$TASK_TMP/wait-never.log")" '  wait_for: not ready after 11s: slow_never' 'wait_for logs the elapsed time when it gives up'
+    check "$SECONDS" 11 'probe transport time counts toward the deadline'
+    check "$probes" 2 'wait_for stops after the elapsed deadline, not a sleep tally'
+    printf 'PASS: wait_for elapsed deadline\n'
+)
+(
+    unset SECONDS
+    SECONDS=0
+    probes=0
+    _control_curl() {
+        probes=$((probes + 1))
+        SECONDS=$((SECONDS + 20))
+        printf '{"status":"pending"}'
+    }
+    st=x waited=x
+    wait_change_terminal tok 8082 cid 300
+    check "$st" pending 'a never-terminal change keeps its last status'
+    [ "$waited" -ge 300 ] && [ "$waited" -le 325 ] || check "$waited" 300 'slow status reads count toward the 300s deadline'
+    [ "$probes" -le 13 ] || check "$probes" 13 'slow status reads do not multiply the deadline'
+    _control_curl() {
+        printf '{"status":"applied"}'
+    }
+    wait_change_terminal tok 8082 cid 300
+    check "$st|$waited" "applied|0" 'a terminal status returns at once'
+    printf 'PASS: change-ID wait uses elapsed time\n'
+)

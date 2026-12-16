@@ -20,16 +20,7 @@ setup_attempted=0
 run_cli() {
     env HOME="$home_dir" bash -c 'cd "$1" && shift && sudo -n ./rigforge.sh "$@"' bash "$checkout" "$@"
 }
-report_failure() {
-    printf 'stock-home failure: stage=%s line=%s setup_rc=%s apply_rc=%s http_code=%s\n' "$stage" "$1" "$setup_rc" "$apply_rc" "$http_code" >&2
-    for diagnostic_log in setup.log apply.log failed-apply.log recovered-apply.log control-enable.log control-disable.log journal.log cleanup.log; do
-        for marker in 'Permission denied' 'command not found' 'rigforge aborted' 'Failed to' 'does not exist' 'Could not resolve' 'Unable to locate package' 'CMake Error' 'fatal:'; do
-            if grep -Fq "$marker" "$TEST_DIR/$diagnostic_log" 2>/dev/null; then printf '%s diagnostic: %s\n' "$diagnostic_log" "$marker" >&2; fi
-        done
-    done
-    systemctl show rigforge-api.service -p ActiveState -p SubState -p Result -p ExecMainStatus >&2 || true
-}
-trap 'report_failure "$LINENO"' ERR
+. "$ROOT/tests/stock-home-report.sh"
 cleanup() {
     local result=$?
     trap - EXIT
@@ -81,7 +72,7 @@ if [ "$expect" = broken ]; then
     stage=historical-setup-failure
     [ "$http_code" = 000 ]
     ! systemctl is-active --quiet rigforge-api.service
-    sudo journalctl -u rigforge-api.service --no-pager | tee "$TEST_DIR/journal.log" >/dev/null
+    capture_journal
     grep -q 'Permission denied' "$TEST_DIR/journal.log"
     grep -q 'api-server.py' "$TEST_DIR/journal.log"
     printf 'stock-home setup historical RED: real setup completed but the sister entrypoint was denied and port 8081 unavailable\n'
@@ -94,6 +85,20 @@ stage=authenticated-setup-health
 code=$(printf '%s\n' 'header = "Authorization: Bearer fixture-only-token"' | curl -q --noproxy '*' --config - -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8081/health)
 [ "$code" = 200 ]
 printf 'stock-home setup GREEN: real setup built XMRig, installed its unit, and served authenticated port 8081 beneath a 0750 HOME\n'
+stage=grub-reservation
+[ -f /etc/default/grub ]
+command -v update-grub >/dev/null
+if grep -En 'not in effect|cannot verify|Cannot read|Skipping GRUB|would have set|left untouched' "$TEST_DIR/setup.log" >&2; then
+    report_failure "$LINENO"
+    exit 1
+fi
+grub_line=$(sudo awk '/^[[:space:]]*menuentry[[:space:]]/ { inside = 1; next } inside && /^[[:space:]]*linux(16|efi)?[[:space:]]/ { print; exit }' /boot/grub/grub.cfg)
+grep -Eq '(^|[[:blank:]])msr\.allow_writes=on([[:blank:]]|$)' <<<"$grub_line"
+grep -Eq '(^|[[:blank:]])hugepages=[1-9][0-9]*([[:blank:]]|$)' <<<"$grub_line"
+reassigning=$(grep -l '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub.d/*.cfg 2>/dev/null | grep -v '/99-rigforge\.cfg$' | xargs -r -n1 basename | tr '\n' ' ') || reassigning=
+rigforge_dropin=absent
+[ ! -f /etc/default/grub.d/99-rigforge.cfg ] || rigforge_dropin=written
+printf 'stock-home GRUB GREEN: the default entry of the generated grub.cfg carries the HugePages and MSR parameters; drop-ins reassigning the variable: %s; RigForge drop-in: %s\n' "${reassigning:-none}" "$rigforge_dropin"
 stage=apply
 if run_cli apply >"$TEST_DIR/apply.log" 2>&1; then apply_rc=0; else apply_rc=$?; fi
 [ "$apply_rc" = 0 ]

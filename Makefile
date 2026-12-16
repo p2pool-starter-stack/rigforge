@@ -1,4 +1,4 @@
-.PHONY: help test test-suite test-e2e test-e2e-macos smoke coverage e2e-real e2e-pithead e2e-docs-replay lint lint-topology lint-file-budget lint-env-docs fmt lint-yaml lint-md lint-links lint-all lint-actions dev-setup ci check rust-check rust-goldens rust-mutants rust-fmt rust-clippy rust-test rust-deny rust-musl rust-version rust-msrv
+.PHONY: help test test-suite test-suite-parallel test-suite-manifest-compare test-e2e test-e2e-macos smoke coverage e2e-real e2e-pithead e2e-docs-replay lint lint-topology lint-file-budget lint-env-docs fmt lint-yaml lint-md lint-links lint-all lint-actions dev-setup ci check rust-check rust-goldens rust-mutants rust-fmt rust-clippy rust-test rust-deny rust-musl rust-version rust-msrv
 
 MUSL_TARGET ?= x86_64-unknown-linux-musl
 
@@ -16,8 +16,8 @@ help: ## List the available targets
 
 test: lint test-suite ## Lint + the dependency-free suite (runs on macOS or Linux, no Docker)
 
-test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simulated
-	bash tests/run.sh
+test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simulated (RIGFORGE_SUITE_PROFILE=1 prints per-section seconds to stderr)
+	$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )bash tests/run.sh
 	bash tests/test-doctor-json.sh
 	bash tests/test-contract-credentials.sh
 	bash tests/test-access-token-readiness.sh
@@ -32,6 +32,7 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-osv-file-issue.sh
 	bash tests/test-file-security-issue.sh
 	bash tests/test-workflow-contract.sh
+	bash tests/test-stock-home-report.sh
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test-docs-replay.py
 	bash tests/test-api-allowlist-probe.sh
 	bash tests/test-e2e-docs-guest.sh
@@ -47,9 +48,23 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-e2e-gate.sh
 	bash tests/manifest-selftest.sh
 	bash tests/test-release-bundle.sh
+	bash tests/test-impl-dispatch.sh
+	bash tests/test-fetch-native.sh
 	bash tests/test-env-override-gate.sh
 	python3 tests/test-server-deadline.py
 	bash tests/test-build-deb.sh
+	bash tests/test-verify-channel.sh
+	bash tests/test-suite-inventory.sh
+	bash tests/test-suite-inventory-generate.sh
+	bash tests/test-suite-profile.sh
+	bash tests/test-suite-manifest.sh
+	bash tests/test-suite-parallel.sh
+
+test-suite-parallel: ## The same suite in two isolated workers (opt-in; serial test-suite stays the kcov path); per-worker timings are printed
+	python3 tests/suite-parallel.py
+
+test-suite-manifest-compare: ## Run the whole suite serially and in two workers and fail unless their manifests match (opt-in, about 15 minutes; see docs/dev/suite-manifest.md)
+	bash tests/suite-manifest-compare.sh
 
 test-e2e: ## Full end-to-end run in disposable Linux containers (needs Docker)
 	bash tests/e2e/linux.sh

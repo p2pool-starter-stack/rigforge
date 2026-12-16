@@ -26,6 +26,7 @@ assert_eq "summary diagnostics: malformed JSON sanitized" "$(summary_diag_case '
 assert_eq "summary diagnostics: multiple records refused" "$(summary_diag_case '[]' '{} {}')" 'network-summary: {"json_valid":false}'
 # Exercise phase wiring and keep the original failing assertion fatal.
 (
+    source "$ROOT/tests/e2e-wait.sh"
     eval "$(sed -n '/^phase_network()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
     HERE="$ROOT" PITHEAD_URL=pool.invalid:3333
     phase() { :; }
@@ -54,6 +55,7 @@ assert_rc "summary diagnostics: wire failure remains fatal" "$rc" 1
 assert_contains "summary diagnostics: phase emits observations before failure" "$(cat "$SANDBOX/summary-diag-phase")" 'network-summary:'
 assert_contains "summary diagnostics: original failing row retained" "$(cat "$SANDBOX/summary-diag-phase")" 'FAIL:sister summary lacks valid metadata or its XMRig key superset differs'
 (
+    source "$ROOT/tests/e2e-wait.sh"
     eval "$(sed -n '/^phase_network()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
     HERE="$ROOT" PITHEAD_URL=pool.invalid:3333
     phase() { :; }

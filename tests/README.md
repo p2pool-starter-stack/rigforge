@@ -40,6 +40,13 @@ miner, populated build tree, report or previous PASS as proof for another candid
 compare complete assertion/input/platform manifests and collect a week of setup/verification time,
 CI median/p90, failures and occupied hours; missing evidence leaves acceptance open.
 
+The suite inventory (`docs/dev/suite-inventory.tsv`) lists every `run.sh` section and every
+standalone suite `run.sh` or `make test-suite` runs. `test-suite-inventory.sh` fails when a section
+header or suite call is missing from it, and `test-suite-profile.sh` covers
+`RIGFORGE_SUITE_PROFILE=1 make test-suite`, which prints per-section seconds to stderr. See
+[docs/dev/suite-profile.md](../docs/dev/suite-profile.md).
+`suite-manifest.py` turns a suite run into a manifest and compares serial and isolated runs (`make test-suite-manifest-compare` runs both in full, opt-in); `test-suite-manifest.sh` injects failed, killed, truncated and absent children. See [docs/dev/suite-manifest.md](../docs/dev/suite-manifest.md).
+
 > The split exists so CI proves everything it can on a hosted CI machine, while the things it
 > physically can't do (compile XMRig, reserve HugePages, write MSRs, set the governor, hash) are
 > proven once, by hand, on a real rig before tagging a release.
@@ -76,8 +83,16 @@ prebuilt worker, fake unit, appliance mode or command stub. A closed loopback po
 and one configured mining thread leave it without mining jobs; the real miner is stopped after setup.
 The historical case requires setup to complete while its denied sister entrypoint leaves port
 8081 unavailable. The current case requires an active DynamicUser service and authenticated port
-8081 before any apply, then tests failed apply and recovery. HOME permissions remain `0750`.
-Both tests uninstall through the real CLI on exit. Reboot persistence, a live pool and hardware
+8081 before any apply, then tests failed apply and recovery. It also requires the default entry of the
+real `update-grub` output to carry the HugePages and MSR parameters, and fails on any unverified,
+not-in-effect, skipped or left-untouched GRUB warning in the setup log. It prints which `grub.d` drop-ins
+assign `GRUB_CMDLINE_LINUX_DEFAULT` (or `none`) and whether setup wrote `99-rigforge.cfg`. HOME permissions remain `0750`.
+Both tests uninstall through the real CLI on exit. On failure, `tests/stock-home-report.sh` prints
+the last 40 lines of each diagnostic log and the matched markers between a fresh `::stop-commands::`
+token and its resume line, with the runner-temp prefix replaced by `<runner-temp>`. An unreadable log
+is named only by its log name. If no token can be generated, the tails are withheld and the markers
+and service status still print. The journal is captured without the hostname.
+`tests/test-stock-home-report.sh` pins that output. Reboot persistence, a live pool and hardware
 performance are outside this proof. The real-rig `control` contract phase covers both
 network services against the coordinator.
 The existing real-e2e checkout traversability preflight remains a harness placement requirement.
@@ -289,7 +304,7 @@ performance unnoticed:
 
 | Measurement | Where | Standard | Knobs |
 |---|---|---|---|
-| **Absolute hashrate** | `e2e-real.sh` `perf` phase (runs inside `all`) | Offline `xmrig --bench=1M` on the idle machine. The phase prints one JSON line keyed by hardware class and perf id (`{"<class>":{"bench_1m_hs":<H/s>}}`) and reads its history from the caller (`E2E_PERF_HISTORY`, JSON lines of earlier results). `E2E_PERF_MODE` is `report` (default, never fails) or `gate`: gate fails when the result leaves the median of the class's last 5 results ± 3×MAD and reports `insufficient history` below 5 results. The legacy per-host files in [`perf-baselines/`](perf-baselines/) still back the report and the recording judge when no history is passed. | `E2E_PERF_CLASS` (default: the CPU model, slugified); `E2E_PERF_MODE` (`report` default, `gate`; legacy `E2E_PERF_GATE=1`); `E2E_PERF_HISTORY`; `E2E_PERF_TOLERANCE_PCT` (default 5, legacy report/recording paths); legacy `E2E_PERF_RECORD=1`. |
+| **Absolute hashrate** | `e2e-real.sh` `perf` phase (runs inside `all`) | Offline `xmrig --bench=1M` on the idle machine. The phase prints one JSON line keyed by hardware class and perf id (`{"<class>":{"bench_1m_hs":<H/s>}}`) and reads its history from the caller (`E2E_PERF_HISTORY`, JSON lines of earlier results). `E2E_PERF_MODE` is `report` (default, never fails) or `gate`: gate fails when the result leaves the median of the class's last 5 results ± 3×MAD and reports `insufficient history` below 5 results. Per-host files in `E2E_PERF_BASELINE_DIR` (default `/var/lib/rigforge-perf-baselines`, outside the checkout; see [`perf-baselines/`](perf-baselines/)) still back the report and the recording judge when no history is passed. | `E2E_PERF_CLASS` (default: the CPU model, slugified); `E2E_PERF_MODE` (`report` default, `gate`; legacy `E2E_PERF_GATE=1`); `E2E_PERF_HISTORY`; `E2E_PERF_TOLERANCE_PCT` (default 5, legacy report/recording paths); legacy `E2E_PERF_RECORD=1`; `E2E_PERF_BASELINE_DIR` (where the legacy files are read and recorded, default `/var/lib/rigforge-perf-baselines`). |
 | **Hashrate under API load** | `e2e-pithead.sh` `api-impact` phase | Live 10s-window hashrate, 6×5s samples, baseline vs 4 clients hammering the sister API back-to-back. The handler unit's `Nice=19`/`IOSchedulingClass=idle` is the mechanism; this proves it. | `E2E_API_IMPACT_TOLERANCE_PCT` (default 3). |
 | **Tune improvement** | `e2e-real.sh` `verify` phase (existing) | The short real tune must produce a winner that beats or ties the baseline candidate (#62–#64 machinery: sustained-clock sampling, variance-aware acceptance, live A/B confirm). | `TUNE_BENCH`, `TUNE_ITERS` (see the phase comments). |
 
@@ -308,3 +323,7 @@ that opt-in submission IDs reach both release perf records. These run in `make t
 The real stress window and temperature behavior still require a reserved hardware run.
 Stub tests cannot prove physical stability, thermal sensor accuracy or upstream submission service
 availability. Record that hardware proof before merging a self-test control change.
+
+## Waiting for readiness in the live scripts
+
+`tests/e2e-wait.sh` holds the wait helpers. `wait_for <deadline_s> <interval_s> <command...>` replaces a fixed `sleep` after a config apply: the live scripts (`e2e-real.sh`, `e2e-pithead*.sh`) wait for a readiness witness (`_port_listening <port>`, an active unit, or `_http_answers <url>`, which accepts any HTTP code other than `000`), after which the existing assertion judges the posture. It prints `wait_for: ready after <n>s: <command>` or `wait_for: not ready after <n>s: <command>` so a job log shows the observed readiness time. `wait_change_terminal <token> <port> <change_id> <deadline_s>` polls the control `/status` for a change ID until it is `applied`, `rejected`, `rolled_back` or `failed`, and sets `st` and `waited`; `e2e-pithead-control.sh` and `e2e-pithead-tokens.sh` share it with a 300 s deadline. Both deadlines are elapsed wall time, so probe transport time counts against them, and a witness that never appears falls through to the existing assertion, which fails. Observation windows (profiler/replay streams, freshness bounds, natural timer refresh, API sample counts and intervals, performance tolerances) are unchanged. `tests/test-access-token-readiness.sh` covers both helpers on a virtual clock.
