@@ -48,6 +48,7 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/manifest-selftest.sh
 	bash tests/test-release-bundle.sh
 	bash tests/test-impl-dispatch.sh
+	bash tests/test-fetch-native.sh
 	bash tests/test-env-override-gate.sh
 	python3 tests/test-server-deadline.py
 	bash tests/test-build-deb.sh

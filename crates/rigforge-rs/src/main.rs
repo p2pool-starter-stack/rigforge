@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod fetch_cmd;
+
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{IsTerminal, Read, Write};
@@ -15,6 +17,9 @@ fn main() -> ExitCode {
     let mut argv = std::env::args_os();
     let argv0 = argv.next().unwrap_or_default();
     let rest: Vec<OsString> = argv.collect();
+    if rest.first().is_some_and(|arg| arg == "fetch") {
+        return fetch_cmd::run(rest.get(1..).unwrap_or_default());
+    }
     let home = std::env::var_os("RIGFORGE_HOME").filter(|h| !h.is_empty());
 
     let Some(home) = home else {
