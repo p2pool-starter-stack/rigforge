@@ -278,6 +278,7 @@ make	tests/test-serve-poll.py	Makefile	test-suite	-	3
 make	tests/test-worker-proof.sh	Makefile	test-suite	-	22
 make	tests/test-coverage-cache.sh	Makefile	test-suite	-	1
 make	tests/test-revision-key.sh	Makefile	test-suite	-	10
+make	tests/test-host-egress-audit.sh	Makefile	test-suite	-	1
 make	tests/test-state-lib.sh	Makefile	test-suite	-	72
 make	tests/test-homebrew-formula.sh	Makefile	test-suite	-	6
 make	tests/test-e2e-gate.sh	Makefile	test-suite	-	44
