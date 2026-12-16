@@ -25,7 +25,7 @@ out=$(_load_host_egress_audit)
 [ "$(cat "$D/calls")" = "role=rig" ] || fail "appliance setup did not run the audit loader with role=rig"
 [[ "$out" == *"inet pithead_egress_audit"* ]] || fail "the loader's output was swallowed"
 _load_host_egress_audit >/dev/null
-[ "$(wc -l <"$D/calls")" = 2 ] || fail "each setup pass must call the idempotent loader"
+[ "$(wc -l <"$D/calls")" -eq 2 ] || fail "each setup pass must call the idempotent loader"
 
 rm -f "$D/calls"
 RIGFORGE_APPLIANCE=0 _load_host_egress_audit
