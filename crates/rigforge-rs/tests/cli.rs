@@ -25,7 +25,12 @@ fn version_flag_prints_the_repository_version() {
 #[test]
 fn fetch_is_handled_even_when_rigforge_home_is_exported() {
     let output = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"))
-        .args(["fetch", "curl", "/nonexistent/config.json", "--require-proxy"])
+        .args([
+            "fetch",
+            "curl",
+            "/nonexistent/config.json",
+            "--require-proxy",
+        ])
         .env("RIGFORGE_HOME", env!("CARGO_MANIFEST_DIR"))
         .output()
         .expect("the built binary runs");
