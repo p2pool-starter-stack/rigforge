@@ -2,6 +2,7 @@
 # shellcheck disable=SC2154
 
 . "$ROOT/scripts/goldens-ties.sh"
+. "$ROOT/scripts/goldens-redact.sh"
 
 pairs_plus() {
     cat <<'DOCS'
@@ -158,4 +159,5 @@ run_ops() {
     header op-pick3 -c '{change_id, status, reason}'
     docs_pick3 | rows op-pick3 plain -c '{change_id, status, reason}'
     run_ties
+    run_redact
 }
