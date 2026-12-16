@@ -2,10 +2,12 @@
 
 pub mod emit;
 pub mod error;
+pub mod fetch;
 pub mod json;
 pub mod limits;
 pub mod num;
 pub mod ops;
+pub mod redact;
 pub mod sha256;
 pub mod text;
 pub mod unit;
