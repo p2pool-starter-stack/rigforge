@@ -119,7 +119,8 @@ phase_api_impact_run() {
         api8081() { echo '{"service_active":true}'; }
         jq() {
             if [ "$1" = -r ]; then return 0; fi
-            cat >/dev/null; return 0
+            cat >/dev/null
+            return 0
         }
         sleep() { :; }
         live_hashrate() { awk -v b="$BASE" -v h="$HON" -v s="$SHAVE" 'BEGIN{printf "%.1f", h ? b * (1 - s / 100) : b}'; }
