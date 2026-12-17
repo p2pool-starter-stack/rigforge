@@ -8,6 +8,7 @@ serves pending, started, and terminal records with a derived age. Python stdlib 
 import fcntl
 import hmac
 import json
+import math
 import os
 import re
 import runpy
@@ -53,7 +54,7 @@ def _ascii_uint(s):
 def parse_json_strict(raw):
     def refuse(text):
         raise ValueError("non-finite number %s" % text)
-    return json.loads(raw, parse_constant=refuse, parse_float=lambda t: float(t) if float(t) - float(t) == 0 else refuse(t))
+    return json.loads(raw, parse_constant=refuse, parse_float=lambda t: float(t) if math.isfinite(float(t)) else refuse(t))
 
 
 def donation_tor_reasons(change):
@@ -68,7 +69,7 @@ def donation_tor_reasons(change):
     d = change["DONATION"]
     if d is None:
         return []
-    if isinstance(d, bool) or not (isinstance(d, int) or (isinstance(d, str) and _ascii_uint(d.strip()))):
+    if isinstance(d, bool) or not (isinstance(d, int) or (isinstance(d, str) and _ascii_uint(d.strip()) and len(d.strip()) <= 3)):
         return ["DONATION must be a whole number 0-100"]
     if int(str(d).strip()) != 0:
         return ["DONATION above 0 is refused while Tor is in effect (tor_socks5 is set, or unset on an appliance rig; a donation pool would dial direct; set DONATION to 0 or set tor_socks5 to null)"]
