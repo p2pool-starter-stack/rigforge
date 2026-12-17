@@ -263,6 +263,18 @@ expect_fail "a raise above the merge base still fails after the base lowered a c
 S=$(shallow_clone "$R" shallow-raise)
 SELFTEST_REQUIRE_BASE=1 expect_fail "strict mode refuses a shallow checkout with a committed raise" "$S" "no merge base"
 
+R=$(mkrepo)
+commit_all "$R" base
+git -C "$R" checkout -q -b feature
+printf 'echo f\n' >"$R/feat.sh"
+commit_all "$R" feature-work
+git -C "$R" checkout -q develop
+printf 'echo d\n' >"$R/dev.sh"
+commit_all "$R" develop-work
+S=$(shallow_clone "$R" shallow-nobudget)
+SELFTEST_REQUIRE_BASE=1 expect_fail "strict mode refuses a shallow checkout even with no budget file" "$S" "no merge base"
+SELFTEST_REQUIRE_BASE=0 expect_pass "a shallow checkout with no budget file notes the skipped check outside strict mode" "$S" "no merge base"
+
 # --- --generate produces a proposed baseline on stdout and never creates one itself -------------
 R=$(mkrepo)
 mklines "$R/big.sh" 500

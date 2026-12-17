@@ -199,7 +199,6 @@ check_monotonic() {
             "monotonic-ceiling check. Set FILE_BUDGET_REQUIRE_BASE=1 to make this fatal (CI does)." >&2
         return 0
     fi
-    [ -f "$BUDGET_FILE" ] || return 0
     local fork
     fork=$(git merge-base HEAD "$base" 2>/dev/null || true)
     if [ -z "$fork" ]; then
@@ -213,6 +212,7 @@ check_monotonic() {
             "monotonic-ceiling check. Fetch full history or set FILE_BUDGET_REQUIRE_BASE=1." >&2
         return 0
     fi
+    [ -f "$BUDGET_FILE" ] || return 0
     old_lines=$(git show "$fork:$BUDGET_FILE" 2>/dev/null | parse_budget || true)
     new_lines=$(parse_budget <"$BUDGET_FILE")
 
