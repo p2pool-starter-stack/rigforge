@@ -275,35 +275,41 @@ phase_api_impact() {
         bad "no live hashrate to baseline against"
         return 0
     fi
-    sample_mean() { # <n> <interval_s> -> mean of n live-hashrate samples
-        local n=$1 iv=$2 v vals=""
+    sample_mean() {
+        local label=$1 n=$2 iv=$3 v vals=""
         for _ in $(seq 1 "$n"); do
             v=$(live_hashrate)
             [ -n "$v" ] && vals="$vals $v"
             sleep "$iv"
         done
-        # shellcheck disable=SC2086 # word-splitting the sample list is the point
+        printf '    samples %s:%s\n' "$label" "$vals" >&2
+        # shellcheck disable=SC2086
         printf '%s\n' $vals | awk '{s += $1; n++} END {if (n > 0) printf "%.1f", s / n}'
     }
-    local base loaded tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}"
-    base=$(sample_mean 6 5)
+    local base loaded tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}" pairs="${E2E_API_IMPACT_PAIRS:-3}" i pair_list=() median
     local htok hauth=()
     htok=$(jq -r '.ACCESS_TOKEN // empty' "$CFG" 2>/dev/null || true)
     [ -n "$htok" ] && hauth=(-H "Authorization: Bearer $htok")
-    for _ in 1 2 3 4; do
-        hammer_start curl -fsS --max-time 300 "${hauth[@]}" "http://127.0.0.1:8081/2/summary?[1-10000]"
+    for i in $(seq 1 "$pairs"); do
+        base=$(sample_mean "pair $i base" 3 5)
+        for _ in 1 2 3 4; do
+            hammer_start curl -fsS --max-time 300 "${hauth[@]}" "http://127.0.0.1:8081/2/summary?[1-10000]"
+        done
+        sleep 5
+        loaded=$(sample_mean "pair $i loaded" 3 5)
+        hammer_stop
+        if [ -z "$base" ] || [ -z "$loaded" ]; then
+            bad "could not sample hashrate around load window $i (base='$base' loaded='$loaded')"
+            return 0
+        fi
+        printf '    pair %s: %s -> %s H/s\n' "$i" "$base" "$loaded"
+        pair_list+=("$base:$loaded")
+        sleep 5
     done
-    sleep 5
-    loaded=$(sample_mean 6 5)
-    hammer_stop
-    if [ -z "$base" ] || [ -z "$loaded" ]; then
-        bad "could not sample hashrate around the load window (base='$base' loaded='$loaded')"
-        return 0
-    fi
-    if awk -v b="$base" -v l="$loaded" -v t="$tol" 'BEGIN{exit !(l >= b * (1 - t / 100))}'; then
-        ok "hashrate under API hammering within ${tol}% of baseline (${base} -> ${loaded} H/s)"
+    if median=$(api_impact_median_pct "$tol" "${pair_list[@]}"); then
+        ok "hashrate under API hammering within ${tol}% of baseline (median of ${pairs} interleaved pairs: ${median}% of baseline; ${pair_list[*]})"
     else
-        bad "sister API load shaved hashrate beyond ${tol}%: ${base} -> ${loaded} H/s"
+        bad "sister API load shaved hashrate beyond ${tol}%: median of ${pairs} interleaved pairs is ${median}% of baseline (${pair_list[*]})"
     fi
     # Responsiveness is the OTHER half of the perf contract: the guard that stops the API shaving
     # hashrate must not starve it either (a v1.2.0 handler took ~51s on a loaded 96-core EPYC).
