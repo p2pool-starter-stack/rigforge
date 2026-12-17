@@ -37,6 +37,7 @@ T="$D/tree"
 mkdir -p "$T" "$D/work"
 cp "$SCRIPT" "$T/rigforge.sh"
 cp -R "$SRC/util" "$T/util"
+sed -i.bak 's/^_IMPL_NATIVE_VERBS=.*/_IMPL_NATIVE_VERBS=""/' "$T/util/impl-handover.sh"
 MARK="$T/.rigforge-impl"
 
 T2="$D/t2"
