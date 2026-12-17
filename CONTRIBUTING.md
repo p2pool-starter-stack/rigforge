@@ -59,7 +59,7 @@ private-key detection, a large-file guard, and final-newline and trailing-whites
 - A file over **400 lines** must have a row in `docs/dev/file-budget.tsv` recording its current line
   count. Over **800** with no row, the refusal names the hard ceiling instead — a new file has no
   reason to be born that big.
-- **Ceilings only ever go down.** The gate compares your budget file against `develop` and rejects
+- **Ceilings only ever go down.** The gate compares your budget file against its merge base with `develop` (so a ceiling `develop` lowered after you branched is not a raise) and rejects
   any row whose ceiling rose. A row's *first* appearance must record the file's real count, not
   reserve headroom above it. A file that shrinks back to 400 or under drops its row.
 

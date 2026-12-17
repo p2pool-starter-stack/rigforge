@@ -200,7 +200,10 @@ check_monotonic() {
         return 0
     fi
     [ -f "$BUDGET_FILE" ] || return 0
-    old_lines=$(git show "$base:$BUDGET_FILE" 2>/dev/null | parse_budget || true)
+    local fork
+    fork=$(git merge-base HEAD "$base" 2>/dev/null || true)
+    [ -n "$fork" ] || fork=$base
+    old_lines=$(git show "$fork:$BUDGET_FILE" 2>/dev/null | parse_budget || true)
     new_lines=$(parse_budget <"$BUDGET_FILE")
 
     # count_lines is this gate's own counter (not wc -l, which undercounts a file with no trailing

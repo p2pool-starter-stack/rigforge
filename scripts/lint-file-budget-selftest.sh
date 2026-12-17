@@ -232,6 +232,23 @@ mklines "$R/big.sh" 600
 budget "$R" "$(printf 'big.sh\t600')" # record the growth AND raise the ceiling: still refused
 expect_fail "a monotonic refusal leaves the budget byte-identical" "$R" "Ceilings only go down"
 
+R=$(mkrepo)
+mklines "$R/big.sh" 500
+budget "$R" "$(printf 'big.sh\t500')"
+commit_all "$R" base
+git -C "$R" checkout -q -b feature
+mklines "$R/other.sh" 3
+commit_all "$R" feature-work
+git -C "$R" checkout -q develop
+mklines "$R/big.sh" 450
+budget "$R" "$(printf 'big.sh\t450')"
+commit_all "$R" develop-lowers
+git -C "$R" checkout -q feature
+expect_pass "a branch that never touched the budget passes after the base lowered a ceiling" "$R"
+budget "$R" "$(printf 'big.sh\t600')"
+mklines "$R/big.sh" 600
+expect_fail "a raise above the merge base still fails after the base lowered a ceiling" "$R" "Ceilings only go down"
+
 # --- --generate produces a proposed baseline on stdout and never creates one itself -------------
 R=$(mkrepo)
 mklines "$R/big.sh" 500
