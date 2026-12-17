@@ -136,7 +136,7 @@ honest.
 Why the workflows look the way they do: the lint, coverage and stock-home checkouts and the gitleaks
 checkout fetch full history, because gitleaks scans every commit, diff-cover compares against the
 base branch, and `FILE_BUDGET_REQUIRE_BASE=1` makes the file-budget gate fail rather than skip its
-ceilings-only-go-down half when `origin/develop` is missing. Tool installs (shellcheck, shfmt,
+ceilings-only-go-down half when `origin/develop` or its merge base with HEAD is missing (a shallow checkout). Tool installs (shellcheck, shfmt,
 actionlint, gitleaks) are pinned and checksum-verified; the lint job unpacks shellcheck and shfmt in
 `RUNNER_TEMP` so the file-budget gate never counts an unpacked toolchain as a source file; keep
 `GITLEAKS_VERSION` in lockstep with the gitleaks pre-commit hook. gitleaks runs with `--redact` so a

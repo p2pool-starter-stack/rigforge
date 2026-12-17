@@ -245,9 +245,23 @@ budget "$R" "$(printf 'big.sh\t450')"
 commit_all "$R" develop-lowers
 git -C "$R" checkout -q feature
 expect_pass "a branch that never touched the budget passes after the base lowered a ceiling" "$R"
+shallow_clone() { # <repo> <name> -> checks out feature in a depth-1 clone that still has origin/develop
+    local c="$TMP/$2.$$"
+    git clone -q --depth 1 --no-single-branch "file://$1" "$c"
+    git -C "$c" config user.email selftest@example.invalid
+    git -C "$c" config user.name selftest
+    git -C "$c" checkout -q -b "$2" origin/feature
+    echo "$c"
+}
+S=$(shallow_clone "$R" shallow-clean)
+SELFTEST_REQUIRE_BASE=1 expect_fail "strict mode refuses a shallow checkout with an unchanged ceiling" "$S" "no merge base"
+SELFTEST_REQUIRE_BASE=0 expect_pass "outside strict mode a shallow checkout notes the skipped check" "$S" "no merge base"
 budget "$R" "$(printf 'big.sh\t600')"
 mklines "$R/big.sh" 600
+commit_all "$R" feature-raises
 expect_fail "a raise above the merge base still fails after the base lowered a ceiling" "$R" "Ceilings only go down"
+S=$(shallow_clone "$R" shallow-raise)
+SELFTEST_REQUIRE_BASE=1 expect_fail "strict mode refuses a shallow checkout with a committed raise" "$S" "no merge base"
 
 # --- --generate produces a proposed baseline on stdout and never creates one itself -------------
 R=$(mkrepo)

@@ -202,7 +202,17 @@ check_monotonic() {
     [ -f "$BUDGET_FILE" ] || return 0
     local fork
     fork=$(git merge-base HEAD "$base" 2>/dev/null || true)
-    [ -n "$fork" ] || fork=$base
+    if [ -z "$fork" ]; then
+        if [ "${FILE_BUDGET_REQUIRE_BASE:-0}" = 1 ]; then
+            echo "file-budget: FAIL — no merge base between HEAD and $base is reachable (shallow" \
+                "history?), and FILE_BUDGET_REQUIRE_BASE=1. Fetch enough history to include the" \
+                "branch point (actions/checkout fetch-depth: 0, or git fetch --unshallow)." >&2
+            return 1
+        fi
+        echo "file-budget: NOTE — no merge base between HEAD and $base is reachable; skipping the" \
+            "monotonic-ceiling check. Fetch full history or set FILE_BUDGET_REQUIRE_BASE=1." >&2
+        return 0
+    fi
     old_lines=$(git show "$fork:$BUDGET_FILE" 2>/dev/null | parse_budget || true)
     new_lines=$(parse_budget <"$BUDGET_FILE")
 
