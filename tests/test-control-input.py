@@ -14,7 +14,7 @@ server = sys.argv[1]
 TOKEN = "m" * 32
 reasons = runpy.run_path(server)["unsafe_reasons"]
 
-for bad in ("٨٠", " 80 ", "²", "8²", "", "  ", "+80", "-80", "80.0"):
+for bad in ("٨٠", " 80 ", "²", "8²", "", "  ", "+80", "-80", "80.0", "0080", "9" * 5000):
     assert reasons({"max_temp_c": bad}), repr(bad)
 for good in ("80", "040", "110", "40"):
     assert not reasons({"max_temp_c": good}), repr(good)

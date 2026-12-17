@@ -84,7 +84,7 @@ def unsafe_reasons(change):
         if mt is None or (isinstance(mt, str) and not mt.strip()):
             out.append("max_temp_c cannot be unset (that removes the thermal cutoff)")
         else:
-            v = mt if isinstance(mt, int) and not isinstance(mt, bool) else int(mt) if _ascii_uint(mt) else None
+            v = mt if isinstance(mt, int) and not isinstance(mt, bool) else int(mt) if _ascii_uint(mt) and len(mt) <= len(str(TEMP_MAX)) else None
             if v is None or v < TEMP_MIN or v > TEMP_MAX:
                 out.append("max_temp_c must be a whole number %d-%d degC" % (TEMP_MIN, TEMP_MAX))
     return out
