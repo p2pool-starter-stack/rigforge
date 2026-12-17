@@ -110,7 +110,7 @@ assert_eq "api-impact median: no pairs is an error" "$(api_impact_median_pct 3 >
 assert_eq "api-impact median: a zero baseline is an error" "$(api_impact_median_pct 3 0:5 >/dev/null 2>&1 && echo pass || echo fail)" fail
 
 PHI2926="$(sed -n '/^phase_api_impact()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
-phase_api_impact_run() { # <shave_pct> -> result lines of the real phase against a stubbed rig
+phase_api_impact_run() {
     (
         eval "$PHI2926"
         HON=0 BASE=37000 CFG=/dev/null SHAVE=$1
