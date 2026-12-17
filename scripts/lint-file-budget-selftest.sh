@@ -245,7 +245,7 @@ budget "$R" "$(printf 'big.sh\t450')"
 commit_all "$R" develop-lowers
 git -C "$R" checkout -q feature
 expect_pass "a branch that never touched the budget passes after the base lowered a ceiling" "$R"
-shallow_clone() { # <repo> <name> -> checks out feature in a depth-1 clone that still has origin/develop
+shallow_clone() {
     local c="$TMP/$2.$$"
     git clone -q --depth 1 --no-single-branch "file://$1" "$c"
     git -C "$c" config user.email selftest@example.invalid
