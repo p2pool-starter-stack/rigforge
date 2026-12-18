@@ -3590,9 +3590,7 @@ support_bundle() {
     if [ -n "$wr" ] && [ -f "$wr/xmrig/build/config.json" ] && _xmrig_logging_in_effect <"$wr/xmrig/build/config.json" >"$STAGE_DIR/xmrig-logging.json" 2>/dev/null; then
         _take xmrig-logging.json
     fi
-    if [ -n "$wr" ] && [ -f "$wr/xmrig.log" ]; then
-        tail -n 500 "$wr/xmrig.log" >"$STAGE_DIR/xmrig.log.tail" 2>/dev/null && _take xmrig.log.tail
-    fi
+    [ -z "$wr" ] || _bundle_member "$wr/xmrig.log" xmrig.log.tail tail -n 500
     if [ -f "$wr/rigforge-bench.json" ] && _bench_bundle "$wr/rigforge-bench.json" >"$STAGE_DIR/rigforge-bench.json"; then
         _take rigforge-bench.json
     else
@@ -3600,12 +3598,7 @@ support_bundle() {
         _skip "rigforge-bench.json(absent-or-invalid)"
     fi
     for f in tune-overrides.json rigforge-tune.json; do
-        [ -n "$wr" ] || continue
-        if [ -L "$wr/$f" ]; then
-            _skip "$f(not-regular-file)"
-        elif [ -f "$wr/$f" ]; then
-            cp -P "$wr/$f" "$STAGE_DIR/$f" && _take "$f"
-        fi
+        [ -z "$wr" ] || _bundle_member "$wr/$f" "$f" cat
     done
     for f in "$SERVICE_NAME.service" rigforge-autotune.service rigforge-autotune.timer; do
         [ -f "$SYSTEMD_DIR/$f" ] && cp "$SYSTEMD_DIR/$f" "$STAGE_DIR/$f" 2>/dev/null && _take "$f"
@@ -3629,8 +3622,8 @@ support_bundle() {
     stamp=$(date +%Y%m%d-%H%M%S)
     archive="$(_state_dir)/rigforge-support-$(hostname 2>/dev/null)-$stamp.tar.gz"
     BUNDLE_TMP=$(mktemp "$(_state_dir)/.rigforge-support.XXXXXX")
-    (umask 077 && tar -czf "$BUNDLE_TMP" -C "$STAGE_DIR" .)
-    ln "$BUNDLE_TMP" "$archive" 2>/dev/null || { [ ! -e "$archive" ] && [ ! -L "$archive" ] && mv "$BUNDLE_TMP" "$archive" 2>/dev/null; } || error "Could not create the bundle $archive (it may already exist); nothing was overwritten."
+    (umask 077 && tar -czf - -C "$STAGE_DIR" . >"$BUNDLE_TMP")
+    _bundle_publish "$BUNDLE_TMP" "$archive" || error "Could not create the bundle $archive (it may already exist); nothing was overwritten."
     rm -f "$BUNDLE_TMP"
 
     log "Collected:${collected}"

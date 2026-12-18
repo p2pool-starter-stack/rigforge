@@ -1,8 +1,8 @@
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -129,29 +129,51 @@ fn redact_into(source: &Path, dest: &Path) -> bool {
     written
 }
 
-fn copy_regular(source: &Path, dest: &Path, before: &fs::Metadata) -> bool {
-    let Ok(mut input) = File::open(source) else {
-        return false;
+enum Source {
+    Absent,
+    Link,
+    Regular(File),
+}
+
+fn open_regular(source: &Path) -> Source {
+    let before = match fs::symlink_metadata(source) {
+        Ok(meta) if meta.file_type().is_symlink() => return Source::Link,
+        Ok(meta) if meta.is_file() => meta,
+        _ => return Source::Absent,
     };
-    let Ok(opened) = input.metadata() else {
-        return false;
+    let Ok(input) = File::open(source) else {
+        return Source::Absent;
     };
-    if !opened.is_file() || opened.dev() != before.dev() || opened.ino() != before.ino() {
-        return false;
+    match input.metadata() {
+        Ok(opened)
+            if opened.is_file() && opened.dev() == before.dev() && opened.ino() == before.ino() =>
+        {
+            Source::Regular(input)
+        }
+        Ok(_) => Source::Link,
+        Err(_) => Source::Absent,
     }
-    let Ok(mut output) = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(opened.mode() & 0o7777)
-        .open(dest)
-    else {
-        return false;
-    };
-    let copied = io::copy(&mut input, &mut output).is_ok();
-    if !copied {
-        let _ = fs::remove_file(dest);
+}
+
+fn stage_member(
+    source: &Path,
+    stage: &Path,
+    name: &str,
+    ledger: &mut Ledger,
+    fill: impl FnOnce(File, File) -> bool,
+) {
+    let dest = stage.join(name);
+    match open_regular(source) {
+        Source::Absent => {}
+        Source::Link => ledger.skip(&format!("{name}(not-regular-file)")),
+        Source::Regular(input) => {
+            if File::create(&dest).is_ok_and(|output| fill(input, output)) {
+                ledger.take(name);
+            } else {
+                let _ = fs::remove_file(&dest);
+            }
+        }
     }
-    copied
 }
 
 pub(crate) fn command_text(program: &str, args: &[&str], stderr: Stdio) -> Result<Vec<u8>, u8> {
@@ -250,19 +272,22 @@ pub(crate) fn collect(
         }
     }
 
-    let log = wr.join("xmrig.log");
-    if !wr.as_os_str().is_empty()
-        && log.is_file()
-        && let Ok(output) = File::create(stage.join("xmrig.log.tail"))
-        && Command::new("tail")
-            .args(["-n", LOG_TAIL_LINES])
-            .arg(&log)
-            .stdout(output)
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    {
-        ledger.take("xmrig.log.tail");
+    if !wr.as_os_str().is_empty() {
+        stage_member(
+            &wr.join("xmrig.log"),
+            stage,
+            "xmrig.log.tail",
+            &mut ledger,
+            |input, output| {
+                Command::new("tail")
+                    .args(["-n", LOG_TAIL_LINES])
+                    .stdin(input)
+                    .stdout(output)
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            },
+        );
     }
 
     let bench = wr.join("rigforge-bench.json");
@@ -282,18 +307,14 @@ pub(crate) fn collect(
     }
 
     for name in ["tune-overrides.json", "rigforge-tune.json"] {
-        let source = wr.join(name);
-        if wr.as_os_str().is_empty() {
-            continue;
-        }
-        match fs::symlink_metadata(&source) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                ledger.skip(&format!("{name}(not-regular-file)"));
-            }
-            Ok(meta) if meta.is_file() && copy_regular(&source, &stage.join(name), &meta) => {
-                ledger.take(name);
-            }
-            _ => {}
+        if !wr.as_os_str().is_empty() {
+            stage_member(
+                &wr.join(name),
+                stage,
+                name,
+                &mut ledger,
+                |mut input, mut output| io::copy(&mut input, &mut output).is_ok(),
+            );
         }
     }
 

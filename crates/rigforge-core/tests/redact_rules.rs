@@ -46,12 +46,19 @@ fn the_streaming_redactor_keeps_strings_and_separators_intact() -> TestResult {
             ));
         }
     }
-    let mut long = b"{\"pools\":[{\"pass\":\"".to_vec();
-    long.extend(std::iter::repeat_n(b' ', 70_000));
-    long.extend_from_slice(b"\\\"  tail\"}]}");
-    let spaced = redact_reader(&long[..]).map_err(|e| e.to_string());
-    let whole = redact_bytes(&long).map_err(|e| e.to_string());
-    if spaced != whole {
+    let mut long = b"{\"note\":\"".to_vec();
+    let mut kept = Vec::new();
+    for _ in 0..3 {
+        kept.extend(std::iter::repeat_n(b' ', 40_000));
+        kept.extend_from_slice(b"\\\"\\t \\\\x");
+    }
+    long.extend_from_slice(&kept);
+    long.extend_from_slice(b"\"}");
+    let out = redact_reader(&long[..]).map_err(|e| e.to_string())?;
+    let mut expected = b"{\n  \"note\": \"".to_vec();
+    expected.extend_from_slice(&kept);
+    expected.extend_from_slice(b"\"\n}\n");
+    if out != expected {
         return Err(String::from("a string spanning chunk boundaries changed"));
     }
     let mut padded = b"{}".to_vec();

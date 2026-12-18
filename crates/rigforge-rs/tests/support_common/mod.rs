@@ -88,13 +88,18 @@ impl Rig {
     }
 
     pub fn run(&self, impl_name: &str, args: &[&str]) -> Output {
+        self.command(impl_name, args).output().expect("bash runs")
+    }
+
+    pub fn command(&self, impl_name: &str, args: &[&str]) -> Command {
         let path = format!(
             "{}:{}",
             self.root.join("stubs").display(),
             std::env::var("PATH").unwrap_or_default()
         );
         let forbid = (impl_name == "rust").then_some(("FORBID_BASH_BUNDLE", "1"));
-        Command::new("bash")
+        let mut command = Command::new("bash");
+        command
             .arg(self.root.join("rigforge.sh"))
             .args(args)
             .current_dir(&self.root)
@@ -110,9 +115,8 @@ impl Rig {
             .env("RIGFORGE_IMPL", impl_name)
             .env("RIGFORGE_BIN", BIN)
             .env_remove("FORBID_BASH_BUNDLE")
-            .envs(forbid)
-            .output()
-            .expect("bash runs")
+            .envs(forbid);
+        command
     }
 
     pub fn archives(&self) -> Vec<PathBuf> {

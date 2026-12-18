@@ -9,7 +9,17 @@ use rigforge_core::verbs::{self, Context, Outcome};
 
 use crate::support_collect::{collect, command_text, exit_code, facts, lossy, trim_newlines};
 
-const ARCHIVE: &str = "umask 077 && tar -czf \"$1\" -C \"$2\" .";
+const PUBLISH: &str = r#"umask 077
+tmp=$(mktemp "$1/.rigforge-support.XXXXXX") || exit
+trap 'rm -f "$tmp"; rm -rf "$3"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+tar -czf "$tmp" -C "$3" . || exit
+[ ! -e "$2" ] && [ ! -L "$2" ] || exit 75
+ln "$tmp" "$2" 2>/dev/null && exit 0
+[ ! -e "$2" ] && [ ! -L "$2" ] && mv "$tmp" "$2" 2>/dev/null || exit 75"#;
+const PUBLISH_TAKEN: i32 = 75;
 
 pub struct Paths<'a> {
     pub script: &'a Path,
@@ -21,14 +31,6 @@ struct Stage(PathBuf);
 impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-struct Partial(PathBuf);
-
-impl Drop for Partial {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
     }
 }
 
@@ -114,41 +116,26 @@ pub fn run(ctx: &Context<'_>, paths: &Paths<'_>, args: &[Vec<u8>]) -> Outcome {
         Err(code) => return aborted(ctx, code),
     };
     let archive = archive_path(paths.state, &host, &stamp);
-    let mut pattern = paths.state.as_os_str().as_bytes().to_vec();
-    pattern.extend_from_slice(b"/.rigforge-support.XXXXXX");
-    let made = Command::new("mktemp")
-        .arg(OsString::from_vec(pattern))
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output();
-    let partial = match made {
-        Ok(out) if out.status.success() => {
-            Partial(PathBuf::from(OsString::from_vec(trim_newlines(out.stdout))))
-        }
-        Ok(out) => return aborted(ctx, exit_code(out.status)),
-        Err(_) => return aborted(ctx, 127),
-    };
     let tar = Command::new("sh")
         .arg("-c")
-        .arg(ARCHIVE)
+        .arg(PUBLISH)
         .arg("rigforge")
-        .arg(&partial.0)
+        .arg(paths.state)
+        .arg(&archive)
         .arg(&stage.0)
+        .stdin(Stdio::null())
         .status();
     match tar {
+        Ok(status) if status.code() == Some(PUBLISH_TAKEN) => {
+            let mut msg = b"Could not create the bundle ".to_vec();
+            msg.extend_from_slice(archive.as_os_str().as_bytes());
+            msg.extend_from_slice(b" (it may already exist); nothing was overwritten.");
+            return verbs::error(ctx, &msg);
+        }
         Ok(status) if status.success() => {}
         Ok(status) => return aborted(ctx, exit_code(status)),
         Err(_) => return aborted(ctx, 1),
     }
-    let placed = fs::hard_link(&partial.0, &archive).is_ok()
-        || (fs::symlink_metadata(&archive).is_err() && fs::rename(&partial.0, &archive).is_ok());
-    if !placed {
-        let mut msg = b"Could not create the bundle ".to_vec();
-        msg.extend_from_slice(archive.as_os_str().as_bytes());
-        msg.extend_from_slice(b" (it may already exist); nothing was overwritten.");
-        return verbs::error(ctx, &msg);
-    }
-    drop(partial);
 
     let mut collected = b"Collected:".to_vec();
     for name in &ledger.collected {
