@@ -57,8 +57,8 @@ fn aborted(env: &Env<'_>) -> Vec<u8> {
     );
     let mut hint = b"  Re-run with 'bash -x ".to_vec();
     hint.extend_from_slice(env.argv0);
-    hint.extend_from_slice(b"' to trace the exact command.");
-    out.extend_from_slice(&echo_e(&hint));
+    hint.extend_from_slice(b"' to trace the exact command.\n");
+    out.extend_from_slice(&hint);
     out
 }
 
@@ -141,7 +141,10 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
         return fail(env, b"No config.json to back up. Run 'setup' first.");
     }
 
-    let raw = home_dir_raw(&fs::read(&config).unwrap_or_default());
+    let Ok(config_bytes) = fs::read(&config) else {
+        return fail(env, &joined(&[b"Could not read ", bytes(&config)]));
+    };
+    let raw = home_dir_raw(&config_bytes);
     let Some(root) = worker_root_for_home(&raw, &String::from_utf8_lossy(bytes(state))) else {
         let refused = fail(
             env,
@@ -161,14 +164,14 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     let Some(stage) = make_stage() else {
         return fail(env, b"Could not create a staging directory.");
     };
-    if fs::copy(&config, stage.0.join("config.json")).is_err() {
+    if stage_copy(&config, &stage.0.join("config.json")).is_err() {
         return fail(env, b"Could not stage config.json.");
     }
     let mut included = vec!["config.json"];
     for name in TUNING_FILES {
         let source = root.join(name);
         if source.is_file() {
-            if fs::copy(&source, stage.0.join(name)).is_err() {
+            if stage_copy(&source, &stage.0.join(name)).is_err() {
                 return fail(
                     env,
                     joined(&[b"Could not stage ", name.as_bytes()]).as_slice(),
@@ -207,6 +210,30 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
         &joined(&[b"Restore with: ", env.argv0, b" restore ", bytes(&archive)]),
     );
     ExitCode::SUCCESS
+}
+
+fn umask() -> u32 {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix("Umask:"))
+                .and_then(|v| u32::from_str_radix(v.trim(), 8).ok())
+        })
+        .unwrap_or(0o022)
+}
+
+fn stage_copy(source: &Path, dest: &Path) -> std::io::Result<()> {
+    let mode = fs::metadata(source)?.permissions().mode() & 0o777 & !umask();
+    let mut input = File::open(source)?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(dest)?;
+    std::io::copy(&mut input, &mut output)?;
+    Ok(())
 }
 
 fn version_line(text: &[u8]) -> Vec<u8> {

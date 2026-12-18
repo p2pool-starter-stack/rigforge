@@ -58,6 +58,11 @@ fn worker_config(tree: &Path, with_tuning: bool) {
     .expect("config");
     if with_tuning {
         fs::write(worker.join("tune-overrides.json"), "{\"a\":1}\n").expect("tune");
+        fs::set_permissions(
+            worker.join("tune-overrides.json"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .expect("chmod tune");
         fs::write(worker.join("rigforge-bios.json"), "{}\n").expect("bios");
     }
 }
@@ -80,6 +85,24 @@ fn members(archive: &Path) -> Vec<String> {
     let mut list: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(String::from)
+        .collect();
+    list.sort();
+    list
+}
+
+fn modes(archive: &Path) -> Vec<String> {
+    let out = Command::new("tar")
+        .arg("-tvzf")
+        .arg(archive)
+        .output()
+        .expect("tar lists");
+    let mut list: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.split_whitespace();
+            let mode = parts.next()?;
+            Some(format!("{mode} {}", l.rsplit(' ').next()?))
+        })
         .collect();
     list.sort();
     list
@@ -111,12 +134,12 @@ fn normalised(out: &Output, tree: &Path) -> (String, String, Option<i32>) {
     (strip(&out.stdout), strip(&out.stderr), out.status.code())
 }
 
-fn archive_facts(tree: &Path) -> (Vec<String>, u32, String) {
+fn archive_facts(tree: &Path) -> (Vec<String>, u32, String, Vec<String>) {
     let all = archives(tree);
     assert_eq!(all.len(), 1, "one archive in {}", tree.display());
     let mode = fs::metadata(&all[0]).expect("meta").permissions().mode() & 0o777;
     let manifest = String::from_utf8_lossy(&member(&all[0], "./rigforge-backup.json")).into_owned();
-    (members(&all[0]), mode, manifest)
+    (members(&all[0]), mode, manifest, modes(&all[0]))
 }
 
 #[test]
