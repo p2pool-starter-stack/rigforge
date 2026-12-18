@@ -1,10 +1,18 @@
 use crate::emit::{compact, pretty};
+use crate::error::Error;
 use crate::json::{Value, parse_prefix};
 use crate::limits::CONFIG;
 use crate::num::JqMode;
 use crate::ops::{alt, raw_text, set_key};
 
 const HOME_KEY: &str = "HOME_DIR";
+
+pub fn over_limit(text: &[u8]) -> bool {
+    matches!(
+        parse_prefix(text, &CONFIG).1,
+        Some(Error::Depth | Error::Nodes | Error::Size)
+    )
+}
 
 pub fn field_or_empty(text: &[u8], key: &str, mode: JqMode) -> Vec<u8> {
     let (docs, _) = parse_prefix(text, &CONFIG);
@@ -152,6 +160,14 @@ mod tests {
         );
         assert_eq!(rewrite_home(b"{", "/x", JqMode::Literal), None);
         assert_eq!(rewrite_home(br#"{"a":1} x"#, "/x", JqMode::Literal), None);
+    }
+
+    #[test]
+    fn only_a_limit_error_counts_as_over_the_limit() {
+        assert!(!over_limit(b"{"));
+        assert!(!over_limit(br#"{"a":1}"#));
+        assert!(over_limit(&vec![b'['; 300]));
+        assert!(over_limit(&vec![b' '; 1_048_577]));
     }
 
     #[test]

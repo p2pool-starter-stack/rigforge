@@ -251,20 +251,31 @@ fn a_failing_commit_aborts_with_the_restore_footer_like_bash() {
 
 #[test]
 fn a_live_config_beyond_the_native_limit_is_refused_instead_of_misread() {
-    let (t, tmp) = setup("oversize");
-    let big = format!(
+    let size = format!(
         "{{\"HOME_DIR\":\"/srv/h\",\"pad\":\"{}\"}}\n",
         "a".repeat(1_100_000)
     );
-    fs::write(t.join("config.json"), &big).expect("config");
-    let archive = pack(&t, &plain(BACKUP_CONFIG), &[]);
-    let arg = archive.display().to_string();
-    let out = run(&t, "rust", &tmp, &["restore", "-y", &arg], "");
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("too large for the native restore"));
-    assert_eq!(
-        fs::read_to_string(t.join("config.json")).expect("config"),
-        big
+    let depth = format!(
+        "{{\"HOME_DIR\":\"/srv/h\",\"x\":{}{}}}\n",
+        "[".repeat(300),
+        "]".repeat(300)
     );
-    assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+    for (label, live) in [("size", size), ("depth", depth)] {
+        let (t, tmp) = setup(&format!("oversize-{label}"));
+        fs::write(t.join("config.json"), &live).expect("config");
+        let archive = pack(&t, &plain(BACKUP_CONFIG), &[]);
+        let arg = archive.display().to_string();
+        let out = run(&t, "rust", &tmp, &["restore", "-y", &arg], "");
+        assert_eq!(out.status.code(), Some(1), "{label}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("too large for the native restore"),
+            "{label}"
+        );
+        assert_eq!(
+            fs::read_to_string(t.join("config.json")).expect("config"),
+            live,
+            "{label}"
+        );
+        assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0, "{label}");
+    }
 }

@@ -10,7 +10,8 @@ use rigforge_core::backup::worker_root_for_home;
 use rigforge_core::limits::CONFIG_BYTES;
 use rigforge_core::num::jq_mode;
 use rigforge_core::restore::{
-    answer_is_yes, field_or_empty, keep_chars, old_home, rewrite_home, unsafe_member_path,
+    answer_is_yes, field_or_empty, keep_chars, old_home, over_limit, rewrite_home,
+    unsafe_member_path,
 };
 use rigforge_core::text::cmd_subst;
 
@@ -205,8 +206,14 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
 
     let state = String::from_utf8_lossy(env.state.as_bytes()).into_owned();
     let current_path = Path::new(env.state).join("config.json");
-    let current = fs::read(&current_path).unwrap_or_default();
-    if current.len() > CONFIG_BYTES {
+    let mut current = Vec::new();
+    if let Ok(file) = fs::File::open(&current_path) {
+        let _ = std::io::Read::read_to_end(
+            &mut std::io::Read::take(file, CONFIG_BYTES as u64 + 1),
+            &mut current,
+        );
+    }
+    if over_limit(&current) {
         return fail(
             env,
             &joined(&[
