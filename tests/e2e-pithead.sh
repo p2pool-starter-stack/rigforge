@@ -5,7 +5,6 @@
 #   E2E_SHARE_TIMEOUT            seconds to wait for an accepted share (default 180)
 #   E2E_DROPOFF_TIMEOUT          seconds for the dashboard to drop a stopped worker (default 300)
 #   E2E_API_IMPACT_TOLERANCE_PCT max hashrate loss under sister-API load (default 3)
-#   E2E_API_IMPACT_PAIRS         interleaved baseline/loaded sample pairs, judged on the median (default 3)
 #   E2E_API_LATENCY_S            responsiveness budget for /health under full load (default 15)
 
 set -Eeuo pipefail
