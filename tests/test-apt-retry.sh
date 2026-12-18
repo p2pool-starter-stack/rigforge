@@ -34,6 +34,10 @@ broken-dep)
     echo "E: Unable to correct problems, you have held broken packages." >&2
     exit 100
     ;;
+fetch-exit-1)
+    echo "E: Failed to fetch http://archive.invalid/pool/x.deb  404  Not Found" >&2
+    exit 1
+    ;;
 script-fail)
     echo "dpkg: error processing package rigforge (--configure)" >&2
     exit 1
@@ -70,6 +74,9 @@ check "a persistent fetch failure stops after three tries with the apt error and
 
 run broken-dep
 check "exit 100 without a fetch failure is not retried" "$([ "$rc" -eq 100 ] && [ "$installs" -eq 1 ] && [ "$updates" -eq 0 ] && grep -q 'held broken packages' "$WORK/out" && echo 0 || echo 1)"
+
+run fetch-exit-1
+check "a fetch error text with an exit other than 100 is not retried" "$([ "$rc" -eq 1 ] && [ "$installs" -eq 1 ] && [ "$updates" -eq 0 ] && grep -q 'Failed to fetch' "$WORK/out" && echo 0 || echo 1)"
 
 run script-fail
 check "a maintainer script failure is not retried" "$([ "$rc" -eq 1 ] && [ "$installs" -eq 1 ] && [ "$updates" -eq 0 ] && grep -q 'error processing package' "$WORK/out" && echo 0 || echo 1)"
