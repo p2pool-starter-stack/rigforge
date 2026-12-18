@@ -266,6 +266,50 @@ Release gates and the stack's own e2e tests must not run on one rig at the same 
 assume a steadily-hashing miner. Both take a kernel `flock` on `/var/lock/rig-e2e.lock` at entry; a second arrival exits 75 naming
 the holder (set `RIG_LOCK_WAIT=1` to queue instead). `RIG_LOCK_FILE` and `RIG_LOCK_HOLDER` relocate the lock and its holder file (#183).
 
+## The proof manifest
+
+[`proof-manifest.json`](proof-manifest.json) is a versioned inventory of what each
+required gate runs today. It records:
+
+- every workflow under `.github/workflows` (`.yml` and `.yaml`): its trigger header,
+  and for each job its runner platforms, static matrix values, the `uses`, `if`,
+  `continue-on-error` and `RIGFORGE_IMPL` settings, the make/bash/python/cargo/docker
+  commands it runs in order, the `tests/` and `scripts/` files those commands name,
+  and a SHA-256 digest of the job's whole text, so any edit to a job (a step, an
+  `if`, a matrix include row) shows as a manifest diff even where no field names it;
+- for `make test`, `test-suite`, `test-e2e`, `coverage`, `lint`, `smoke`,
+  `e2e-real` and `e2e-pithead`: the prerequisites, the recipe commands and the
+  files they reach;
+- the `run.sh` section headers and the chained suites from
+  [`docs/dev/suite-inventory.tsv`](../docs/dev/suite-inventory.tsv);
+- the phases `tests/e2e-pithead.sh` dispatches (the `tier4-e2e` phases) and which of
+  them `all` runs, the `tests/e2e-real.sh` phases and its `all` order, and the
+  smoke gate;
+- the patch-coverage minimum.
+
+`scripts/proof-manifest.py` generates it from those files, and
+`tests/test-proof-manifest.sh` (run by `make test-suite`, so by the `Test suite`
+job) fails when the committed file differs from a fresh generation. It also mutates
+a copy of each source (a renamed job, a lowered guard, a dropped suite, prerequisite,
+recipe line, phase, Docker mode or matrix route, `|| true`, `continue-on-error`, a
+changed `RIGFORGE_IMPL`) and requires each to show as drift, and requires a parser
+that no longer matches its source to fail instead of emitting an empty list. After
+changing a workflow, the Makefile, a suite or a phase list, run
+`python3 scripts/proof-manifest.py` and commit the result, so the change shows as a
+manifest diff in review.
+
+The workflow parser is line-based. A dynamic matrix (`fromJSON`) is recorded as
+written and its expansion is not; only the digest sees env values other than
+`RIGFORGE_IMPL` and steps that do not run one of the listed tools, and recipe lines
+keep make variables such as `$(SHELL_FILES)` unexpanded. Anything a shell script
+calls internally is not recorded; the tier and release-gate names, their `real-rig` platform and the
+smoke phase are fixed in the generator, not read from a file. Unknown or shared
+changes keep every gate: the manifest records what runs and never narrows it.
+
+This is the first slice of the proof-manifest work (#625). No bench-ci or
+pithead-developer consumer reads it yet, and it does not record per-assertion IDs,
+timing baselines or hardware variants.
+
 ## Where does my test go?
 
 - New logic, config-gen behaviour, a CPU/OS profile, or command behaviour → [`run.sh`](run.sh).
