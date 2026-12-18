@@ -217,7 +217,10 @@ fn trailing_junk_after_home_dir_behaves_like_bash() {
         assert_eq!(unsafe_home, bash.status.code() == Some(1), "{label}");
         if !unsafe_home {
             let facts = rust_facts.expect("archive");
-            assert!(facts.0.contains(&"./tune-overrides.json".to_string()), "{label}");
+            assert!(
+                facts.0.contains(&"./tune-overrides.json".to_string()),
+                "{label}"
+            );
         }
     }
 }

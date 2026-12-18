@@ -151,7 +151,10 @@ mod tests {
         assert_eq!(home_dir_raw(b"{").0, "");
         assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/data/rig"}}"#).0, "/data/rig");
         assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/etc"} x"#).0, "/etc");
-        assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/a"} [1] {"HOME_DIR":"/b"}"#).0, "/a");
+        assert_eq!(
+            home_dir_raw(br#"{"HOME_DIR":"/a"} [1] {"HOME_DIR":"/b"}"#).0,
+            "/a"
+        );
         assert_eq!(home_dir_raw(b"").0, "");
         assert_eq!(
             home_dir_raw(br#"{"HOME_DIR":"/a"} {"HOME_DIR":"/b"}"#),
