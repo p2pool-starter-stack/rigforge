@@ -239,6 +239,7 @@ section	unit: control writable-keys drift guard — bash vs python (#236)	run.sh
 section	black-box: the control server (#236)	run.sh	black-box: the control server (#236)	75	-
 chained	tests/test-control-revocation.sh	run.sh	black-box: the control server (#236)	-	1
 chained	tests/test-control-spool-cap.py	run.sh	black-box: the control server (#236)	-	-
+chained	tests/test-control-input.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-restart.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-update-scope.py	run.sh	black-box: the control server (#236)	-	-
 section	unit: e2e-real perf record gate (#214/#267)	run.sh	unit: e2e-real perf record gate (#214/#267)	14	-
