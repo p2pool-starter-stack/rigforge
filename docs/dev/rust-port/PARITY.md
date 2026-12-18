@@ -123,6 +123,7 @@ Other files that never reach the binary, each for its own reason:
   - A NUL byte in `VERSION` is dropped silently; Bash drops it and prints `ignored null byte in input` on stderr.
   - A write failure on stdout (for example a closed pipe) exits 1 where Bash dies of SIGPIPE.
   - `support-bundle` removes its staging directory when the process returns, not when it is killed by a signal (Bash's `EXIT` trap also runs on `INT` and `TERM`); the staging directory is `mktemp -d`, mode 700, and holds only redacted configs, tuning, logs and doctor output. Upgrade when the binary gains a signal handler without a new crate.
+  - `support-bundle` prints none of the `<file>: Permission denied` lines that the Bash redirections print (with script line numbers) for a `config.json`, build config or `VERSION` the user cannot read; the redacted files are skipped the same way, and an unreadable `VERSION` gives `RigForge unknown` in `version.txt` and the manifest where Bash gives `RigForge `. A signal-killed child reports `128 + signal`, as Bash does.
   - `support-bundle` runs `rigforge.sh` sourced in a child `bash` for the Bash probes, so those probes see the environment of the binary, not the traps of the running script; the one trap that matters (an invalid `HOME_DIR` abort) is installed again around the worker-root lookup and prints the same lines.
 
 ## Root guard

@@ -89,7 +89,7 @@ pub fn run(ctx: &Context<'_>, paths: &Paths<'_>, args: &[Vec<u8>]) -> Outcome {
     let version = verbs::run(ctx, &[b"version".to_vec()]).map_or_else(Vec::new, |o| o.stdout);
 
     let ledger = collect(ctx, paths, &version, &facts, &stage.0);
-    let host = command_text("hostname", &[]);
+    let host = command_text("hostname", &[], Stdio::null());
     let text = manifest(
         &lossy(&trim_newlines(version.clone())),
         &lossy(host.as_deref().unwrap_or_default()),
@@ -98,7 +98,7 @@ pub fn run(ctx: &Context<'_>, paths: &Paths<'_>, args: &[Vec<u8>]) -> Outcome {
     );
     let _ = fs::write(stage.0.join("manifest.json"), text);
 
-    let stamp = match command_text("date", &["+%Y%m%d-%H%M%S"]) {
+    let stamp = match command_text("date", &["+%Y%m%d-%H%M%S"], Stdio::inherit()) {
         Ok(stamp) => stamp,
         Err(code) => return aborted(ctx, code),
     };

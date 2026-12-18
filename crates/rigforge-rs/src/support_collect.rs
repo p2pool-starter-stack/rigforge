@@ -61,8 +61,10 @@ pub(crate) fn trim_newlines(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 pub(crate) fn exit_code(status: std::process::ExitStatus) -> u8 {
+    use std::os::unix::process::ExitStatusExt;
     status
         .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
         .and_then(|c| u8::try_from(c).ok())
         .filter(|c| *c != 0)
         .unwrap_or(1)
@@ -125,11 +127,11 @@ fn redact_into(source: &Path, dest: &Path) -> bool {
     written
 }
 
-pub(crate) fn command_text(program: &str, args: &[&str]) -> Result<Vec<u8>, u8> {
+pub(crate) fn command_text(program: &str, args: &[&str], stderr: Stdio) -> Result<Vec<u8>, u8> {
     let out = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .output()
         .map_err(|_| 127u8)?;
     if out.status.success() {
