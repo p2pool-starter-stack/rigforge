@@ -768,6 +768,18 @@
       "needs": []
     },
     {
+      "name": "proof-manifest",
+      "file": "tests/test-proof-manifest.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "suite-manifest",
       "file": "tests/test-suite-manifest.sh",
       "phases": [],
