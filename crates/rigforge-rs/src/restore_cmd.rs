@@ -16,7 +16,7 @@ use crate::backup_cmd::{Env, fail, info, joined, line, make_stage};
 
 const BASH_CALL: &str = r#"set -Eeuo pipefail
 p="$RIGFORGE_SCRIPT"
-while [ "$p" = "$0" ]; do p="${p%/*}/./${p##*/}"; done
+while [ "$p" = "$0" ]; do p="${p%rigforge.sh}./rigforge.sh"; done
 source "$p"
 set -Eeuo pipefail
 trap on_err ERR
