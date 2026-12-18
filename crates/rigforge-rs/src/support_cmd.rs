@@ -1,7 +1,6 @@
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -22,6 +21,14 @@ struct Stage(PathBuf);
 impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Partial(PathBuf);
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
     }
 }
 
@@ -107,11 +114,25 @@ pub fn run(ctx: &Context<'_>, paths: &Paths<'_>, args: &[Vec<u8>]) -> Outcome {
         Err(code) => return aborted(ctx, code),
     };
     let archive = archive_path(paths.state, &host, &stamp);
+    let mut pattern = paths.state.as_os_str().as_bytes().to_vec();
+    pattern.extend_from_slice(b"/.rigforge-support.XXXXXX");
+    let made = Command::new("mktemp")
+        .arg(OsString::from_vec(pattern))
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output();
+    let partial = match made {
+        Ok(out) if out.status.success() => {
+            Partial(PathBuf::from(OsString::from_vec(trim_newlines(out.stdout))))
+        }
+        Ok(out) => return aborted(ctx, exit_code(out.status)),
+        Err(_) => return aborted(ctx, 127),
+    };
     let tar = Command::new("sh")
         .arg("-c")
         .arg(ARCHIVE)
         .arg("rigforge")
-        .arg(&archive)
+        .arg(&partial.0)
         .arg(&stage.0)
         .status();
     match tar {
@@ -119,7 +140,13 @@ pub fn run(ctx: &Context<'_>, paths: &Paths<'_>, args: &[Vec<u8>]) -> Outcome {
         Ok(status) => return aborted(ctx, exit_code(status)),
         Err(_) => return aborted(ctx, 1),
     }
-    let _ = fs::set_permissions(&archive, fs::Permissions::from_mode(0o600));
+    if fs::hard_link(&partial.0, &archive).is_err() {
+        let mut msg = b"Could not create the bundle ".to_vec();
+        msg.extend_from_slice(archive.as_os_str().as_bytes());
+        msg.extend_from_slice(b" (it may already exist); nothing was overwritten.");
+        return verbs::error(ctx, &msg);
+    }
+    drop(partial);
 
     let mut collected = b"Collected:".to_vec();
     for name in &ledger.collected {

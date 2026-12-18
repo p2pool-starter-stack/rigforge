@@ -258,5 +258,5 @@ fn the_real_doctor_runs_through_the_script_path() {
     let doctor = text(&rust.expect("bundle").members["doctor.txt"]);
     assert!(!doctor.contains("Permission denied"), "{doctor}");
     assert!(!doctor.contains('\u{1b}'), "{doctor}");
-    assert!(!doctor.trim().is_empty());
+    assert_eq!(doctor.lines().next(), Some("RigForge 9.8.7"), "{doctor}");
 }

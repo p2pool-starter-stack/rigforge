@@ -3566,7 +3566,8 @@ support_bundle() {
     local wr collected="" skipped="" f topo_why=""
     wr=$(_worker_root_from_config)
     STAGE_DIR=$(mktemp -d)
-    trap 'rm -rf "$STAGE_DIR"' EXIT
+    BUNDLE_TMP=""
+    trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     _take() { collected="$collected $1"; }
     _skip() { skipped="$skipped $1"; }
 
@@ -3599,7 +3600,12 @@ support_bundle() {
         _skip "rigforge-bench.json(absent-or-invalid)"
     fi
     for f in tune-overrides.json rigforge-tune.json; do
-        [ -n "$wr" ] && [ -f "$wr/$f" ] && cp "$wr/$f" "$STAGE_DIR/$f" && _take "$f"
+        [ -n "$wr" ] || continue
+        if [ -L "$wr/$f" ]; then
+            _skip "$f(not-regular-file)"
+        elif [ -f "$wr/$f" ]; then
+            cp -P "$wr/$f" "$STAGE_DIR/$f" && _take "$f"
+        fi
     done
     for f in "$SERVICE_NAME.service" rigforge-autotune.service rigforge-autotune.timer; do
         [ -f "$SYSTEMD_DIR/$f" ] && cp "$SYSTEMD_DIR/$f" "$STAGE_DIR/$f" 2>/dev/null && _take "$f"
@@ -3622,8 +3628,10 @@ support_bundle() {
     local stamp archive
     stamp=$(date +%Y%m%d-%H%M%S)
     archive="$(_state_dir)/rigforge-support-$(hostname 2>/dev/null)-$stamp.tar.gz"
-    (umask 077 && tar -czf "$archive" -C "$STAGE_DIR" .)
-    chmod 600 "$archive" 2>/dev/null || true
+    BUNDLE_TMP=$(mktemp "$(_state_dir)/.rigforge-support.XXXXXX")
+    (umask 077 && tar -czf "$BUNDLE_TMP" -C "$STAGE_DIR" .)
+    ln "$BUNDLE_TMP" "$archive" 2>/dev/null || error "Could not create the bundle $archive (it may already exist); nothing was overwritten."
+    rm -f "$BUNDLE_TMP"
 
     log "Collected:${collected}"
     log "NOT collected: journalctl, shell history, unredacted configs, ./backups (tokens and pool passwords are redacted; pool user/wallet is masked to first-4…last-4)."

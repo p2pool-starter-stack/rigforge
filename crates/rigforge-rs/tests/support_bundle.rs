@@ -145,3 +145,111 @@ fn an_unreadable_build_config_ships_nothing_that_bash_would_not() {
     }
     fs::set_permissions(&built, fs::Permissions::from_mode(0o600)).expect("chmod back");
 }
+
+#[test]
+fn a_valid_config_padded_past_the_parser_limit_is_redacted_like_bash() {
+    let rig = Rig::new("padded", FULL);
+    populate(&rig);
+    let padded = format!("{{}}{}", " ".repeat(1_048_575));
+    assert_eq!(padded.len(), 1_048_577);
+    rig.put("config.json", &padded);
+    let (_, _, rust) = assert_same_outcome(&rig, "padded");
+    assert_eq!(rust.members["config.redacted.json"], b"{}\n");
+    let manifest = text(&rust.members["manifest.json"]);
+    assert!(manifest.contains("\"config.redacted.json\""), "{manifest}");
+    assert!(!manifest.contains("config.redacted.json(unparseable)"));
+}
+
+#[test]
+fn a_symlinked_tuning_file_never_ships_the_unredacted_config() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    let rig = Rig::new("tune-link", FULL);
+    populate(&rig);
+    let worker = rig.root.join("home/worker");
+    for name in ["tune-overrides.json", "rigforge-tune.json"] {
+        fs::remove_file(worker.join(name)).expect("remove");
+        symlink(rig.root.join("config.json"), worker.join(name)).expect("link");
+    }
+    let (_, bash, rust) = assert_same_outcome(&rig, "tune-link");
+    for (label, bundle) in [("bash", &bash), ("rust", &rust)] {
+        for (name, body) in &bundle.members {
+            for secret in SECRETS {
+                assert!(
+                    !text(body).contains(secret),
+                    "{label}: {secret} leaked into {name}"
+                );
+            }
+        }
+        assert!(
+            !bundle.members.contains_key("tune-overrides.json"),
+            "{label}"
+        );
+        let manifest = text(&bundle.members["manifest.json"]);
+        assert!(
+            manifest.contains("tune-overrides.json(not-regular-file)"),
+            "{label}: {manifest}"
+        );
+    }
+}
+
+#[test]
+fn an_existing_destination_keeps_its_contents_and_permissions() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("collide", FULL);
+    populate(&rig);
+    rig.stub("date", "echo 20000101-000000");
+    rig.stub("hostname", "echo collide-host");
+    let dest = rig
+        .root
+        .join("rigforge-support-collide-host-20000101-000000.tar.gz");
+    let mut seen = Vec::new();
+    for impl_name in ["bash", "rust"] {
+        fs::write(&dest, "KEEP").expect("seed");
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o644)).expect("chmod");
+        let out = rig.run(impl_name, &["support-bundle"]);
+        assert_eq!(out.status.code(), Some(1), "{impl_name}");
+        assert!(
+            text(&out.stderr).contains("nothing was overwritten"),
+            "{impl_name}: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(fs::read(&dest).expect("read"), b"KEEP", "{impl_name}");
+        let mode = fs::metadata(&dest).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644, "{impl_name}");
+        let strays: Vec<_> = fs::read_dir(&rig.root)
+            .expect("root")
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".rigforge-support")
+            })
+            .collect();
+        assert!(strays.is_empty(), "{impl_name}: partial archive left");
+        assert_eq!(rig.staging_left(), 0, "{impl_name}");
+        seen.push(text(&out.stderr));
+    }
+    assert_eq!(seen[0], seen[1], "stderr");
+}
+
+#[test]
+fn the_exported_topology_is_collected_like_bash() {
+    let rig = Rig::new("topology", FULL);
+    populate(&rig);
+    rig.put(
+        "home/worker/xmrig/build/xmrig",
+        "#!/bin/sh\n[ \"$1\" = --help ] && echo \"  --export-topology\" && exit 0\nout=\"$(cd \"$(dirname \"$0\")\" && pwd)/topology.xml\"\necho \"<topology/>\" >\"$out\"\n",
+    );
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let miner = rig.root.join("home/worker/xmrig/build/xmrig");
+        std::fs::set_permissions(&miner, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let (_, _, rust) = assert_same_outcome(&rig, "topology");
+    assert_eq!(rust.members["xmrig-topology.xml"], b"<topology/>\n");
+    let manifest = text(&rust.members["manifest.json"]);
+    assert!(manifest.contains("\"xmrig-topology.xml\""), "{manifest}");
+    assert!(!manifest.contains("xmrig-topology.xml("), "{manifest}");
+}

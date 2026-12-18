@@ -1,11 +1,13 @@
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
+use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use rigforge_core::bundle::strip_ansi;
-use rigforge_core::redact::redact_bytes;
+use rigforge_core::redact::redact_reader;
 use rigforge_core::verbs::Context;
 
 use crate::support_cmd::Paths;
@@ -117,14 +119,39 @@ fn helper(script: &Path, name: &str, args: &[&OsStr]) -> Command {
 }
 
 fn redact_into(source: &Path, dest: &Path) -> bool {
-    let Ok(bytes) = fs::read(source) else {
+    let Ok(input) = File::open(source) else {
         return false;
     };
-    let written = redact_bytes(&bytes).is_ok_and(|out| fs::write(dest, out).is_ok());
+    let written = redact_reader(input).is_ok_and(|out| fs::write(dest, out).is_ok());
     if !written {
         let _ = fs::remove_file(dest);
     }
     written
+}
+
+fn copy_regular(source: &Path, dest: &Path, before: &fs::Metadata) -> bool {
+    let Ok(mut input) = File::open(source) else {
+        return false;
+    };
+    let Ok(opened) = input.metadata() else {
+        return false;
+    };
+    if !opened.is_file() || opened.dev() != before.dev() || opened.ino() != before.ino() {
+        return false;
+    }
+    let Ok(mut output) = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(opened.mode() & 0o7777)
+        .open(dest)
+    else {
+        return false;
+    };
+    let copied = io::copy(&mut input, &mut output).is_ok();
+    if !copied {
+        let _ = fs::remove_file(dest);
+    }
+    copied
 }
 
 pub(crate) fn command_text(program: &str, args: &[&str], stderr: Stdio) -> Result<Vec<u8>, u8> {
@@ -256,15 +283,17 @@ pub(crate) fn collect(
 
     for name in ["tune-overrides.json", "rigforge-tune.json"] {
         let source = wr.join(name);
-        if !wr.as_os_str().is_empty()
-            && source.is_file()
-            && Command::new("cp")
-                .arg(&source)
-                .arg(stage.join(name))
-                .status()
-                .is_ok_and(|s| s.success())
-        {
-            ledger.take(name);
+        if wr.as_os_str().is_empty() {
+            continue;
+        }
+        match fs::symlink_metadata(&source) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                ledger.skip(&format!("{name}(not-regular-file)"));
+            }
+            Ok(meta) if meta.is_file() && copy_regular(&source, &stage.join(name), &meta) => {
+                ledger.take(name);
+            }
+            _ => {}
         }
     }
 
