@@ -1,0 +1,249 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("scratch dir");
+    dir.canonicalize().expect("canonical scratch dir")
+}
+
+fn tree(name: &str) -> PathBuf {
+    let dir = scratch(name);
+    fs::copy(repo().join("rigforge.sh"), dir.join("rigforge.sh")).expect("copy script");
+    fs::copy(repo().join("VERSION"), dir.join("VERSION")).expect("copy VERSION");
+    fs::create_dir(dir.join("util")).expect("util dir");
+    for entry in fs::read_dir(repo().join("util")).expect("read util") {
+        let entry = entry.expect("util entry");
+        if entry.file_type().expect("type").is_file() {
+            fs::copy(entry.path(), dir.join("util").join(entry.file_name())).expect("copy util");
+        }
+    }
+    dir
+}
+
+fn run(tree: &Path, impl_name: &str, tmp: &Path, args: &[&str]) -> Output {
+    Command::new("bash")
+        .arg(tree.join("rigforge.sh"))
+        .args(args)
+        .current_dir(tree)
+        .env_remove("RIGFORGE_LIB")
+        .env_remove("RIGFORGE_HOME")
+        .env_remove("RIGFORGE_STATE")
+        .env("NO_COLOR", "1")
+        .env("TMPDIR", tmp)
+        .env("RIGFORGE_TEST_OVERRIDES", "1")
+        .env("RIGFORGE_IMPL", impl_name)
+        .env("RIGFORGE_BIN", env!("CARGO_BIN_EXE_rigforge-rs"))
+        .output()
+        .expect("bash runs")
+}
+
+fn worker_config(tree: &Path, with_tuning: bool) {
+    let home = tree.join("rig");
+    let worker = home.join("worker");
+    fs::create_dir_all(&worker).expect("worker dir");
+    fs::write(
+        tree.join("config.json"),
+        format!("{{\"HOME_DIR\":\"{}\",\"pools\":[]}}\n", home.display()),
+    )
+    .expect("config");
+    if with_tuning {
+        fs::write(worker.join("tune-overrides.json"), "{\"a\":1}\n").expect("tune");
+        fs::write(worker.join("rigforge-bios.json"), "{}\n").expect("bios");
+    }
+}
+
+fn archives(tree: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(tree.join("backups"))
+        .map(|d| d.map(|e| e.expect("entry").path()).collect())
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
+fn members(archive: &Path) -> Vec<String> {
+    let out = Command::new("tar")
+        .arg("-tzf")
+        .arg(archive)
+        .output()
+        .expect("tar lists");
+    assert!(out.status.success());
+    let mut list: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(String::from)
+        .collect();
+    list.sort();
+    list
+}
+
+fn member(archive: &Path, name: &str) -> Vec<u8> {
+    Command::new("tar")
+        .arg("-xzOf")
+        .arg(archive)
+        .arg(name)
+        .output()
+        .expect("tar extracts")
+        .stdout
+}
+
+fn normalised(out: &Output, tree: &Path) -> (String, String, Option<i32>) {
+    let strip = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes).replace(tree.to_str().expect("utf8"), "TREE");
+        let mut result = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("rigforge-backup-") {
+            result.push_str(&rest[..at]);
+            result.push_str("rigforge-backup-STAMP");
+            rest = &rest[at + "rigforge-backup-".len() + 15..];
+        }
+        result.push_str(rest);
+        result
+    };
+    (strip(&out.stdout), strip(&out.stderr), out.status.code())
+}
+
+fn archive_facts(tree: &Path) -> (Vec<String>, u32, String) {
+    let all = archives(tree);
+    assert_eq!(all.len(), 1, "one archive in {}", tree.display());
+    let mode = fs::metadata(&all[0]).expect("meta").permissions().mode() & 0o777;
+    let manifest = String::from_utf8_lossy(&member(&all[0], "./rigforge-backup.json")).into_owned();
+    (members(&all[0]), mode, manifest)
+}
+
+#[test]
+fn backup_matches_bash_for_output_members_mode_and_manifest() {
+    for with_tuning in [true, false] {
+        let t = tree("match");
+        let tmp = scratch("match-tmp");
+        worker_config(&t, with_tuning);
+        let bash = run(&t, "bash", &tmp, &["backup", "-y"]);
+        assert!(bash.status.success(), "{bash:?}");
+        let bash_facts = archive_facts(&t);
+        let bash_out = normalised(&bash, &t);
+        fs::remove_dir_all(t.join("backups")).expect("clear");
+        let rust = run(&t, "rust", &tmp, &["backup", "--yes", "--yes"]);
+        assert_eq!(bash_out, normalised(&rust, &t), "tuning {with_tuning}");
+        assert_eq!(bash_facts, archive_facts(&t), "tuning {with_tuning}");
+        assert_eq!(bash_facts.1, 0o600);
+        assert!(bash_facts.2.contains("\"config.json\""));
+        assert_eq!(
+            with_tuning,
+            bash_facts.0.contains(&"./tune-overrides.json".to_string())
+        );
+        assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+    }
+}
+
+#[test]
+fn backup_errors_match_bash() {
+    let cases: &[(&str, &[&str])] = &[
+        ("an unknown option", &["backup", "-x"]),
+        ("a path-like operand", &["backup", "-y", "extra"]),
+        ("an empty operand", &["backup", ""]),
+        ("a backslash operand", &["backup", "a\\nb"]),
+    ];
+    for (label, args) in cases {
+        let t = tree("errors");
+        let tmp = scratch("errors-tmp");
+        worker_config(&t, true);
+        let bash = normalised(&run(&t, "bash", &tmp, args), &t);
+        let rust = normalised(&run(&t, "rust", &tmp, args), &t);
+        assert_eq!(bash, rust, "{label}");
+        assert_eq!(rust.2, Some(1), "{label}");
+        assert!(archives(&t).is_empty(), "{label}");
+    }
+}
+
+#[test]
+fn a_missing_config_is_the_bash_error_and_leaves_nothing_behind() {
+    let t = tree("noconfig");
+    let tmp = scratch("noconfig-tmp");
+    let bash = normalised(&run(&t, "bash", &tmp, &["backup"]), &t);
+    let rust = normalised(&run(&t, "rust", &tmp, &["backup"]), &t);
+    assert_eq!(bash, rust);
+    assert_eq!(
+        rust.1,
+        "[ERROR] No config.json to back up. Run 'setup' first.\n"
+    );
+    assert_eq!(rust.2, Some(1));
+    assert!(!t.join("backups").exists());
+    assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+}
+
+#[test]
+fn an_unsafe_home_dir_is_refused_before_anything_is_staged() {
+    let t = tree("badhome");
+    let tmp = scratch("badhome-tmp");
+    fs::write(t.join("config.json"), "{\"HOME_DIR\":\"/etc\"}\n").expect("config");
+    let bash = run(&t, "bash", &tmp, &["backup"]);
+    let rust = run(&t, "rust", &tmp, &["backup"]);
+    assert_eq!(normalised(&bash, &t), normalised(&rust, &t));
+    let text = String::from_utf8_lossy(&rust.stderr).into_owned();
+    assert!(
+        text.contains("HOME_DIR ('/etc') is not a clean absolute path"),
+        "{text}"
+    );
+    assert_eq!(rust.status.code(), Some(1));
+    assert!(!t.join("backups").exists());
+    assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+}
+
+#[test]
+fn the_staging_directory_is_removed_when_the_archive_cannot_be_written() {
+    let t = tree("cleanup");
+    let tmp = scratch("cleanup-tmp");
+    worker_config(&t, true);
+    fs::write(t.join("backups"), "not a directory").expect("blocker");
+    let rust = run(&t, "rust", &tmp, &["backup"]);
+    assert_eq!(rust.status.code(), Some(1), "{rust:?}");
+    assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+
+    fs::remove_file(t.join("backups")).expect("unblock");
+    let fake_bin = scratch("cleanup-bin");
+    fs::write(fake_bin.join("tar"), "#!/bin/sh\nexit 3\n").expect("fake tar");
+    fs::set_permissions(fake_bin.join("tar"), fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        fake_bin.display(),
+        std::env::var("PATH").expect("PATH")
+    );
+    let failed = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"))
+        .arg("backup")
+        .env("RIGFORGE_HOME", &t)
+        .env("PATH", path)
+        .env("TMPDIR", &tmp)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("runs");
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+}
+
+#[test]
+fn the_state_directory_holds_the_archive_when_it_differs_from_the_home() {
+    let t = tree("state");
+    let tmp = scratch("state-tmp");
+    let state = scratch("state-dir");
+    worker_config(&t, true);
+    fs::rename(t.join("config.json"), state.join("config.json")).expect("move config");
+    let out = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"))
+        .arg("backup")
+        .env("RIGFORGE_HOME", &t)
+        .env("RIGFORGE_STATE", &state)
+        .env("TMPDIR", &tmp)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("runs");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(archives(&state).len(), 1);
+    assert!(!t.join("backups").exists());
+}
