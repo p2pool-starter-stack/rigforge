@@ -52,6 +52,7 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-env-override-gate.sh
 	python3 tests/test-server-deadline.py
 	bash tests/test-build-deb.sh
+	bash tests/test-apt-retry.sh
 	bash tests/test-verify-channel.sh
 	bash tests/test-suite-inventory.sh
 	bash tests/test-suite-inventory-generate.sh
