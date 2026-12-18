@@ -4,6 +4,7 @@ mod restore_support;
 
 use restore_support::*;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 
 #[test]
@@ -181,4 +182,34 @@ fn the_not_kept_warning_follows_the_single_trailing_slash_strip_of_bash() {
             seen[0]
         );
     }
+}
+
+#[test]
+fn a_read_only_config_member_restores_like_bash() {
+    let mut seen = Vec::new();
+    for impl_name in ["bash", "rust"] {
+        let (t, tmp) = setup(&format!("readonly-{impl_name}"));
+        let src = t.join("src");
+        fs::create_dir_all(&src).expect("src");
+        fs::write(src.join("config.json"), BACKUP_CONFIG).expect("config");
+        fs::set_permissions(src.join("config.json"), fs::Permissions::from_mode(0o400))
+            .expect("chmod");
+        let archive = t.join("ro.tar.gz");
+        let status = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&src)
+            .arg("config.json")
+            .status()
+            .expect("tar");
+        assert!(status.success());
+        let arg = archive.display().to_string();
+        let out = run(&t, impl_name, &tmp, &["restore", "-y", &arg], "");
+        assert_eq!(out.status.code(), Some(0), "{impl_name}: {out:?}");
+        assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+        seen.push((normalised(&out, &t), disk(&t)));
+    }
+    assert_eq!(seen[0], seen[1]);
+    assert!(seen[0].1.0.contains("\"label\": \"restored\""));
 }

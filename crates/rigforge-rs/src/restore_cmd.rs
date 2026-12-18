@@ -165,6 +165,12 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    let Some(script) = script_path() else {
+        return fail(
+            env,
+            b"RIGFORGE_SCRIPT is not set; run restore through rigforge.sh.",
+        );
+    };
     let Some(stage) = make_stage() else {
         return fail(env, b"Could not create a staging directory.");
     };
@@ -257,18 +263,13 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     let Some(rewritten) = rewrite_home(&backup_config, &home_text, mode) else {
         return unreadable();
     };
-    if fs::write(&staged, rewritten).is_err() {
+    let swap = stage.0.join("home.json");
+    if fs::write(&swap, rewritten).is_err() || fs::rename(&swap, &staged).is_err() {
         return unreadable();
     }
     if fs::set_permissions(&staged, std::os::unix::fs::PermissionsExt::from_mode(0o600)).is_err() {
         return fail(env, b"Could not secure the staged config.json.");
     }
-    let Some(script) = script_path() else {
-        return fail(
-            env,
-            b"RIGFORGE_SCRIPT is not set; run restore through rigforge.sh.",
-        );
-    };
     if bash_function(
         env,
         &script,

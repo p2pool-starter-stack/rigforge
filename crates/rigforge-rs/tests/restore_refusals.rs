@@ -200,6 +200,7 @@ fn a_bad_archive_is_refused_before_bash_is_needed() {
         .args(["restore", "-y"])
         .arg(&archive)
         .env("RIGFORGE_HOME", &t)
+        .env("RIGFORGE_SCRIPT", "/nonexistent/rigforge.sh")
         .env("PATH", &bin)
         .env("TMPDIR", &tmp)
         .env("NO_COLOR", "1")
@@ -278,4 +279,26 @@ fn a_live_config_beyond_the_native_limit_is_refused_instead_of_misread() {
         );
         assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0, "{label}");
     }
+}
+
+#[test]
+fn a_missing_script_variable_is_refused_before_anything_is_staged() {
+    let (t, tmp) = setup("noscript");
+    let archive = pack(&t, &plain(BACKUP_CONFIG), &[]);
+    let out = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"))
+        .args(["restore", "-y"])
+        .arg(&archive)
+        .env("RIGFORGE_HOME", &t)
+        .env_remove("RIGFORGE_SCRIPT")
+        .env("TMPDIR", &tmp)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("runs");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("RIGFORGE_SCRIPT is not set"));
+    assert_eq!(
+        fs::read_to_string(t.join("config.json")).expect("config"),
+        OLD_CONFIG
+    );
+    assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
 }
