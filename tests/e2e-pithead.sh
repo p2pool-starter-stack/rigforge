@@ -5,6 +5,7 @@
 #   E2E_SHARE_TIMEOUT            seconds to wait for an accepted share (default 180)
 #   E2E_DROPOFF_TIMEOUT          seconds for the dashboard to drop a stopped worker (default 300)
 #   E2E_API_IMPACT_TOLERANCE_PCT max hashrate loss under sister-API load (default 3)
+#   E2E_API_IMPACT_PAIRS         interleaved baseline/loaded sample pairs, judged on the median (default 3)
 #   E2E_API_LATENCY_S            responsiveness budget for /health under full load (default 15)
 
 set -Eeuo pipefail
@@ -295,7 +296,7 @@ phase_api_impact() {
         for _ in 1 2 3 4; do
             hammer_start curl -fsS --max-time 300 "${hauth[@]}" "http://127.0.0.1:8081/2/summary?[1-10000]"
         done
-        sleep 5
+        sleep 10
         loaded=$(sample_mean "pair $i loaded" 3 5)
         hammer_stop
         if [ -z "$base" ] || [ -z "$loaded" ]; then
@@ -304,7 +305,7 @@ phase_api_impact() {
         fi
         printf '    pair %s: %s -> %s H/s\n' "$i" "$base" "$loaded"
         pair_list+=("$base:$loaded")
-        sleep 5
+        sleep 10
     done
     if median=$(api_impact_median_pct "$tol" "${pair_list[@]}"); then
         ok "hashrate under API hammering within ${tol}% of baseline (median of ${pairs} interleaved pairs: ${median}% of baseline; ${pair_list[*]})"

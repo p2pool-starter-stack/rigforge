@@ -108,6 +108,8 @@ assert_eq "api-impact median: a shave in two of three pairs fails" "$(api_impact
 assert_eq "api-impact median: prints the median ratio" "$(api_impact_median_pct 3 100:90 100:100 100:95 2>/dev/null || true)" "95.00"
 assert_eq "api-impact median: no pairs is an error" "$(api_impact_median_pct 3 >/dev/null 2>&1 && echo pass || echo fail)" fail
 assert_eq "api-impact median: a zero baseline is an error" "$(api_impact_median_pct 3 0:5 >/dev/null 2>&1 && echo pass || echo fail)" fail
+assert_eq "api-impact median: a dropped pair among valid ones is an error" "$(api_impact_median_pct 3 100:100 0:5 100:100 >/dev/null 2>&1 && echo pass || echo fail)" fail
+assert_eq "api-impact median: an invalid pair prints no median" "$(api_impact_median_pct 3 0:5 2>/dev/null || true)" invalid
 
 PHI2926="$(sed -n '/^phase_api_impact()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
 phase_api_impact_run() {
@@ -139,3 +141,39 @@ assert_contains "api-impact phase: the unmodified path goes green (#2926)" "$phi
 assert_absent "api-impact phase: the unmodified path reports no shave (#2926)" "$phi_green" "bad: sister API load shaved"
 assert_contains "api-impact phase: every raw sample is logged (#2926)" "$phi_red" "samples pair 3 loaded: 35150.0 35150.0 35150.0"
 assert_eq "api-impact phase: three interleaved pairs run" "$(printf '%s\n' "$phi_green" | grep -c '    pair [0-9]:')" 3
+
+phase_api_impact_windowed() {
+    (
+        eval "$PHI2926"
+        CFG=/dev/null SHAVE=$1
+        CLK=$(mktemp) IV=$(mktemp)
+        echo 0 >"$CLK"
+        : >"$IV"
+        phase() { :; }
+        set_cfg() { :; }
+        api8081() { echo '{"service_active":true}'; }
+        jq() {
+            if [ "$1" = -r ]; then return 0; fi
+            cat >/dev/null
+            return 0
+        }
+        sleep() { echo $(($(cat "$CLK") + $1)) >"$CLK"; }
+        hammer_start() { echo "$(cat "$CLK") open" >>"$IV"; }
+        hammer_stop() { echo "$(cat "$CLK") close" >>"$IV"; }
+        live_hashrate() {
+            awk -v now="$(cat "$CLK")" -v s="$SHAVE" '
+                $2 == "open" { st = $1; o = 1 }
+                $2 == "close" { if (o) { lo = (st > now - 10) ? st : now - 10; hi = ($1 < now) ? $1 : now; if (hi > lo) a += hi - lo } o = 0 }
+                END { if (o) { lo = (st > now - 10) ? st : now - 10; if (now > lo) a += now - lo }
+                      printf "%.1f", 37000 * (1 - s / 100 * a / 10) }' "$IV"
+        }
+        ok() { echo "ok: $1"; }
+        bad() { echo "bad: $1"; }
+        phase_api_impact
+        rm -f "$CLK" "$IV"
+    )
+}
+phw_red="$(phase_api_impact_windowed 3.5 2>&1)"
+phw_green="$(phase_api_impact_windowed 0 2>&1)"
+assert_contains "api-impact phase: a persistent 3.5% shave under a 10s-window hashrate goes red (#2926)" "$phw_red" "bad: sister API load shaved hashrate beyond 3%"
+assert_contains "api-impact phase: no shave under a 10s-window hashrate goes green (#2926)" "$phw_green" "ok: hashrate under API hammering within 3%"
