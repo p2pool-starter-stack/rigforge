@@ -271,10 +271,12 @@ the holder (set `RIG_LOCK_WAIT=1` to queue instead). `RIG_LOCK_FILE` and `RIG_LO
 [`proof-manifest.json`](proof-manifest.json) is a versioned inventory of what each
 required gate runs today. It records:
 
-- every job of every workflow under `.github/workflows`: its runner platforms, every
-  matrix axis, `uses`, `continue-on-error` and `RIGFORGE_IMPL` settings, the
-  make/bash/python/cargo/docker commands it runs in order, and the `tests/` and
-  `scripts/` files those commands name;
+- every workflow under `.github/workflows` (`.yml` and `.yaml`): its trigger header,
+  and for each job its runner platforms, static matrix values, the `uses`, `if`,
+  `continue-on-error` and `RIGFORGE_IMPL` settings, the make/bash/python/cargo/docker
+  commands it runs in order, the `tests/` and `scripts/` files those commands name,
+  and a SHA-256 digest of the job's whole text, so any edit to a job (a step, an
+  `if`, a matrix include row) shows as a manifest diff even where no field names it;
 - for `make test`, `test-suite`, `test-e2e`, `coverage`, `lint`, `smoke`,
   `e2e-real` and `e2e-pithead`: the prerequisites, the recipe commands and the
   files they reach;
@@ -296,9 +298,11 @@ changing a workflow, the Makefile, a suite or a phase list, run
 `python3 scripts/proof-manifest.py` and commit the result, so the change shows as a
 manifest diff in review.
 
-The workflow parser is line-based. Env values other than `RIGFORGE_IMPL`, steps that
-do not run one of the listed tools, and anything a shell script calls internally are
-not recorded; the tier and release-gate names, their `real-rig` platform and the
+The workflow parser is line-based. A dynamic matrix (`fromJSON`) is recorded as
+written and its expansion is not; only the digest sees env values other than
+`RIGFORGE_IMPL` and steps that do not run one of the listed tools, and recipe lines
+keep make variables such as `$(SHELL_FILES)` unexpanded. Anything a shell script
+calls internally is not recorded; the tier and release-gate names, their `real-rig` platform and the
 smoke phase are fixed in the generator, not read from a file. Unknown or shared
 changes keep every gate: the manifest records what runs and never narrows it.
 

@@ -293,5 +293,5 @@ make	tests/test-suite-inventory.sh	Makefile	test-suite	-	38
 make	tests/test-suite-inventory-generate.sh	Makefile	test-suite	-	7
 make	tests/test-suite-profile.sh	Makefile	test-suite	-	10
 make	tests/test-suite-manifest.sh	Makefile	test-suite	-	40
-make	tests/test-proof-manifest.sh	Makefile	test-suite	-	18
+make	tests/test-proof-manifest.sh	Makefile	test-suite	-	22
 make	tests/test-suite-parallel.sh	Makefile	test-suite	-	42

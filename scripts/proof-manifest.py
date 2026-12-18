@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import json
 import os
 import re
@@ -67,6 +68,7 @@ def inventory():
 
 
 def workflow(path, targets):
+    triggers = []
     jobs = {}
     job = None
     in_matrix = False
@@ -79,14 +81,17 @@ def workflow(path, targets):
             jobs["__seen"] = ["jobs"]
             continue
         if "__seen" not in jobs:
+            if line.strip() and not line.lstrip().startswith("#"):
+                triggers.append(line.rstrip())
             continue
         if match:
-            job = jobs[match.group(1)] = {"name": match.group(1), "platforms": [], "variants": [], "commands": [], "settings": []}
+            job = jobs[match.group(1)] = {"lines": [], "name": match.group(1), "platforms": [], "variants": [], "commands": [], "settings": []}
             in_matrix = False
             block_indent = None
             continue
         if job is None:
             continue
+        job["lines"].append(line.rstrip())
         if block_indent is not None:
             if not line.strip():
                 continue
@@ -102,7 +107,7 @@ def workflow(path, targets):
             job["platforms"] = [match.group(1).strip()]
         if in_matrix and line.strip() and len(line) - len(line.lstrip()) <= 6:
             in_matrix = False
-        if re.match(r"^      matrix:\s*$", line):
+        if re.match(r"^      matrix:", line):
             in_matrix = True
             continue
         if in_matrix:
@@ -113,7 +118,7 @@ def workflow(path, targets):
                 job["variants"] += ["%s=%s" % (key, v) for v in values]
                 if key == "os":
                     job["platforms"] = values
-        match = re.match(r"^\s+(uses|continue-on-error|RIGFORGE_IMPL):\s*(.*?)\s*(?:#.*)?$", line)
+        match = re.match(r"^\s+(?:- )?(uses|continue-on-error|if|RIGFORGE_IMPL):\s*(.*?)\s*(?:#.*)?$", line)
         if match:
             job["settings"].append("%s=%s" % (match.group(1), match.group(2)))
         match = re.match(r"^(\s+)(?:- )?run:\s*(.*)$", line)
@@ -140,9 +145,10 @@ def workflow(path, targets):
             "make_targets": sorted(set(make_targets)),
             "files": sorted(set(files)),
             "settings": sorted(set(item["settings"])),
+            "digest": hashlib.sha256("\n".join(item["lines"]).encode()).hexdigest(),
             "commands": [c for c in item["commands"] if PROOF_COMMAND.match(c)],
         }
-    return out
+    return {"triggers": triggers, "jobs": out}
 
 
 def phases(path):
@@ -195,7 +201,7 @@ def build():
     sections, chained = inventory()
     workflows = {}
     for name in sorted(os.listdir(os.path.join(ROOT, ".github", "workflows"))):
-        if name.endswith(".yml"):
+        if name.endswith((".yml", ".yaml")):
             workflows[name] = workflow(".github/workflows/" + name, targets)
     pithead_phases, pithead_all = phases("tests/e2e-pithead.sh")
     real_arms, real_all = real_phases("tests/e2e-real.sh")

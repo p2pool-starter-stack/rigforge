@@ -41,6 +41,13 @@ mutate() {
     expect_drift "$label"
 }
 
+mutate_awk() {
+    local label=$1 file=$2 line=$3
+    restore
+    awk -v add="$line" '{ print } /^    name: Test suite$/ { print add }' "$ROOT/$file" >"$WORK/$file"
+    expect_drift "$label"
+}
+
 mutate 'a renamed CI job' .github/workflows/ci.yml 's/^  apt-feed:$/  apt-feed-renamed:/'
 mutate 'a lowered patch-coverage guard' .github/workflows/ci.yml 's/PATCH_COVERAGE_MIN: "90"/PATCH_COVERAGE_MIN: "80"/'
 mutate 'a suite dropped from make test-suite' Makefile '/^\tbash tests\/test-workflow-contract.sh$/d'
@@ -51,7 +58,11 @@ mutate 'a phase dropped from the e2e-real all sequence' tests/e2e-real.sh '/^   
 mutate 'a phase arm dropped from e2e-real dispatch' tests/e2e-real.sh '/^perf) perf ;;$/d'
 mutate 'a Docker e2e mode dropped' .github/workflows/ci.yml '/run: bash tests\/e2e\/linux.sh isolation$/d'
 mutate 'a suite made non-blocking' .github/workflows/ci.yml 's/run: make test-suite$/run: make test-suite || true/'
-mutate 'a continue-on-error added' .github/workflows/ci.yml 's/^    name: Test suite$/    name: Test suite\n    continue-on-error: true/'
+mutate_awk 'a continue-on-error added' .github/workflows/ci.yml '    continue-on-error: true'
+mutate_awk 'a gate disabled with if false' .github/workflows/ci.yml '    if: false'
+mutate 'a pull_request trigger dropped' .github/workflows/ci.yml '/^  pull_request:$/d'
+mutate 'a stock-home row changed' .github/workflows/ci.yml 's/expect: working/expect: broken/'
+mutate 'a pinned action replaced' .github/workflows/ci.yml 's/actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/evil\/checkout@main/'
 mutate 'a matrix route dropped' .github/workflows/verify-channel.yml 's/route: \[direct, tor\]/route: [direct]/'
 mutate 'a changed RIGFORGE_IMPL' .github/workflows/rust.yml 's/RIGFORGE_IMPL: rust/RIGFORGE_IMPL: bash/'
 
