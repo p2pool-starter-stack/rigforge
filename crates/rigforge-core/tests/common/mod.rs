@@ -171,6 +171,14 @@ impl Rng {
 
 pub type Vars<'a> = [(&'a str, Option<&'a [u8]>)];
 
+pub fn format_of(names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|n| format!("${n}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(unix)]
 pub fn run_envsubst(format: &str, input: &[u8], vars: &Vars) -> Result<Vec<u8>, String> {
     use std::os::unix::ffi::OsStrExt;

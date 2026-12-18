@@ -97,6 +97,8 @@ crates/rigforge-core/src/unit.rs	out.extend_from_slice(&lookup(name).unwrap_or_d
 crates/rigforge-core/src/unit.rs	rest = after.get(used..).unwrap_or_default();	rest = after;	--test unit_rules
 crates/rigforge-core/src/unit.rs	out.push(b'$');	out.push(b' ');	--test unit_rules
 crates/rigforge-core/src/unit.rs	1 + tail.iter().take_while	tail.iter().take_while	--test unit_rules
+crates/rigforge-core/src/unit.rs	byte.is_ascii_alphabetic() || byte == b'_'	byte.is_ascii_uppercase() || byte == b'_'	--test unit_rules
+crates/rigforge-core/src/unit.rs	byte.is_ascii_alphabetic() || byte == b'_'	byte.is_ascii_alphanumeric() || byte == b'_'	--test unit_rules
 crates/rigforge-core/src/echo.rs	b'c' => return out,	b'c' => out.push(b'c'),	--lib echo::
 crates/rigforge-core/src/echo.rs	b'e' | b'E' => out.push(0x1b),	b'e' | b'E' => out.push(0x1c),	--lib echo::
 crates/rigforge-core/src/verbs.rs	matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')	matches!(b, b' ' | b'\t' | b'\n' | 0x0b | b'\r')	--lib verbs::

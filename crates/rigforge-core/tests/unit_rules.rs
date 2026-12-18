@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Rng, TestResult, Vars, lookup_in, run_envsubst};
+use common::{Rng, TestResult, Vars, format_of, lookup_in, run_envsubst};
 use rigforge_core::unit::render;
 
 const SET: &Vars = &[
@@ -9,17 +9,11 @@ const SET: &Vars = &[
     ("RF_A1", Some(b"$RF_A${RF_B}")),
     ("_rf_x", Some(b"\xff\xfe z")),
     ("RF_C", None),
+    ("q", Some(b"cue")),
+    ("1A", Some(b"one")),
 ];
 
 const NAMES: [&str; 5] = ["RF_A", "RF_B", "RF_A1", "_rf_x", "RF_C"];
-
-fn format_of(names: &[&str]) -> String {
-    names
-        .iter()
-        .map(|n| format!("${n}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
 
 fn both(template: &[u8], names: &[&str]) -> Result<(Vec<u8>, Vec<u8>), String> {
     let real = run_envsubst(&format_of(names), template, SET)?;
@@ -86,6 +80,15 @@ fn unlisted_references_stay_literal() -> TestResult {
 fn a_name_is_read_to_its_end() -> TestResult {
     renders("$RF_Ax $RF_A1 $RF_A-", &["RF_A"], "$RF_Ax $RF_A1 alpha-")?;
     renders("$RF_A1", &["RF_A", "RF_A1"], "$RF_A${RF_B}")
+}
+
+#[test]
+fn a_name_starts_with_a_letter_or_underscore() -> TestResult {
+    renders(
+        "[$1A][${1A}][$q][${q}]",
+        &["1A", "q"],
+        "[$1A][${1A}][cue][cue]",
+    )
 }
 
 #[test]

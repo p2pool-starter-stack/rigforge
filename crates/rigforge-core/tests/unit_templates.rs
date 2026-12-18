@@ -2,7 +2,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::{TestResult, Vars, lookup_in, run_envsubst};
+use common::{TestResult, Vars, format_of, lookup_in, run_envsubst};
 use rigforge_core::unit::{UNITS, render_unit, unit_variables};
 
 fn root() -> PathBuf {
@@ -11,14 +11,6 @@ fn root() -> PathBuf {
 
 fn read(path: &PathBuf) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn format_of(names: &[&str]) -> String {
-    names
-        .iter()
-        .map(|n| format!("${n}"))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn invocations() -> Result<Vec<(String, Vec<String>)>, String> {
