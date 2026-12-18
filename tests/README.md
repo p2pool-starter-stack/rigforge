@@ -266,6 +266,29 @@ Release gates and the stack's own e2e tests must not run on one rig at the same 
 assume a steadily-hashing miner. Both take a kernel `flock` on `/var/lock/rig-e2e.lock` at entry; a second arrival exits 75 naming
 the holder (set `RIG_LOCK_WAIT=1` to queue instead). `RIG_LOCK_FILE` and `RIG_LOCK_HOLDER` relocate the lock and its holder file (#183).
 
+## The proof manifest
+
+[`proof-manifest.json`](proof-manifest.json) is a versioned inventory of what each
+required gate runs today: every job of every workflow under `.github/workflows` with
+its runner platforms, matrix variants, make targets and the `tests/` and `scripts/`
+files it invokes; the files behind `make test`, `test-suite`, `test-e2e`, `coverage`,
+`lint`, `smoke`, `e2e-real` and `e2e-pithead`; the `run.sh` section headers and the
+chained suites from [`docs/dev/suite-inventory.tsv`](../docs/dev/suite-inventory.tsv);
+the `tier4-e2e` phases of `e2e-pithead.sh` (and which of them `all` runs); the
+`e2e-real.sh` and smoke release gates; and the patch-coverage minimum.
+
+`scripts/proof-manifest.py` generates it from those files, and
+`tests/test-proof-manifest.sh` (run by `make test-suite`, so by the `Test suite`
+job) fails when the committed file differs from a fresh generation. After changing a
+workflow, the Makefile, a suite or a phase list, run `python3 scripts/proof-manifest.py`
+and commit the result. A removed or renamed job, suite, phase or guard therefore shows
+as a manifest diff in review; it can never disappear unnoticed. A change to an unknown
+or shared file keeps every gate: the manifest only records, it never narrows what runs.
+
+This is the first slice of the proof-manifest work (#625). No bench-ci or
+pithead-developer consumer reads it yet, and it does not record per-assertion IDs,
+timing baselines or hardware variants.
+
 ## Where does my test go?
 
 - New logic, config-gen behaviour, a CPU/OS profile, or command behaviour → [`run.sh`](run.sh).

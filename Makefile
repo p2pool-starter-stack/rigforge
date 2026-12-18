@@ -57,6 +57,7 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-suite-inventory-generate.sh
 	bash tests/test-suite-profile.sh
 	bash tests/test-suite-manifest.sh
+	bash tests/test-proof-manifest.sh
 	bash tests/test-suite-parallel.sh
 
 test-suite-parallel: ## The same suite in two isolated workers (opt-in; serial test-suite stays the kcov path); per-worker timings are printed
