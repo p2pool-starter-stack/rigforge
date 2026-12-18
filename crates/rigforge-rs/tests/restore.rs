@@ -142,3 +142,43 @@ fn a_state_directory_apart_from_the_code_tree_restores_like_bash() {
     assert_eq!(seen[0], seen[1]);
     assert!(seen[0].1.0.contains("\"label\": \"restored\""));
 }
+
+#[test]
+fn the_not_kept_warning_follows_the_single_trailing_slash_strip_of_bash() {
+    for (label, live, backup, warns) in [
+        ("backup doubled", "{t}/live", "{t}/live//", true),
+        ("live doubled", "{t}/live//", "{t}/live/", true),
+        ("single against bare", "{t}/live", "{t}/live/", false),
+        ("same", "{t}/live", "{t}/live", false),
+    ] {
+        let mut seen = Vec::new();
+        for impl_name in ["bash", "rust"] {
+            let (t, tmp) = setup(&format!("slash-{impl_name}"));
+            let base = t.display().to_string();
+            fs::write(
+                t.join("config.json"),
+                format!(
+                    "{{\"HOME_DIR\":\"{}\",\"pools\":[{{\"url\":\"pool.example:3333\"}}]}}\n",
+                    live.replace("{t}", &base)
+                ),
+            )
+            .expect("config");
+            let config = format!(
+                "{{\"HOME_DIR\":\"{}\",\"pools\":[{{\"url\":\"pool.example:3333\"}}]}}\n",
+                backup.replace("{t}", &base)
+            );
+            let archive = pack(&t, &plain(&config), &[]);
+            let arg = archive.display().to_string();
+            let out = run(&t, impl_name, &tmp, &["restore", "-y", &arg], "");
+            assert_eq!(out.status.code(), Some(0), "{label} {impl_name}: {out:?}");
+            seen.push(normalised(&out, &t));
+        }
+        assert_eq!(seen[0], seen[1], "{label}");
+        assert_eq!(
+            seen[0].1.contains("is not kept"),
+            warns,
+            "{label}: {:?}",
+            seen[0]
+        );
+    }
+}

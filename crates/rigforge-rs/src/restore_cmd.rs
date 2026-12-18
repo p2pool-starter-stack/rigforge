@@ -33,20 +33,36 @@ fn warn(env: &Env<'_>, msg: &[u8]) {
         .write_all(&line(env, "WARN", "\\033[1;33m", msg));
 }
 
-fn script_path(env: &Env<'_>) -> OsString {
-    std::env::var_os("RIGFORGE_SCRIPT")
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| Path::new(env.home).join("rigforge.sh").into_os_string())
+fn script_path() -> Option<OsString> {
+    std::env::var_os("RIGFORGE_SCRIPT").filter(|s| !s.is_empty())
 }
 
-fn bash_function(env: &Env<'_>, stage: &Path, name: &str, args: &[&Path], quiet: bool) -> u8 {
+fn read_capped(path: &Path) -> Option<Vec<u8>> {
+    let mut data = Vec::new();
+    let file = fs::File::open(path).ok()?;
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(file, CONFIG_BYTES as u64 + 1),
+        &mut data,
+    )
+    .ok()?;
+    Some(data)
+}
+
+fn bash_function(
+    env: &Env<'_>,
+    script: &OsString,
+    stage: &Path,
+    name: &str,
+    args: &[&Path],
+    quiet: bool,
+) -> u8 {
     let mut cmd = Command::new("bash");
     cmd.arg("-c")
         .arg(BASH_CALL)
         .arg(OsString::from_vec(env.argv0.to_vec()))
         .arg(name)
         .args(args)
-        .env("RIGFORGE_SCRIPT", script_path(env))
+        .env("RIGFORGE_SCRIPT", script)
         .env_remove("RIGFORGE_STAGE");
     if !quiet {
         cmd.env("RIGFORGE_STAGE", stage);
@@ -95,7 +111,7 @@ fn has_unsafe_member(dir: &Path) -> bool {
 
 fn root_of(raw: &[u8], state: &str) -> Vec<u8> {
     let raw = String::from_utf8_lossy(raw);
-    worker_root_for_home(raw.strip_suffix('/').unwrap_or(&raw), state)
+    worker_root_for_home(&raw, state)
         .unwrap_or_default()
         .into_bytes()
 }
@@ -206,13 +222,7 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
 
     let state = String::from_utf8_lossy(env.state.as_bytes()).into_owned();
     let current_path = Path::new(env.state).join("config.json");
-    let mut current = Vec::new();
-    if let Ok(file) = fs::File::open(&current_path) {
-        let _ = std::io::Read::read_to_end(
-            &mut std::io::Read::take(file, CONFIG_BYTES as u64 + 1),
-            &mut current,
-        );
-    }
+    let current = read_capped(&current_path).unwrap_or_default();
     if over_limit(&current) {
         return fail(
             env,
@@ -240,7 +250,7 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
                 .as_bytes(),
         )
     };
-    let Ok(backup_config) = fs::read(&staged) else {
+    let Ok(backup_config) = read_capped(&staged).ok_or(()) else {
         return unreadable();
     };
     let old = keep_chars(&old_home(&backup_config, mode), b"._/-");
@@ -253,7 +263,21 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     if fs::set_permissions(&staged, std::os::unix::fs::PermissionsExt::from_mode(0o600)).is_err() {
         return fail(env, b"Could not secure the staged config.json.");
     }
-    if bash_function(env, &stage.0, "_restore_validate", &[&staged], true) != 0 {
+    let Some(script) = script_path() else {
+        return fail(
+            env,
+            b"RIGFORGE_SCRIPT is not set; run restore through rigforge.sh.",
+        );
+    };
+    if bash_function(
+        env,
+        &script,
+        &stage.0,
+        "_restore_validate",
+        &[&staged],
+        true,
+    ) != 0
+    {
         return fail(
             env,
             "Backup's config.json failed validation \u{2014} existing config left untouched."
@@ -276,7 +300,7 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
             ]),
         );
     }
-    let manifest = fs::read(stage.0.join("rigforge-backup.json")).unwrap_or_default();
+    let manifest = read_capped(&stage.0.join("rigforge-backup.json")).unwrap_or_default();
     let source = keep_chars(&field_or_empty(&manifest, "source_host", mode), b"._:-");
     if !source.is_empty() {
         info(env, &joined(&[b"Backup was made on host: ", &source]));
@@ -285,6 +309,7 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     let wr_path = PathBuf::from(&wr);
     let code = bash_function(
         env,
+        &script,
         &stage.0,
         "_restore_commit",
         &[&stage.0, &wr_path],

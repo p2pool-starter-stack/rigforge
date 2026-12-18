@@ -15,7 +15,6 @@ const VERSION_FILE_CAP: u64 = 65536;
 
 pub struct Env<'a> {
     pub argv0: &'a [u8],
-    pub home: &'a OsStr,
     pub lib: &'a OsStr,
     pub state: &'a OsStr,
     pub color: bool,

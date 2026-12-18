@@ -41,7 +41,6 @@ fn main() -> ExitCode {
         let no_color = std::env::var_os("NO_COLOR");
         let env = backup_cmd::Env {
             argv0: argv0.as_bytes(),
-            home: &home,
             lib: &lib,
             state: &state,
             color: verbs::use_color(
