@@ -239,6 +239,7 @@ section	unit: control writable-keys drift guard — bash vs python (#236)	run.sh
 section	black-box: the control server (#236)	run.sh	black-box: the control server (#236)	75	-
 chained	tests/test-control-revocation.sh	run.sh	black-box: the control server (#236)	-	1
 chained	tests/test-control-spool-cap.py	run.sh	black-box: the control server (#236)	-	-
+chained	tests/test-control-input.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-restart.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-update-scope.py	run.sh	black-box: the control server (#236)	-	-
 section	unit: e2e-real perf record gate (#214/#267)	run.sh	unit: e2e-real perf record gate (#214/#267)	14	-
@@ -288,9 +289,11 @@ make	tests/test-fetch-native.sh	Makefile	test-suite	-	25
 make	tests/test-env-override-gate.sh	Makefile	test-suite	-	14
 make	tests/test-server-deadline.py	Makefile	test-suite	-	13
 make	tests/test-build-deb.sh	Makefile	test-suite	-	36
+make	tests/test-apt-retry.sh	Makefile	test-suite	-	6
 make	tests/test-verify-channel.sh	Makefile	test-suite	-	12
 make	tests/test-suite-inventory.sh	Makefile	test-suite	-	38
 make	tests/test-suite-inventory-generate.sh	Makefile	test-suite	-	7
 make	tests/test-suite-profile.sh	Makefile	test-suite	-	10
 make	tests/test-suite-manifest.sh	Makefile	test-suite	-	40
+make	tests/test-proof-manifest.sh	Makefile	test-suite	-	22
 make	tests/test-suite-parallel.sh	Makefile	test-suite	-	42

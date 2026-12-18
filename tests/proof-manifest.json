@@ -1,0 +1,1853 @@
+{
+  "bench_tiers": {
+    "tier4-e2e": {
+      "all_phases": [
+        "connect",
+        "worker-api",
+        "api-impact",
+        "network",
+        "stratum-auth",
+        "dashboard",
+        "dev-fee",
+        "control",
+        "access-tokens"
+      ],
+      "phases": [
+        "access-tokens",
+        "api-impact",
+        "config-ownership",
+        "connect",
+        "control",
+        "control-replay-pools",
+        "control-replay-thermal",
+        "dashboard",
+        "dev-fee",
+        "network",
+        "network-sequence",
+        "selftest",
+        "shared-host",
+        "stratum-auth",
+        "thread-profile",
+        "worker-api"
+      ],
+      "platforms": [
+        "real-rig"
+      ],
+      "runner": "tests/e2e-pithead.sh"
+    }
+  },
+  "ci_jobs": {
+    "apt-feed.yml": {
+      "jobs": {
+        "publish": {
+          "commands": [
+            "bash scripts/build-apt.sh feed apt-feed \"release/$deb\"",
+            "bash scripts/build-apt.sh verify apt-feed \"$RUNNER_TEMP/pinned/rigforge.asc\" \"$pinned\"",
+            "bash scripts/build-apt.sh verify \"$dir\" \\"
+          ],
+          "digest": "9ca77943c7a05c8c593ef5e52ab681cfe8216a2a05fd6ea8d09d070f01178afe",
+          "files": [
+            "scripts/build-apt.sh"
+          ],
+          "make_targets": [],
+          "name": "Sign and publish the APT feed",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=(github.event_name == 'workflow_dispatch' || (!github.event.release.draft && !github.event.release.prerelease)) && vars.APT_SIGNING_FINGERPRINT != '' && (github.event_name != 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch)",
+            "if=always()",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d",
+            "uses=actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",
+            "uses=actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9"
+          ],
+          "variants": []
+        },
+        "verify": {
+          "commands": [],
+          "digest": "f7ee81affd72454c6acbcad8d2a72392b493ce8913e9ed9c25c503aa528da1ec",
+          "files": [],
+          "make_targets": [],
+          "name": "Verify the published feed",
+          "platforms": [],
+          "settings": [
+            "if=needs.publish.result == 'success'",
+            "uses=./.github/workflows/verify-channel.yml"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: Publish APT feed",
+        "on:",
+        "  release:",
+        "    types: [published]",
+        "  workflow_dispatch:",
+        "    inputs:",
+        "      tag:",
+        "        description: Published stable release tag to sign and (re)deploy (rollback aid)",
+        "        required: true",
+        "permissions:",
+        "  contents: read",
+        "concurrency:",
+        "  group: apt-feed",
+        "  cancel-in-progress: false",
+        "env:",
+        "  RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}",
+        "  PAGES_URL: https://p2pool-starter-stack.github.io/rigforge"
+      ]
+    },
+    "ci.yml": {
+      "jobs": {
+        "apt-channel": {
+          "commands": [
+            "bash scripts/verify-apt-channel.sh selftest",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "977cd0e858a40ea28e4d085c07d7024aacb4f76a221834a9a5ebaca7f9a74df1",
+          "files": [
+            "scripts/ci-categorize.sh",
+            "scripts/verify-apt-channel.sh"
+          ],
+          "make_targets": [],
+          "name": "APT channel lifecycle (local file:// feed)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "if=github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "apt-feed": {
+          "commands": [
+            "sudo bash tests/test-apt-feed.sh",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "09dfecbb8623973ce5c57a056f3240f603160c977bdb16d1d0d5d958c3c3a306",
+          "files": [
+            "scripts/ci-categorize.sh",
+            "tests/test-apt-feed.sh"
+          ],
+          "make_targets": [],
+          "name": "APT feed (sign, verify, tamper)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "if=github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "coverage": {
+          "commands": [
+            "make coverage",
+            "python3 -m venv \"$RUNNER_TEMP/ci-python-tools\"",
+            "diff-cover coverage/cobertura.xml --compare-branch=\"origin/$BASE_REF\" --fail-under=\"${PATCH_COVERAGE_MIN}\"",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "91e5b531f8a67611d9e5d3784f89d18a0b0826e28199f31e4242c09d19545648",
+          "files": [
+            "scripts/ci-categorize.sh",
+            "tests/coverage.sh"
+          ],
+          "make_targets": [
+            "coverage"
+          ],
+          "name": "Coverage (kcov + diff-cover)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "e2e": {
+          "commands": [
+            "bash tests/e2e/linux.sh deploy",
+            "bash tests/e2e/linux.sh appliance",
+            "bash tests/e2e/linux.sh isolation",
+            "bash tests/test-deb-install.sh",
+            "docker build -q -t rigforge-allowlist tests/docker",
+            "docker run --rm --privileged -v \"$PWD:/src:ro\" rigforge-allowlist bash /src/tests/test-api-allowlist-linux.sh",
+            "docker rmi rigforge-allowlist",
+            "bash scripts/require-success.sh \"deploy=$DEPLOY\" \"appliance=$APPLIANCE\" \"isolation=$ISOLATION\" \"allowlist=$ALLOWLIST\" \"deb-install=$DEB_INSTALL\"",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "2652a1c967bad8ac257eeda02e47f6b47ca53e075ee9f918a29755e6f1892962",
+          "files": [
+            "scripts/ci-categorize.sh",
+            "scripts/require-success.sh",
+            "tests/e2e/linux.sh",
+            "tests/test-deb-install.sh"
+          ],
+          "make_targets": [],
+          "name": "End-to-end (Docker)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=${{ !cancelled() && steps.setup_allowlist_image.outcome == 'success' }}",
+            "if=${{ !cancelled() }}",
+            "if=${{ always() }}",
+            "if=always()",
+            "if=always() && steps.setup_allowlist_image.outcome == 'success'",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "homebrew": {
+          "commands": [
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "0668395bb51bd38b757cb7170e725baaf5705fcff4d9650b5fcda9a1339dd643",
+          "files": [
+            "scripts/ci-categorize.sh"
+          ],
+          "make_targets": [],
+          "name": "Homebrew formula (${{ matrix.os }})",
+          "platforms": [
+            "ubuntu-24.04",
+            "macos-15"
+          ],
+          "settings": [
+            "if=always()",
+            "if=runner.os == 'Linux'",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": [
+            "os=macos-15",
+            "os=ubuntu-24.04"
+          ]
+        },
+        "lint": {
+          "commands": [
+            "shellcheck --version",
+            "make lint",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "56c1c08b1988c750c9df5f4a7853405c5f667cfc044eac8d2909df105b992f57",
+          "files": [
+            "scripts/ci-categorize.sh",
+            "scripts/lint-env-docs.sh",
+            "scripts/lint-file-budget.sh",
+            "scripts/lint-topology-classes.sh"
+          ],
+          "make_targets": [
+            "lint"
+          ],
+          "name": "Lint (shellcheck + shfmt)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "lint-md": {
+          "commands": [
+            "make lint-md",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "b74880e48d848685b13214f2cca10e582cc06024ba1aa0fec0b369f94899a472",
+          "files": [
+            "scripts/ci-categorize.sh"
+          ],
+          "make_targets": [
+            "lint-md"
+          ],
+          "name": "Lint (markdownlint)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+          ],
+          "variants": []
+        },
+        "lint-yaml": {
+          "commands": [
+            "python3 -m venv \"$RUNNER_TEMP/ci-python-tools\"",
+            "make lint-yaml",
+            "actionlint --version",
+            "make lint-actions",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "de292e790bacd221e3dc76c135485ceba866f58c868c4755bda4e317e45e4a01",
+          "files": [
+            "scripts/ci-categorize.sh"
+          ],
+          "make_targets": [
+            "lint-actions",
+            "lint-yaml"
+          ],
+          "name": "Lint (yamllint)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "stock-home": {
+          "commands": [
+            "timeout 1800 bash tests/test-stock-home.sh \"$TEST_REVISION\" \"$TEST_EXPECTATION\"",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "cf478b6cb2496088833da44c265a49c484397de5e9b4d33b65661b7c4d3299c1",
+          "files": [
+            "scripts/ci-categorize.sh",
+            "tests/test-stock-home.sh"
+          ],
+          "make_targets": [],
+          "name": "Stock home setup (${{ matrix.label }})",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": [
+            "expect=broken",
+            "expect=working",
+            "label=current",
+            "label=historical",
+            "revision=HEAD",
+            "revision=b2d4c3d9ca1da74d0e6d5ccce772d401acc8be03"
+          ]
+        },
+        "test": {
+          "commands": [
+            "make test-suite",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "636fe0a42f568f2cd527e1f36ccaf0dc8a9fc08e87f5d2820f3fd502e56dee5e",
+          "files": [
+            "scripts/ci-categorize.sh",
+            "tests/manifest-selftest.sh",
+            "tests/run.sh",
+            "tests/suite-profile.py",
+            "tests/test-access-token-readiness.sh",
+            "tests/test-api-allowlist-probe.sh",
+            "tests/test-apt-retry.sh",
+            "tests/test-build-deb.sh",
+            "tests/test-codeql-workflow.sh",
+            "tests/test-contract-credentials.sh",
+            "tests/test-control-readiness.py",
+            "tests/test-coverage-cache.sh",
+            "tests/test-dependabot-coverage.sh",
+            "tests/test-docs-clone-pin.sh",
+            "tests/test-docs-replay.py",
+            "tests/test-doctor-json.sh",
+            "tests/test-e2e-docs-guest.sh",
+            "tests/test-e2e-gate.sh",
+            "tests/test-env-override-gate.sh",
+            "tests/test-fetch-native.sh",
+            "tests/test-file-security-issue.sh",
+            "tests/test-homebrew-formula.sh",
+            "tests/test-impl-dispatch.sh",
+            "tests/test-osv-file-issue.sh",
+            "tests/test-package-upgrade.sh",
+            "tests/test-proof-manifest.sh",
+            "tests/test-release-bundle.sh",
+            "tests/test-revision-key.sh",
+            "tests/test-security-backlog-expiry.sh",
+            "tests/test-serve-poll.py",
+            "tests/test-server-deadline.py",
+            "tests/test-staged-rebuild.sh",
+            "tests/test-state-lib.sh",
+            "tests/test-stock-home-report.sh",
+            "tests/test-suite-inventory-generate.sh",
+            "tests/test-suite-inventory.sh",
+            "tests/test-suite-manifest.sh",
+            "tests/test-suite-parallel.sh",
+            "tests/test-suite-profile.sh",
+            "tests/test-tool-pin-watch.sh",
+            "tests/test-verify-channel.sh",
+            "tests/test-worker-proof.py",
+            "tests/test-worker-proof.sh",
+            "tests/test-workflow-contract.sh",
+            "tests/test-xmrig-bump.sh"
+          ],
+          "make_targets": [
+            "test-suite"
+          ],
+          "name": "Test suite",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "RIGFORGE_IMPL=bash",
+            "if=always()",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: CI",
+        "on:",
+        "  push:",
+        "    branches: [main, develop] # develop is the integration branch; main is the release branch",
+        "  pull_request:",
+        "  workflow_dispatch: # dispatched onto bot branches (xmrig-bump #225) whose token-created PRs can't self-trigger",
+        "permissions:",
+        "  contents: read"
+      ]
+    },
+    "codeql.yml": {
+      "jobs": {
+        "analyze": {
+          "commands": [],
+          "digest": "178918af8db3225f4f53b5963a52d62c3a4953c6eecc8c3ff611612152aac376",
+          "files": [],
+          "make_targets": [],
+          "name": "Analyze (${{ matrix.language }})",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3",
+            "uses=github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3"
+          ],
+          "variants": [
+            "language=actions",
+            "language=python"
+          ]
+        }
+      },
+      "triggers": [
+        "name: CodeQL",
+        "on:",
+        "  push:",
+        "    branches: [main, develop]",
+        "  pull_request:",
+        "  schedule:",
+        "    - cron: \"0 7 * * 2\"",
+        "permissions:",
+        "  contents: read"
+      ]
+    },
+    "homebrew-formula.yml": {
+      "jobs": {
+        "bump": {
+          "commands": [
+            "bash scripts/build-homebrew-formula.sh \"$RELEASE_TAG\" release/SHA256SUMS formula.rb \"release/rigforge-$RELEASE_TAG.tar.gz\""
+          ],
+          "digest": "45416580d02ac32eebb793ec4159cfef3d731560aff86d9ca0a7fd6f9a8686fe",
+          "files": [
+            "scripts/build-homebrew-formula.sh"
+          ],
+          "make_targets": [],
+          "name": "Open the formula bump PR",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=${{ !github.event.release.draft && !github.event.release.prerelease && vars.FORMULA_BOT_APP_ID != '' }}",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: Bump Homebrew formula",
+        "on:",
+        "  release:",
+        "    types: [published]",
+        "permissions:",
+        "  contents: read",
+        "concurrency:",
+        "  group: homebrew-formula",
+        "  cancel-in-progress: false"
+      ]
+    },
+    "links.yml": {
+      "jobs": {
+        "lychee": {
+          "commands": [
+            "make lint-links"
+          ],
+          "digest": "e981c9ca78a55516aa8ed6fbab1c194b144317f08b7c005c8278f1a0f4ce6aa2",
+          "files": [],
+          "make_targets": [
+            "lint-links"
+          ],
+          "name": "Link check (lychee)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: Links",
+        "on:",
+        "  schedule:",
+        "    - cron: \"0 6 * * 1\" # Mondays 06:00 UTC",
+        "  workflow_dispatch:",
+        "permissions:",
+        "  contents: read"
+      ]
+    },
+    "osv-scan.yml": {
+      "jobs": {
+        "file": {
+          "commands": [
+            "bash scripts/osv-file-issue.sh \"$(cat \"$d/ref.txt\")\" \"$d/result.json\" \"$(cat \"$d/sha.txt\")\" \"$run_url\" || failed=1"
+          ],
+          "digest": "fec81d921bf6ac4c54d29ec6ebadd08d0d4f0aae81cc087403f30f0e190a1e06",
+          "files": [
+            "scripts/osv-file-issue.sh"
+          ],
+          "make_targets": [],
+          "name": "File issues",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=${{ !cancelled() && needs.refs.result == 'success' }}",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+          ],
+          "variants": []
+        },
+        "refs": {
+          "commands": [],
+          "digest": "4c8f4d5366f87370979effc724b6ec877ae1a6f6f109607683ca2d2348d95318",
+          "files": [],
+          "make_targets": [],
+          "name": "Pick refs",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [],
+          "variants": []
+        },
+        "scan": {
+          "commands": [],
+          "digest": "c56e17c1578566d57f1cafa024a3c537f5088ab5124327f265b32a88d2ecc29c",
+          "files": [],
+          "make_targets": [],
+          "name": "Scan ${{ matrix.ref }}",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: OSV dependency sweep",
+        "on:",
+        "  schedule:",
+        "    - cron: \"0 5 * * *\"",
+        "  workflow_dispatch:",
+        "    inputs:",
+        "      floor:",
+        "        description: \"Lowest CVSS score that files an issue (default 7.0)\"",
+        "        default: \"7.0\"",
+        "permissions: {}"
+      ]
+    },
+    "release-latest.yml": {
+      "jobs": {
+        "verify-latest": {
+          "commands": [],
+          "digest": "a5e32505b2cd34b185c34a8794cdb853bce46c63b84bfb12cbd8ee416d970508",
+          "files": [],
+          "make_targets": [],
+          "name": "Verify published release is latest",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=${{ !github.event.release.prerelease }}"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: Release latest marker",
+        "on:",
+        "  release:",
+        "    types: [published]",
+        "permissions:",
+        "  contents: read"
+      ]
+    },
+    "release.yml": {
+      "jobs": {
+        "build-aarch64": {
+          "commands": [
+            "make rust-musl MUSL_TARGET=aarch64-unknown-linux-musl",
+            "make rust-version MUSL_TARGET=aarch64-unknown-linux-musl"
+          ],
+          "digest": "769945201335af8061d09ea4fc320742a57b731f7bca34c78f43bbec720648ff",
+          "files": [],
+          "make_targets": [
+            "rust-musl",
+            "rust-version"
+          ],
+          "name": "Build the aarch64 release binary (best effort)",
+          "platforms": [
+            "ubuntu-24.04-arm"
+          ],
+          "settings": [
+            "continue-on-error=true",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+          ],
+          "variants": []
+        },
+        "build-x86_64": {
+          "commands": [
+            "make rust-musl",
+            "make rust-version"
+          ],
+          "digest": "16687c785b94c49a1c178552aef880ff249a05f0ef5bf1a1c232113e266301ee",
+          "files": [],
+          "make_targets": [
+            "rust-musl",
+            "rust-version"
+          ],
+          "name": "Build the x86_64 release binary",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+          ],
+          "variants": []
+        },
+        "release": {
+          "commands": [
+            "bash scripts/build-release-bundle.sh \"$TAG\" relbin/rigforge-\"$TAG\"-*-unknown-linux-musl",
+            "bash scripts/build-homebrew-formula.sh \"$TAG\" SHA256SUMS rigforge.rb \"rigforge-$TAG.tar.gz\"",
+            "bash scripts/verify-apt-channel.sh local \"rigforge_${TAG#v}_all.deb\" ${prev:+\"$prev\"}",
+            "bash scripts/verify-brew-channel.sh local \"$TAG\" SHA256SUMS \"rigforge-$TAG.tar.gz\""
+          ],
+          "digest": "31ac546f896844e49e075bb2c184da19e404e5fcd1bccac45441b72290671b96",
+          "files": [
+            "scripts/build-deb.sh",
+            "scripts/build-homebrew-formula.sh",
+            "scripts/build-release-bundle.sh",
+            "scripts/verify-apt-channel.sh",
+            "scripts/verify-brew-channel.sh"
+          ],
+          "make_targets": [],
+          "name": "Build & publish release",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=${{ !cancelled() && needs.build-x86_64.result == 'success' }}",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: Release",
+        "on:",
+        "  push:",
+        "    tags:",
+        "      - \"v*\"",
+        "permissions:",
+        "  contents: read"
+      ]
+    },
+    "rust.yml": {
+      "jobs": {
+        "clippy": {
+          "commands": [
+            "make rust-clippy"
+          ],
+          "digest": "d2a296bbebd71a177e61123d4a6c2488228316d02ccdd25414089b2b339b7165",
+          "files": [],
+          "make_targets": [
+            "rust-clippy"
+          ],
+          "name": "Rust clippy",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "deny": {
+          "commands": [
+            "cargo-deny --version",
+            "make rust-deny"
+          ],
+          "digest": "ffc9323b9d13f9237bf5e80054496049d7f14b8b2644f69ab8e8a46a248c1302",
+          "files": [],
+          "make_targets": [
+            "rust-deny"
+          ],
+          "name": "Rust deny",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "fmt": {
+          "commands": [
+            "make rust-fmt"
+          ],
+          "digest": "18a227ff281b7a3ebcc9545c1ef3b3eb60790d4c771ab2a0fcdb70bfde958ef3",
+          "files": [],
+          "make_targets": [
+            "rust-fmt"
+          ],
+          "name": "Rust fmt",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "goldens": {
+          "commands": [
+            "make rust-goldens"
+          ],
+          "digest": "d5ea45b837d7aa717b00a82b75708032c87d14d9cc079effc873c4518e19a5b5",
+          "files": [
+            "scripts/make-goldens.sh"
+          ],
+          "make_targets": [
+            "rust-goldens"
+          ],
+          "name": "Rust goldens (jq 1.7.1)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "isolation": {
+          "commands": [
+            "make rust-musl",
+            "bash tests/e2e/linux.sh isolation"
+          ],
+          "digest": "8036b5c7faf3820e55eabdfdda0382bc7bb211d8dbb314372cdffcf385d75e72",
+          "files": [
+            "tests/e2e/linux.sh"
+          ],
+          "make_targets": [
+            "rust-musl"
+          ],
+          "name": "Isolation e2e in rust mode",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "jq-versions": {
+          "commands": [
+            "cargo test --locked -p rigforge-core --test jq_live --test jq_live_docs -- --nocapture"
+          ],
+          "digest": "9ae68a1d37a682dd35435f388dedd2fd0566d35d7d6c3068ac99744177238f9e",
+          "files": [],
+          "make_targets": [],
+          "name": "Rust jq 1.6 and 1.8 live tests",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "msrv": {
+          "commands": [
+            "make rust-msrv"
+          ],
+          "digest": "0b33b34485079afd1339d977f6297f2619fbfab3767e41eda0f47b52b8704fa2",
+          "files": [],
+          "make_targets": [
+            "rust-msrv"
+          ],
+          "name": "Rust MSRV",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "musl": {
+          "commands": [
+            "make rust-musl",
+            "make rust-version"
+          ],
+          "digest": "46937aec4a9edb9aedc87f5ed234e101e2a1ff3fd84010b7debe19afb3226a30",
+          "files": [],
+          "make_targets": [
+            "rust-musl",
+            "rust-version"
+          ],
+          "name": "Rust musl x86_64 static build",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "musl-aarch64": {
+          "commands": [
+            "make rust-musl MUSL_TARGET=aarch64-unknown-linux-musl",
+            "make rust-version MUSL_TARGET=aarch64-unknown-linux-musl"
+          ],
+          "digest": "be2fe9432cd5b6c2984e609dd5da02b6c72a1b600c0ccf1368b27a5780a3781d",
+          "files": [],
+          "make_targets": [
+            "rust-musl",
+            "rust-version"
+          ],
+          "name": "Rust musl aarch64 (best effort)",
+          "platforms": [
+            "ubuntu-24.04-arm"
+          ],
+          "settings": [
+            "continue-on-error=true",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "suite": {
+          "commands": [
+            "cargo build --release --locked -p rigforge-rs",
+            "make test-suite"
+          ],
+          "digest": "ad51ea102d74fc1d668d309584f954aa780f8fa01709269fe1b705230f49bd7c",
+          "files": [
+            "tests/manifest-selftest.sh",
+            "tests/run.sh",
+            "tests/suite-profile.py",
+            "tests/test-access-token-readiness.sh",
+            "tests/test-api-allowlist-probe.sh",
+            "tests/test-apt-retry.sh",
+            "tests/test-build-deb.sh",
+            "tests/test-codeql-workflow.sh",
+            "tests/test-contract-credentials.sh",
+            "tests/test-control-readiness.py",
+            "tests/test-coverage-cache.sh",
+            "tests/test-dependabot-coverage.sh",
+            "tests/test-docs-clone-pin.sh",
+            "tests/test-docs-replay.py",
+            "tests/test-doctor-json.sh",
+            "tests/test-e2e-docs-guest.sh",
+            "tests/test-e2e-gate.sh",
+            "tests/test-env-override-gate.sh",
+            "tests/test-fetch-native.sh",
+            "tests/test-file-security-issue.sh",
+            "tests/test-homebrew-formula.sh",
+            "tests/test-impl-dispatch.sh",
+            "tests/test-osv-file-issue.sh",
+            "tests/test-package-upgrade.sh",
+            "tests/test-proof-manifest.sh",
+            "tests/test-release-bundle.sh",
+            "tests/test-revision-key.sh",
+            "tests/test-security-backlog-expiry.sh",
+            "tests/test-serve-poll.py",
+            "tests/test-server-deadline.py",
+            "tests/test-staged-rebuild.sh",
+            "tests/test-state-lib.sh",
+            "tests/test-stock-home-report.sh",
+            "tests/test-suite-inventory-generate.sh",
+            "tests/test-suite-inventory.sh",
+            "tests/test-suite-manifest.sh",
+            "tests/test-suite-parallel.sh",
+            "tests/test-suite-profile.sh",
+            "tests/test-tool-pin-watch.sh",
+            "tests/test-verify-channel.sh",
+            "tests/test-worker-proof.py",
+            "tests/test-worker-proof.sh",
+            "tests/test-workflow-contract.sh",
+            "tests/test-xmrig-bump.sh"
+          ],
+          "make_targets": [
+            "test-suite"
+          ],
+          "name": "Test suite in rust mode",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "RIGFORGE_IMPL=rust",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "test": {
+          "commands": [
+            "make rust-test"
+          ],
+          "digest": "f5815beec5464f35fe0876483bc3673bde69f3107e5d9943f321a54bc74b3c30",
+          "files": [],
+          "make_targets": [
+            "rust-test"
+          ],
+          "name": "Rust test",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: Rust",
+        "on:",
+        "  push:",
+        "    branches: [main, develop]",
+        "  pull_request:",
+        "  workflow_dispatch:",
+        "permissions:",
+        "  contents: read"
+      ]
+    },
+    "security.yml": {
+      "jobs": {
+        "backlog-expiry": {
+          "commands": [
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "e5de95c95a1c488f63594aacddf38cb0a9fa96b12a7cb7f905fe4eb0ca30f659",
+          "files": [
+            "scripts/ci-categorize.sh",
+            "scripts/security-backlog-expiry.sh"
+          ],
+          "make_targets": [],
+          "name": "Security backlog expiry",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "if=github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'develop-v'))",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "dependency-review": {
+          "commands": [
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "c270a6d1da1e11dbfe13a41d2712e6ff3311b9e0491f9299cba95a43a3a298f2",
+          "files": [
+            "scripts/ci-categorize.sh"
+          ],
+          "make_targets": [],
+          "name": "Dependency review",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "if=github.event_name == 'pull_request'",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec"
+          ],
+          "variants": []
+        },
+        "gitleaks": {
+          "commands": [
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "d2bceafb785edb6e5869ee761c9fe43b1835827f70429f7091eaf3c9d0a5dae0",
+          "files": [
+            "scripts/ci-categorize.sh"
+          ],
+          "make_targets": [],
+          "name": "Secret scan (gitleaks)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "if=github.event_name != 'schedule'",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "zizmor": {
+          "commands": [
+            "python3 -m venv \"$RUNNER_TEMP/ci-python-tools\"",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "6f27026792e39aebe485d90f071acacca4c8156f6b944a6199610ec12145454e",
+          "files": [
+            "scripts/ci-categorize.sh"
+          ],
+          "make_targets": [],
+          "name": "Workflow audit (zizmor)",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=always()",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        },
+        "zizmor-issue": {
+          "commands": [
+            "bash scripts/file-security-issue.sh close \"$title\" \"$RUNNER_TEMP/body.md\"",
+            "bash scripts/file-security-issue.sh open \"$title\" \"$RUNNER_TEMP/body.md\" security-baseline",
+            "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
+          ],
+          "digest": "f4f7fc38cc2c372a2c473d046c03451970432ece172ba694a41c7b23615986b2",
+          "files": [
+            "scripts/ci-categorize.sh",
+            "scripts/file-security-issue.sh"
+          ],
+          "make_targets": [],
+          "name": "Workflow audit issue",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=${{ always() && (github.event_name == 'schedule' || inputs.file_issue) && (needs.zizmor.result == 'success' || needs.zizmor.result == 'failure') }}",
+            "if=always()",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: Security",
+        "on:",
+        "  push:",
+        "    branches: [main, develop] # develop is the integration branch; main is the release branch",
+        "  pull_request:",
+        "  workflow_dispatch: # dispatched onto bot branches (xmrig-bump #225) whose token-created PRs can't self-trigger",
+        "    inputs:",
+        "      file_issue:",
+        "        description: \"Also file or close the workflow-audit issue, as the scheduled run does\"",
+        "        type: boolean",
+        "        default: false",
+        "  schedule:",
+        "    - cron: \"0 7 * * 1\" # Mondays 07:00 UTC",
+        "permissions:",
+        "  contents: read"
+      ]
+    },
+    "tool-bump.yml": {
+      "jobs": {
+        "watch": {
+          "commands": [],
+          "digest": "dc1844d81a15b9470be6e92669c1ee52534c2637f206dd0b2d9bcf0c8778ed26",
+          "files": [
+            "tests/coverage.sh"
+          ],
+          "make_targets": [],
+          "name": "watch",
+          "platforms": [
+            "ubuntu-latest"
+          ],
+          "settings": [
+            "if=steps.report.outputs.rc != '0'",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: CI tool pin watch",
+        "on:",
+        "  schedule:",
+        "    - cron: \"30 6 * * 1\"",
+        "  workflow_dispatch:",
+        "permissions:",
+        "  contents: read"
+      ]
+    },
+    "verify-channel.yml": {
+      "jobs": {
+        "apt": {
+          "commands": [
+            "bash scripts/verify-apt-channel.sh real \"$TAG\" packaging/apt/fingerprint ${flag[@]+\"${flag[@]}\"}"
+          ],
+          "digest": "3c6fbe82a445b132874c08cb787479441d4018d821c8e9a6aecad5feccdd6997",
+          "files": [
+            "scripts/verify-apt-channel.sh"
+          ],
+          "make_targets": [],
+          "name": "apt ${{ matrix.route }} (${{ matrix.os }})",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=contains(needs.resolve.outputs.legs, 'apt')",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": [
+            "os=ubuntu-24.04",
+            "route=direct",
+            "route=tor"
+          ]
+        },
+        "brew-asset": {
+          "commands": [
+            "bash scripts/verify-brew-channel.sh asset \"$TAG\" ${flag[@]+\"${flag[@]}\"}"
+          ],
+          "digest": "454979e992cdf48e47f5e5ef34fc29a9b70c31632e0990a02525528da82e4443",
+          "files": [
+            "scripts/verify-brew-channel.sh"
+          ],
+          "make_targets": [],
+          "name": "brew release asset ${{ matrix.route }} (${{ matrix.os }})",
+          "platforms": [
+            "ubuntu-24.04",
+            "macos-15"
+          ],
+          "settings": [
+            "if=contains(needs.resolve.outputs.legs, 'brew-asset')",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": [
+            "os=macos-15",
+            "os=ubuntu-24.04",
+            "route=direct",
+            "route=tor"
+          ]
+        },
+        "brew-tap": {
+          "commands": [
+            "bash scripts/verify-brew-channel.sh tap \"$TAG\" ${flag[@]+\"${flag[@]}\"}"
+          ],
+          "digest": "9e3cd48bd6e2a58215a9a68e79fe5b4226bdbe23faf9d86cc66abd9e67dba329",
+          "files": [
+            "scripts/verify-brew-channel.sh"
+          ],
+          "make_targets": [],
+          "name": "brew tap ${{ matrix.route }} (${{ matrix.os }})",
+          "platforms": [
+            "ubuntu-24.04",
+            "macos-15"
+          ],
+          "settings": [
+            "if=contains(needs.resolve.outputs.legs, 'brew-tap')",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": [
+            "os=macos-15",
+            "os=ubuntu-24.04",
+            "route=direct",
+            "route=tor"
+          ]
+        },
+        "report": {
+          "commands": [],
+          "digest": "2e11dd660a824354a122ae0ed8588498ccd8eb36865cdec389019272673e5c8d",
+          "files": [],
+          "make_targets": [],
+          "name": "Report a failed verification",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=${{ always() && contains(needs.*.result, 'failure') }}",
+            "if=${{ always() }}",
+            "if=${{ needs.apt.result == 'failure' && inputs.revert }}"
+          ],
+          "variants": []
+        },
+        "resolve": {
+          "commands": [],
+          "digest": "447686a335cfa471bfb1f0f9153a96c6f1d895ebd48d5e27be8c4febc544fd31",
+          "files": [],
+          "make_targets": [],
+          "name": "Resolve the release tag",
+          "platforms": [
+            "ubuntu-24.04"
+          ],
+          "settings": [
+            "if=github.event_name != 'release' || !github.event.release.prerelease"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: Verify install channels",
+        "on:",
+        "  workflow_call:",
+        "    inputs:",
+        "      tag:",
+        "        type: string",
+        "        required: true",
+        "      scope:",
+        "        type: string",
+        "        default: apt",
+        "      revert:",
+        "        type: boolean",
+        "        default: false",
+        "  release:",
+        "    types: [published]",
+        "  push:",
+        "    branches: [main]",
+        "    paths: [Formula/rigforge.rb]",
+        "  workflow_dispatch:",
+        "    inputs:",
+        "      tag:",
+        "        description: Published stable release tag to verify on both channels",
+        "        required: true",
+        "permissions:",
+        "  contents: read",
+        "env:",
+        "  PAGES_URL: https://p2pool-starter-stack.github.io/rigforge"
+      ]
+    },
+    "xmrig-bump.yml": {
+      "jobs": {
+        "bump": {
+          "commands": [
+            "bash scripts/file-security-issue.sh open \"Security: XMRig ${TAG} release notes mention a security fix\" \"$RUNNER_TEMP/notes.md\" dependencies",
+            "make -j\"$(nproc)\" >/dev/null",
+            "bash scripts/xmrig-bump.sh prepare \"$branch\" \"$CURRENT\" \"$TAG\" \"$COMMIT\""
+          ],
+          "digest": "89c7f413ab96b14c4a2e33f73fca3081cd04ddd9a58162aaaf419453a76b64b4",
+          "files": [
+            "scripts/file-security-issue.sh",
+            "scripts/xmrig-bump.sh"
+          ],
+          "make_targets": [],
+          "name": "bump",
+          "platforms": [
+            "ubuntu-latest"
+          ],
+          "settings": [
+            "if=steps.detect.outputs.stale == 'true'",
+            "if=steps.detect.outputs.stale == 'true' || inputs.notes_tag != ''",
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+          ],
+          "variants": []
+        }
+      },
+      "triggers": [
+        "name: XMRig pin bump",
+        "on:",
+        "  schedule:",
+        "    - cron: \"0 6 * * *\"",
+        "  workflow_dispatch:",
+        "    inputs:",
+        "      notes_tag:",
+        "        description: \"Dry run: only check this upstream tag's release notes for security wording\"",
+        "        default: \"\"",
+        "permissions:",
+        "  contents: read",
+        "concurrency:",
+        "  group: xmrig-bump",
+        "  cancel-in-progress: false"
+      ]
+    }
+  },
+  "coverage": {
+    "floor_file": "tests/coverage-floor.txt",
+    "patch_minimum_percent": 90
+  },
+  "generator": "scripts/proof-manifest.py",
+  "make_targets": {
+    "coverage": {
+      "commands": [
+        "bash tests/coverage.sh"
+      ],
+      "description": "Measure product Bash coverage via kcov and enforce the committed floor (needs Docker)",
+      "files": [
+        "tests/coverage.sh"
+      ],
+      "prerequisites": []
+    },
+    "e2e-pithead": {
+      "commands": [
+        "bash tests/e2e-pithead.sh all"
+      ],
+      "description": "Release gate (worker\u2194stack): real worker vs a live Pithead stack (root; PITHEAD_URL=host:3333; see RELEASING.md)",
+      "files": [
+        "tests/e2e-pithead.sh"
+      ],
+      "prerequisites": []
+    },
+    "e2e-real": {
+      "commands": [
+        "bash tests/e2e-real.sh all"
+      ],
+      "description": "Release pre-tag gate (full): real build+tune+bench+doctor+uninstall on a rig (root; see RELEASING.md)",
+      "files": [
+        "tests/e2e-real.sh"
+      ],
+      "prerequisites": []
+    },
+    "lint": {
+      "commands": [
+        "shellcheck --severity=warning $(SHELL_FILES)",
+        "shfmt -i 4 -d $(SHELL_FILES)"
+      ],
+      "description": "shellcheck + shfmt (check) the script, utilities, and test scripts, plus the topology, file-budget and env-docs gates",
+      "files": [
+        "scripts/lint-env-docs.sh",
+        "scripts/lint-file-budget.sh",
+        "scripts/lint-topology-classes.sh"
+      ],
+      "prerequisites": [
+        "lint-topology",
+        "lint-file-budget",
+        "lint-env-docs"
+      ]
+    },
+    "smoke": {
+      "commands": [
+        "bash tests/smoke.sh"
+      ],
+      "description": "Release pre-tag gate (quick): real xmrig --bench proves the built worker hashes (manual, Linux-only)",
+      "files": [
+        "tests/smoke.sh"
+      ],
+      "prerequisites": []
+    },
+    "test": {
+      "commands": [],
+      "description": "Lint + the dependency-free suite (runs on macOS or Linux, no Docker)",
+      "files": [
+        "scripts/lint-env-docs.sh",
+        "scripts/lint-file-budget.sh",
+        "scripts/lint-topology-classes.sh",
+        "tests/manifest-selftest.sh",
+        "tests/run.sh",
+        "tests/suite-profile.py",
+        "tests/test-access-token-readiness.sh",
+        "tests/test-api-allowlist-probe.sh",
+        "tests/test-apt-retry.sh",
+        "tests/test-build-deb.sh",
+        "tests/test-codeql-workflow.sh",
+        "tests/test-contract-credentials.sh",
+        "tests/test-control-readiness.py",
+        "tests/test-coverage-cache.sh",
+        "tests/test-dependabot-coverage.sh",
+        "tests/test-docs-clone-pin.sh",
+        "tests/test-docs-replay.py",
+        "tests/test-doctor-json.sh",
+        "tests/test-e2e-docs-guest.sh",
+        "tests/test-e2e-gate.sh",
+        "tests/test-env-override-gate.sh",
+        "tests/test-fetch-native.sh",
+        "tests/test-file-security-issue.sh",
+        "tests/test-homebrew-formula.sh",
+        "tests/test-impl-dispatch.sh",
+        "tests/test-osv-file-issue.sh",
+        "tests/test-package-upgrade.sh",
+        "tests/test-proof-manifest.sh",
+        "tests/test-release-bundle.sh",
+        "tests/test-revision-key.sh",
+        "tests/test-security-backlog-expiry.sh",
+        "tests/test-serve-poll.py",
+        "tests/test-server-deadline.py",
+        "tests/test-staged-rebuild.sh",
+        "tests/test-state-lib.sh",
+        "tests/test-stock-home-report.sh",
+        "tests/test-suite-inventory-generate.sh",
+        "tests/test-suite-inventory.sh",
+        "tests/test-suite-manifest.sh",
+        "tests/test-suite-parallel.sh",
+        "tests/test-suite-profile.sh",
+        "tests/test-tool-pin-watch.sh",
+        "tests/test-verify-channel.sh",
+        "tests/test-worker-proof.py",
+        "tests/test-worker-proof.sh",
+        "tests/test-workflow-contract.sh",
+        "tests/test-xmrig-bump.sh"
+      ],
+      "prerequisites": [
+        "lint",
+        "test-suite"
+      ]
+    },
+    "test-e2e": {
+      "commands": [
+        "bash tests/e2e/linux.sh",
+        "bash tests/test-deb-install.sh"
+      ],
+      "description": "Full end-to-end run in disposable Linux containers (needs Docker)",
+      "files": [
+        "tests/e2e/linux.sh",
+        "tests/test-deb-install.sh"
+      ],
+      "prerequisites": []
+    },
+    "test-suite": {
+      "commands": [
+        "$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )bash tests/run.sh",
+        "bash tests/test-doctor-json.sh",
+        "bash tests/test-contract-credentials.sh",
+        "bash tests/test-access-token-readiness.sh",
+        "bash tests/test-docs-clone-pin.sh",
+        "bash tests/test-staged-rebuild.sh",
+        "bash tests/test-package-upgrade.sh",
+        "bash tests/test-dependabot-coverage.sh",
+        "bash tests/test-security-backlog-expiry.sh",
+        "bash tests/test-codeql-workflow.sh",
+        "bash tests/test-tool-pin-watch.sh",
+        "bash tests/test-xmrig-bump.sh",
+        "bash tests/test-osv-file-issue.sh",
+        "bash tests/test-file-security-issue.sh",
+        "bash tests/test-workflow-contract.sh",
+        "bash tests/test-stock-home-report.sh",
+        "PYTHONDONTWRITEBYTECODE=1 python3 tests/test-docs-replay.py",
+        "bash tests/test-api-allowlist-probe.sh",
+        "bash tests/test-e2e-docs-guest.sh",
+        "python3 tests/test-control-readiness.py",
+        "python3 tests/test-worker-proof.py",
+        "python3 tests/test-serve-poll.py",
+        "bash tests/test-worker-proof.sh",
+        "bash tests/test-coverage-cache.sh",
+        "bash tests/test-revision-key.sh",
+        "bash tests/test-state-lib.sh",
+        "bash tests/test-homebrew-formula.sh",
+        "bash tests/test-e2e-gate.sh",
+        "bash tests/manifest-selftest.sh",
+        "bash tests/test-release-bundle.sh",
+        "bash tests/test-impl-dispatch.sh",
+        "bash tests/test-fetch-native.sh",
+        "bash tests/test-env-override-gate.sh",
+        "python3 tests/test-server-deadline.py",
+        "bash tests/test-build-deb.sh",
+        "bash tests/test-apt-retry.sh",
+        "bash tests/test-verify-channel.sh",
+        "bash tests/test-suite-inventory.sh",
+        "bash tests/test-suite-inventory-generate.sh",
+        "bash tests/test-suite-profile.sh",
+        "bash tests/test-suite-manifest.sh",
+        "bash tests/test-proof-manifest.sh",
+        "bash tests/test-suite-parallel.sh"
+      ],
+      "description": "rigforge test suite: unit + black-box, every CPU/OS profile simulated (RIGFORGE_SUITE_PROFILE=1 prints per-section seconds to stderr)",
+      "files": [
+        "tests/manifest-selftest.sh",
+        "tests/run.sh",
+        "tests/suite-profile.py",
+        "tests/test-access-token-readiness.sh",
+        "tests/test-api-allowlist-probe.sh",
+        "tests/test-apt-retry.sh",
+        "tests/test-build-deb.sh",
+        "tests/test-codeql-workflow.sh",
+        "tests/test-contract-credentials.sh",
+        "tests/test-control-readiness.py",
+        "tests/test-coverage-cache.sh",
+        "tests/test-dependabot-coverage.sh",
+        "tests/test-docs-clone-pin.sh",
+        "tests/test-docs-replay.py",
+        "tests/test-doctor-json.sh",
+        "tests/test-e2e-docs-guest.sh",
+        "tests/test-e2e-gate.sh",
+        "tests/test-env-override-gate.sh",
+        "tests/test-fetch-native.sh",
+        "tests/test-file-security-issue.sh",
+        "tests/test-homebrew-formula.sh",
+        "tests/test-impl-dispatch.sh",
+        "tests/test-osv-file-issue.sh",
+        "tests/test-package-upgrade.sh",
+        "tests/test-proof-manifest.sh",
+        "tests/test-release-bundle.sh",
+        "tests/test-revision-key.sh",
+        "tests/test-security-backlog-expiry.sh",
+        "tests/test-serve-poll.py",
+        "tests/test-server-deadline.py",
+        "tests/test-staged-rebuild.sh",
+        "tests/test-state-lib.sh",
+        "tests/test-stock-home-report.sh",
+        "tests/test-suite-inventory-generate.sh",
+        "tests/test-suite-inventory.sh",
+        "tests/test-suite-manifest.sh",
+        "tests/test-suite-parallel.sh",
+        "tests/test-suite-profile.sh",
+        "tests/test-tool-pin-watch.sh",
+        "tests/test-verify-channel.sh",
+        "tests/test-worker-proof.py",
+        "tests/test-worker-proof.sh",
+        "tests/test-workflow-contract.sh",
+        "tests/test-xmrig-bump.sh"
+      ],
+      "prerequisites": []
+    }
+  },
+  "release_gates": {
+    "e2e-real": {
+      "all_phases": [
+        "provision",
+        "verify",
+        "upgrade",
+        "control",
+        "watchdog",
+        "perf",
+        "teardown"
+      ],
+      "phases": [
+        "control",
+        "perf",
+        "provision",
+        "teardown",
+        "upgrade",
+        "verify",
+        "watchdog"
+      ],
+      "platforms": [
+        "real-rig"
+      ],
+      "runner": "tests/e2e-real.sh"
+    },
+    "smoke": {
+      "phases": [
+        "bench"
+      ],
+      "platforms": [
+        "real-rig"
+      ],
+      "runner": "tests/smoke.sh"
+    }
+  },
+  "suite_blocks": {
+    "chained_or_sourced_suites": [
+      "tests/daemon-pools.sh",
+      "tests/docs-replay-commands.sh",
+      "tests/manifest-selftest.sh",
+      "tests/onion-proxy.sh",
+      "tests/test-access-token-readiness.sh",
+      "tests/test-api-allowlist-probe.sh",
+      "tests/test-api-firewall-path.sh",
+      "tests/test-api-refresh-liveness.sh",
+      "tests/test-api-refresh-spawns.sh",
+      "tests/test-appliance-pools.sh",
+      "tests/test-apt-retry.sh",
+      "tests/test-autotune-noise.sh",
+      "tests/test-benchmark-support.sh",
+      "tests/test-benchmark-verification.sh",
+      "tests/test-build-deb.sh",
+      "tests/test-codeql-workflow.sh",
+      "tests/test-config-apply-state.sh",
+      "tests/test-config-atomic.sh",
+      "tests/test-config-mode-token-scope.sh",
+      "tests/test-config-ownership.sh",
+      "tests/test-config-write-safety.sh",
+      "tests/test-contract-credentials.sh",
+      "tests/test-control-firewall.sh",
+      "tests/test-control-hardening.sh",
+      "tests/test-control-input.py",
+      "tests/test-control-readiness.py",
+      "tests/test-control-restart.py",
+      "tests/test-control-restart.sh",
+      "tests/test-control-revocation.sh",
+      "tests/test-control-spool-cap.py",
+      "tests/test-control-status-write.sh",
+      "tests/test-control-update-scope.py",
+      "tests/test-control-upgrade.sh",
+      "tests/test-coverage-cache.sh",
+      "tests/test-dependabot-coverage.sh",
+      "tests/test-docs-clone-pin.sh",
+      "tests/test-docs-replay.py",
+      "tests/test-doctor-json.sh",
+      "tests/test-donation-tor.sh",
+      "tests/test-donation.sh",
+      "tests/test-e2e-apt-prereqs.sh",
+      "tests/test-e2e-docs-guest.sh",
+      "tests/test-e2e-gate-fail-closed.sh",
+      "tests/test-e2e-gate.sh",
+      "tests/test-e2e-hammer.sh",
+      "tests/test-e2e-selftest.sh",
+      "tests/test-env-override-gate.sh",
+      "tests/test-feed-identity.sh",
+      "tests/test-fetch-native.sh",
+      "tests/test-fetch-proxy.sh",
+      "tests/test-file-security-issue.sh",
+      "tests/test-grub-edit.sh",
+      "tests/test-homebrew-formula.sh",
+      "tests/test-host-port-message.sh",
+      "tests/test-hugepages-ceiling.sh",
+      "tests/test-impl-dispatch.sh",
+      "tests/test-jq-config-input.sh",
+      "tests/test-l3-units.sh",
+      "tests/test-osv-file-issue.sh",
+      "tests/test-package-mode.sh",
+      "tests/test-package-upgrade.sh",
+      "tests/test-perf-submission.sh",
+      "tests/test-pool-fields.sh",
+      "tests/test-proof-manifest.sh",
+      "tests/test-randomx-mode.sh",
+      "tests/test-release-bundle.sh",
+      "tests/test-revision-key.sh",
+      "tests/test-root-guard.sh",
+      "tests/test-root-input-hardening.sh",
+      "tests/test-security-backlog-expiry.sh",
+      "tests/test-serve-poll.py",
+      "tests/test-server-deadline.py",
+      "tests/test-shared-host-lifecycle.sh",
+      "tests/test-shared-host.sh",
+      "tests/test-sister-reconcile.sh",
+      "tests/test-staged-rebuild.sh",
+      "tests/test-state-lib.sh",
+      "tests/test-stock-home-report.sh",
+      "tests/test-stress.sh",
+      "tests/test-sudo-env-forward.sh",
+      "tests/test-suite-inventory-generate.sh",
+      "tests/test-suite-inventory.sh",
+      "tests/test-suite-liveness.sh",
+      "tests/test-suite-manifest.sh",
+      "tests/test-suite-parallel.sh",
+      "tests/test-suite-profile.sh",
+      "tests/test-thread-placement.sh",
+      "tests/test-thread-profile.py",
+      "tests/test-token-error-text.sh",
+      "tests/test-tool-pin-watch.sh",
+      "tests/test-tune-files-regular.sh",
+      "tests/test-tune-pins.sh",
+      "tests/test-uninstall-state.sh",
+      "tests/test-upgrade-throttle-security.sh",
+      "tests/test-verify-channel.sh",
+      "tests/test-watchdog-fail-safe.sh",
+      "tests/test-watchdog-shared-host-guard.sh",
+      "tests/test-watchdog-thermal-retry.sh",
+      "tests/test-worker-proof.py",
+      "tests/test-worker-proof.sh",
+      "tests/test-worker-root-owned.sh",
+      "tests/test-workflow-contract.sh",
+      "tests/test-xmrig-bump.sh",
+      "tests/test-xmrig-logging.sh",
+      "tests/test-xmrig-overlay.sh"
+    ],
+    "run_sh_sections": [
+      "(preamble)",
+      "black-box: aborted autotune restores the pre-sweep prefetch mode (#347)",
+      "black-box: aborted tune --live restores the pre-sweep overrides (#347)",
+      "black-box: an unreachable API never aborts a tune sampling read (#364)",
+      "black-box: api-server IPv6 dual-stack bind (#243)",
+      "black-box: appliance mode (pithead#797 R1)",
+      "black-box: appliance uninstall disables with --runtime too (#353)",
+      "black-box: apply / bench (#11)",
+      "black-box: apply on a deliberately stopped rig regenerates and holds (#396)",
+      "black-box: apply reconciles the autotune timer to config (#95)",
+      "black-box: apply reconciles the sister API to config (#99)",
+      "black-box: apply reconciles the writable control path to config (#236)",
+      "black-box: apply reports the miner's pool connection (#343)",
+      "black-box: autotune live trial + merge (#46)",
+      "black-box: autotune ranks by target (#95)",
+      "black-box: backup / restore round-trip",
+      "black-box: backup leaks no staging tempdir on a set -e abort (#353)",
+      "black-box: command surface (#11)",
+      "black-box: completion script + verb-list drift guard (#145)",
+      "black-box: consistency sweep \u2014 flags, prompts, templates (#149)",
+      "black-box: efficiency winner differs from perf winner (#79)",
+      "black-box: full deployment run (stubbed, native $HOST_OS path)",
+      "black-box: install_api server/timer enable/disable (#99/#164)",
+      "black-box: install_api_firewall renders + tears down the nft table (#142)",
+      "black-box: install_autotune timer enable/disable (#95 tri-state)",
+      "black-box: install_control units enable/disable (#236)",
+      "black-box: install_watchdog timer enable/disable (#139)",
+      "black-box: macOS login agent (enable/disable via launchd)",
+      "black-box: macOS process control (start/status/stop)",
+      "black-box: no ANSI escapes off-terminal (#144)",
+      "black-box: on_err names the running verb, not the stale setup default (#353)",
+      "black-box: re-run is idempotent (#5)",
+      "black-box: restore leaks no staging tempdir on a set -e abort (#353)",
+      "black-box: runtime HugePages reservation is grow-only (#328)",
+      "black-box: setup --dry-run plan + no-mutation guard (#146)",
+      "black-box: setup installs the CLI only when add_to_path is enabled (#cli)",
+      "black-box: setup sizes the reservation for the tuned threads (#65)",
+      "black-box: support-bundle collects + redacts (#147)",
+      "black-box: support-bundle leaks no staging tempdir on a set -e abort (#353)",
+      "black-box: the control server (#236)",
+      "black-box: the persistent api server (#164, the xmrig model)",
+      "black-box: tune (iterative hill-climb, multi-knob) (#54)",
+      "black-box: tune --confirm live A/B (#64)",
+      "black-box: tune --efficiency falls back without a power source (#79)",
+      "black-box: tune --history surfaces periodic auto-tune (Linux) (#hist)",
+      "black-box: tune --live (API-measured) (#54)",
+      "black-box: tune 1gb-pages knob when reserved (#54)",
+      "black-box: tune built-in RAPL power path (#81)",
+      "black-box: tune grid search (#6)",
+      "black-box: tune huge-pages-jit knob (#7)",
+      "black-box: tune median-of-N noise handling (#54)",
+      "black-box: tune min-delta gate (#54)",
+      "black-box: tune power/temp recording (#54)",
+      "black-box: tune reservation-aware threads (#65)",
+      "black-box: tune restarts the service after a mid-run bench crash (#276)",
+      "black-box: tune samples power under load, not idle (#81)",
+      "black-box: tune target follows autotune config + is announced (#tunefix)",
+      "black-box: tune thermal-throttle rejection (#62)",
+      "black-box: tune variance-aware acceptance gate (#63)",
+      "black-box: tune with no build, and an unknown tune flag",
+      "black-box: tune wrmsr knob (#66)",
+      "black-box: uninstall reverts system changes (#12)",
+      "black-box: uninstall without --yes aborts on 'n' (reverts nothing)",
+      "black-box: unreachable worker API is quiet, not an abort (#364)",
+      "black-box: upgrade / help / unknown command (#4)",
+      "black-box: upgrade / help / unknown command (#4), rebuild path",
+      "black-box: upgrade leaves a stopped miner stopped (#413)",
+      "black-box: upgrade re-tunes the new build (#95)",
+      "black-box: zero-hashrate bench iteration stays quiet (#277)",
+      "config-gen: AMD EPYC (server)",
+      "config-gen: AMD Ryzen X3D \u2014 auto, not hand-pinned (#44)",
+      "config-gen: IPv6 host / single-pool TLS / empty-token round-trip",
+      "config-gen: explicit pool user / rig label (#22)",
+      "config-gen: generic Linux (default profile)",
+      "config-gen: idempotent (same inputs -> identical output)",
+      "config-gen: macOS overrides",
+      "config-gen: miner_user disables in-process MSR writes (#140)",
+      "config-gen: multi-pool passthrough (#21, #42)",
+      "config-gen: open API by default (no ACCESS_TOKEN)",
+      "config-gen: socks5 passthrough (#400)",
+      "config-gen: threads cap clamps cpu.rx (#305)",
+      "config-gen: tls-fingerprint passthrough (#115)",
+      "contract guard: wire-shape fixtures (#351)",
+      "fixture: the lscpu stub stays silent when its reader closes early (#419)",
+      "tree hygiene: the suite writes nothing into the tracked tree (#418)",
+      "unit: CPU ISA preflight \u2014 AES-NI / AVX2 surfaced (#338)",
+      "unit: DONATION validation (new)",
+      "unit: EPYC NPS detection (#201)",
+      "unit: MSR preset table values (#66)",
+      "unit: VERSION is SemVer (#3)",
+      "unit: _api_config_json \u2014 effective writable config, secrets masked (#253)",
+      "unit: _apply_runtime preserve-run-state \u2014 the held rig stays stopped, tune's bare call does not (#396)",
+      "unit: _autotune_score efficiency needs watts, else raw H/s (#95)",
+      "unit: _cmdline_reserved_2mb (#305)",
+      "unit: _control_commit \u2014 masked pool secrets survive a pools edit (#415)",
+      "unit: _control_commit \u2014 validate, backup, merge, atomic (#236)",
+      "unit: _control_do_apply_fast \u2014 reuses install_watchdog, skips apply()/xmrig restart (#381)",
+      "unit: _control_fast_path_eligible \u2014 closed allowlist classification (#381)",
+      "unit: _grub_proposed co-resident keep-existing guard (#305)",
+      "unit: _grub_proposed passes the declared ceiling to proposed-grub (#410)",
+      "unit: _miner_deliberately_stopped \u2014 the predicate the #396 decision turns on",
+      "unit: _parse_hashrate (#11)",
+      "unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)",
+      "unit: _read_temp hwmon fallback (#208)",
+      "unit: _reown_worker hands config+log back to the miner user (#140)",
+      "unit: _reown_worker reconciles file ownership (#audit)",
+      "unit: _script_dir resolves through symlinks (#cli)",
+      "unit: _sed_escape_replacement protects the GRUB rewrites (#134)",
+      "unit: _thread_candidates is SMT-aware (#4)",
+      "unit: _wait_miner_live (#95)",
+      "unit: _worker_root_from_config validates HOME_DIR",
+      "unit: api-refresh produces the response files (#99/#164)",
+      "unit: append_once idempotency",
+      "unit: apply re-renders the installed unit to the configured miner_user (#140)",
+      "unit: apply reports the autotune target (#95)",
+      "unit: apply() and _control_do_apply propagate a watchdog render failure (#395)",
+      "unit: apt cpupower package probe \u2014 Debian / neither exists (#327)",
+      "unit: check_prerequisites installs jq per package manager",
+      "unit: compile_xmrig honours XMRIG_REBUILD (#4)",
+      "unit: compile_xmrig pinned-commit verification (#18)",
+      "unit: compute_build_jobs caps -j by RAM (#9)",
+      "unit: config field sanitization",
+      "unit: config.minimal.json (starter)",
+      "unit: config.reference.json (#23)",
+      "unit: config_meta \u2014 revision + last-change provenance (#254)",
+      "unit: control writable-keys drift guard \u2014 bash vs python (#236)",
+      "unit: control_apply + REAL _control_do_apply_fast \u2014 run-state criterion, not is-active alone (#381 security review)",
+      "unit: control_apply FULL path \u2014 a deliberately stopped rig is not rolled back (#396)",
+      "unit: control_apply orchestration + rollback (#236)",
+      "unit: doctor BIOS/firmware advisory (#78)",
+      "unit: doctor MSR mod verification (#66)",
+      "unit: doctor MSR unverifiable \u2014 guard-input failures named (#367)",
+      "unit: doctor checks http.restricted in the live config (#135)",
+      "unit: doctor control receiver health (#278)",
+      "unit: doctor exposure posture advisory (#sec)",
+      "unit: doctor hashrate-capping hardware (#67)",
+      "unit: doctor health checks (#45)",
+      "unit: doctor kernel-lockdown detection (#333)",
+      "unit: doctor miner_user + root-side MSR preset (#140)",
+      "unit: doctor pool connection (#343)",
+      "unit: doctor service-inactive branch (#audit)",
+      "unit: doctor's sister-feed check follows control's api implication (#507)",
+      "unit: e2e-pithead dashboard leg \u2014 hardened curl + no vacuous offline pass (#390/#466)",
+      "unit: e2e-real git calls survive a nested sudo (#401)",
+      "unit: e2e-real perf record gate (#214/#267)",
+      "unit: efficiency-target acceptance gate (#79)",
+      "unit: ensure_config_exists interactive first-run",
+      "unit: finish_deployment points at 'start'",
+      "unit: grub_merge_cmdline preserves other kernel params (#19)",
+      "unit: grub_strip_managed (#12)",
+      "unit: guided BIOS flow (#80)",
+      "unit: hugepages pool ceiling bounds the grow-only write (#398)",
+      "unit: install_dependencies adds versioned linux-tools when apt-cache has it (#74)",
+      "unit: install_dependencies dnf / pacman / no-manager branches",
+      "unit: install_dependencies non-interactive auto-install (#74)",
+      "unit: install_service honors SERVICE_NAME override (#133)",
+      "unit: install_service reboot-gates the start (#audit A2)",
+      "unit: install_service with miner_user (#140)",
+      "unit: install_watchdog returns non-zero when it could not render (#395)",
+      "unit: link_cli installs + guards the rigforge command (#cli)",
+      "unit: msr-apply preset detection + masked RMW (#140)",
+      "unit: native pools array + defaults (#21, #42)",
+      "unit: on_err reports the failing step (#9)",
+      "unit: parse_config hugepages_pool_ceiling_mb (#398)",
+      "unit: parse_config hugepages_reserve_extra_mb + threads (#305)",
+      "unit: parse_config rejects a bash-inevaluable value in every numeric key (#412)",
+      "unit: parse_config \u2014 autotune tri-state (#95)",
+      "unit: parse_config \u2014 control keys + fail-closed dual auth (#236)",
+      "unit: parse_config \u2014 error paths",
+      "unit: parse_config \u2014 pool url used verbatim (#15)",
+      "unit: parse_config \u2014 watchdog keys (#139)",
+      "unit: parse_config \u2014 workspace + token",
+      "unit: pool url validation (#8)",
+      "unit: power measurement helpers (#81)",
+      "unit: proposed-grub.sh co-resident headroom + thread cap (#305)",
+      "unit: proposed-grub.sh honours the declared pool ceiling (#410)",
+      "unit: remove_line (#12)",
+      "unit: require_traversable_checkout \u2014 DynamicUser traversal pre-flight (#362)",
+      "unit: rig label = pool user; API token off by default (#22)",
+      "unit: rig_lock \u2014 the shared-rig flock (#183)",
+      "unit: sister API config keys (#99)",
+      "unit: staged rebuild swaps in and prunes old build archives (#4, #612)",
+      "unit: status hugepages shapes (#341)",
+      "unit: status live summary (#143)",
+      "unit: the API readers never let a curl failure escape (#353/#364)",
+      "unit: tune bench freq writer floors a sci-notation median to whole kHz (#266)",
+      "unit: tune seeds keep explicit false (#265)",
+      "unit: upgrade --check (#148)",
+      "unit: util/proposed-grub.sh hardware math",
+      "unit: watchdog health check (#139)",
+      "unit: xmrig_already_built detection (#4)"
+    ]
+  },
+  "version": 1
+}

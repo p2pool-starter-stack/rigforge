@@ -193,6 +193,9 @@ and `JQ18` and print a `SKIPPED` line when the variable is unset (CI sets both).
 applies each row of `tests/rust/mutants.tsv` (file, exact text, replacement, test filter) to a
 scratch copy and requires the named tests to fail; a row whose text is not found exactly once is
 refused.
+The `unit_*` Rust tests compare the native unit renderer with the real `envsubst` and fail when it is
+missing (it is not skipped); `unit_templates` also reads `systemd/` and `rigforge.sh`, so a mutation row
+may name only `unit_rules`, which reads no repository file.
 
 ## Branching
 

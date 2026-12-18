@@ -12,6 +12,7 @@ pub mod ops;
 pub mod redact;
 pub mod sha256;
 pub mod text;
+pub mod unit;
 pub mod verbs;
 
 use std::ffi::OsString;
