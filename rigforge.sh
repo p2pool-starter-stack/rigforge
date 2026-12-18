@@ -3630,7 +3630,7 @@ support_bundle() {
     archive="$(_state_dir)/rigforge-support-$(hostname 2>/dev/null)-$stamp.tar.gz"
     BUNDLE_TMP=$(mktemp "$(_state_dir)/.rigforge-support.XXXXXX")
     (umask 077 && tar -czf "$BUNDLE_TMP" -C "$STAGE_DIR" .)
-    ln "$BUNDLE_TMP" "$archive" 2>/dev/null || error "Could not create the bundle $archive (it may already exist); nothing was overwritten."
+    ln "$BUNDLE_TMP" "$archive" 2>/dev/null || { [ ! -e "$archive" ] && [ ! -L "$archive" ] && mv "$BUNDLE_TMP" "$archive" 2>/dev/null; } || error "Could not create the bundle $archive (it may already exist); nothing was overwritten."
     rm -f "$BUNDLE_TMP"
 
     log "Collected:${collected}"

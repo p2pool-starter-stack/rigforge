@@ -1,7 +1,7 @@
 mod common;
 
 use common::{TestResult, compare};
-use rigforge_core::redact::redact_bytes;
+use rigforge_core::redact::{redact_bytes, redact_reader};
 
 const SECRET_CONFIG: &[u8] = b"{\"ACCESS_TOKEN\":\"supersecrettoken\",\"ACCESS_TOKENS\":{\"bench\":\"btok\"},\"http\":{\"access-token\":\"htok\"},\"pools\":[{\"url\":\"p:3333\",\"user\":\"4AbCdefGHiJklMnOpQrStUvWxYz0123456789ABCD\",\"pass\":\"poolpass\"},{\"user\":\"worker1\"},{\"user\":\"9ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210ZYXW\",\"pass\":\"secondpoolpass\"}]}";
 
@@ -12,6 +12,53 @@ fn redact_matches_jq() -> TestResult {
         return Err(format!(
             "redact-config: only {accepted} accepted and {rejected} rejected rows"
         ));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_streaming_redactor_matches_jq_on_every_vector() -> TestResult {
+    let (accepted, rejected) = compare("redact-config", |bytes| redact_reader(bytes))?;
+    if accepted < 32 || rejected < 7 {
+        return Err(format!(
+            "redact-config: only {accepted} accepted and {rejected} rejected rows"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_streaming_redactor_keeps_strings_and_separators_intact() -> TestResult {
+    let cases: [&[u8]; 5] = [
+        b"{ \"pools\" : [ { \"user\" : \"a  b\\\" \\\\ c\" ,\n\t\"pass\" : \"x\" } ] }",
+        b"1 \n\r\t 2   true\n false",
+        b"  {}  {  }  ",
+        b"{\"a\":\"\\\\\"} {\"b\":\" \"}",
+        b"\n\n",
+    ];
+    for case in cases {
+        let streamed = redact_reader(case).map_err(|e| e.to_string());
+        let whole = redact_bytes(case).map_err(|e| e.to_string());
+        if streamed != whole {
+            return Err(format!(
+                "{}: {streamed:?} != {whole:?}",
+                String::from_utf8_lossy(case)
+            ));
+        }
+    }
+    let mut long = b"{\"pools\":[{\"pass\":\"".to_vec();
+    long.extend(std::iter::repeat_n(b' ', 70_000));
+    long.extend_from_slice(b"\\\"  tail\"}]}");
+    let spaced = redact_reader(&long[..]).map_err(|e| e.to_string());
+    let whole = redact_bytes(&long).map_err(|e| e.to_string());
+    if spaced != whole {
+        return Err(String::from("a string spanning chunk boundaries changed"));
+    }
+    let mut padded = b"{}".to_vec();
+    padded.extend(std::iter::repeat_n(b' ', 1_048_575));
+    let out = redact_reader(&padded[..]).map_err(|e| e.to_string())?;
+    if out != b"{}\n" {
+        return Err(format!("padded document: {out:?}"));
     }
     Ok(())
 }

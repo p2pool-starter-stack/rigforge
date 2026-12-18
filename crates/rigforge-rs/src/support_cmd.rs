@@ -140,7 +140,9 @@ pub fn run(ctx: &Context<'_>, paths: &Paths<'_>, args: &[Vec<u8>]) -> Outcome {
         Ok(status) => return aborted(ctx, exit_code(status)),
         Err(_) => return aborted(ctx, 1),
     }
-    if fs::hard_link(&partial.0, &archive).is_err() {
+    let placed = fs::hard_link(&partial.0, &archive).is_ok()
+        || (fs::symlink_metadata(&archive).is_err() && fs::rename(&partial.0, &archive).is_ok());
+    if !placed {
         let mut msg = b"Could not create the bundle ".to_vec();
         msg.extend_from_slice(archive.as_os_str().as_bytes());
         msg.extend_from_slice(b" (it may already exist); nothing was overwritten.");
