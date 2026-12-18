@@ -40,6 +40,7 @@ fn main() -> ExitCode {
     let version_file = if needs_version {
         match read_version_file(PathBuf::from(&lib)) {
             Ok(text) => text,
+            Err(()) if support => None,
             Err(()) => {
                 let _ = writeln!(std::io::stderr(), "rigforge-rs: cannot read VERSION");
                 return ExitCode::FAILURE;

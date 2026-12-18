@@ -120,3 +120,28 @@ fn the_non_linux_branch_collects_system_info_like_bash() {
     assert_eq!(bash.members["system.txt"], rust.members["system.txt"]);
     assert!(text(&rust.members["system.txt"]).contains("sysctl -n hw.memsize"));
 }
+
+#[test]
+fn an_unreadable_build_config_ships_nothing_that_bash_would_not() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new("unreadable", FULL);
+    populate(&rig);
+    let built = rig.root.join("home/worker/xmrig/build/config.json");
+    fs::set_permissions(&built, fs::Permissions::from_mode(0o000)).expect("chmod");
+    let (bash_out, bash) = rig.bundle("bash");
+    let (rust_out, rust) = rig.bundle("rust");
+    assert_eq!(bash_out.status.code(), rust_out.status.code());
+    let (bash, rust) = (bash.expect("bash bundle"), rust.expect("rust bundle"));
+    assert_eq!(
+        bash.members.keys().collect::<Vec<_>>(),
+        rust.members.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(stable_members(&bash), stable_members(&rust));
+    for (name, body) in &rust.members {
+        for secret in SECRETS {
+            assert!(!text(body).contains(secret), "{secret} leaked into {name}");
+        }
+    }
+    fs::set_permissions(&built, fs::Permissions::from_mode(0o600)).expect("chmod back");
+}

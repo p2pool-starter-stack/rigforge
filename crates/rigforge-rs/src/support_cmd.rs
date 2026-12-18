@@ -70,12 +70,6 @@ pub fn run(ctx: &Context<'_>, paths: &Paths<'_>, args: &[Vec<u8>]) -> Outcome {
     if !paths.state.join("config.json").is_file() {
         return verbs::error(ctx, b"No config.json to collect. Run 'setup' first.");
     }
-    let facts = match facts(ctx.argv0, paths.script) {
-        Ok(facts) => facts,
-        Err(code) => return plain(code, Vec::new()),
-    };
-    let version = verbs::run(ctx, &[b"version".to_vec()]).map_or_else(Vec::new, |o| o.stdout);
-
     let made = Command::new("mktemp")
         .arg("-d")
         .stdin(Stdio::null())
@@ -85,20 +79,33 @@ pub fn run(ctx: &Context<'_>, paths: &Paths<'_>, args: &[Vec<u8>]) -> Outcome {
         Ok(out) if out.status.success() => {
             Stage(PathBuf::from(OsString::from_vec(trim_newlines(out.stdout))))
         }
-        _ => return verbs::error(ctx, b"Could not create a staging directory."),
+        Ok(out) => return aborted(ctx, exit_code(out.status)),
+        Err(_) => return aborted(ctx, 127),
     };
+    let facts = match facts(ctx.argv0, paths.script, &stage.0.join(".facts")) {
+        Ok(facts) => facts,
+        Err(code) => return plain(code, Vec::new()),
+    };
+    let version = verbs::run(ctx, &[b"version".to_vec()]).map_or_else(Vec::new, |o| o.stdout);
 
     let ledger = collect(ctx, paths, &version, &facts, &stage.0);
     let host = command_text("hostname", &[]);
     let text = manifest(
         &lossy(&trim_newlines(version.clone())),
-        &lossy(&host),
+        &lossy(host.as_deref().unwrap_or_default()),
         &ledger.collected,
         &ledger.skipped,
     );
     let _ = fs::write(stage.0.join("manifest.json"), text);
 
-    let stamp = command_text("date", &["+%Y%m%d-%H%M%S"]);
+    let stamp = match command_text("date", &["+%Y%m%d-%H%M%S"]) {
+        Ok(stamp) => stamp,
+        Err(code) => return aborted(ctx, code),
+    };
+    let host = match host {
+        Ok(host) => host,
+        Err(code) => return aborted(ctx, code),
+    };
     let archive = archive_path(paths.state, &host, &stamp);
     let tar = Command::new("sh")
         .arg("-c")

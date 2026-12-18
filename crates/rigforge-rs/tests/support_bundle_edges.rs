@@ -63,7 +63,7 @@ fn the_binary_honours_systemd_dir_and_the_service_name() {
     populate(&rig);
     let other = rig.root.join("other-units");
     fs::create_dir_all(&other).expect("units dir");
-    fs::write(other.join("xmrig.service"), "from-other\n").expect("unit");
+    fs::write(other.join("rigunit.service"), "from-other\n").expect("unit");
     let out = Command::new("bash")
         .arg(rig.root.join("rigforge.sh"))
         .arg("support-bundle")
@@ -73,6 +73,7 @@ fn the_binary_honours_systemd_dir_and_the_service_name() {
         .env("NO_COLOR", "1")
         .env("RIGFORGE_TEST_OVERRIDES", "1")
         .env("SYSTEMD_DIR", &other)
+        .env("SERVICE_NAME", "rigunit")
         .env("RIGFORGE_IMPL", "rust")
         .env("RIGFORGE_BIN", BIN)
         .env("FORBID_BASH_BUNDLE", "1")
@@ -94,7 +95,7 @@ fn the_binary_honours_systemd_dir_and_the_service_name() {
             .success()
     );
     assert_eq!(
-        fs::read(into.join("xmrig.service")).expect("unit"),
+        fs::read(into.join("rigunit.service")).expect("unit"),
         b"from-other\n"
     );
 }
@@ -168,4 +169,57 @@ fn a_state_directory_apart_from_the_code_directory_matches_bash() {
         results[1]["config.redacted.json"]
     );
     assert!(results[1].contains_key("doctor.txt"));
+}
+
+#[test]
+fn a_failing_system_tool_aborts_like_bash() {
+    for tool in ["mktemp", "hostname", "date"] {
+        let rig = Rig::new(&format!("tool-{tool}"), FULL);
+        populate(&rig);
+        rig.stub(tool, "exit 4");
+        let bash = rig.run("bash", &["support-bundle"]);
+        let rust = rig.run("rust", &["support-bundle"]);
+        assert_eq!(bash.status.code(), rust.status.code(), "{tool} status");
+        assert_ne!(rust.status.code(), Some(0), "{tool} must abort");
+        assert_eq!(text(&bash.stderr), text(&rust.stderr), "{tool} stderr");
+        assert!(rig.archives().is_empty(), "{tool} wrote no archive");
+        assert_eq!(rig.staging_left(), 0, "{tool} staging");
+    }
+}
+
+#[test]
+fn a_relative_script_path_works_like_bash() {
+    let rig = Rig::new("relative", FULL);
+    populate(&rig);
+    for impl_name in ["bash", "rust"] {
+        let out = Command::new("bash")
+            .arg("rigforge.sh")
+            .arg("support-bundle")
+            .current_dir(&rig.root)
+            .stdin(std::process::Stdio::null())
+            .env_remove("RIGFORGE_LIB")
+            .env_remove("RIGFORGE_HOME")
+            .env_remove("RIGFORGE_STATE")
+            .env("TMPDIR", rig.root.join("tmp"))
+            .env("NO_COLOR", "1")
+            .env("RIGFORGE_TEST_OVERRIDES", "1")
+            .env("SYSTEMD_DIR", rig.root.join("systemd"))
+            .env("RIGFORGE_IMPL", impl_name)
+            .env("RIGFORGE_BIN", BIN)
+            .env(
+                "FORBID_BASH_BUNDLE",
+                if impl_name == "rust" { "1" } else { "" },
+            )
+            .output()
+            .expect("runs");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{impl_name}: {}",
+            text(&out.stderr)
+        );
+        let doctor = rig.archives().len();
+        assert_eq!(doctor, 1, "{impl_name}");
+        fs::remove_file(&rig.archives()[0]).expect("remove");
+    }
 }

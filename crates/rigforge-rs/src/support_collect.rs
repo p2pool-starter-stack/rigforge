@@ -10,7 +10,7 @@ use rigforge_core::verbs::Context;
 
 use crate::support_cmd::Paths;
 
-const FACTS: &str = r#"f=$1; a=$2; set --
+const FACTS: &str = r#"f=$1; a=$2; out=$3; set --
 source "$f" || exit
 on_abort() {
     local ec=$?
@@ -19,8 +19,9 @@ on_abort() {
 }
 trap on_abort ERR
 wr=$(_worker_root_from_config)
-printf '%s\0' "$OS_TYPE" "$SYSTEMD_DIR" "$SERVICE_NAME" "$wr""#;
-const HELPER: &str = "f=$1; fn=$2; shift 2; args=(\"$@\"); set --; source \"$f\" || exit; \"$fn\" ${args[@]+\"${args[@]}\"}";
+printf '%s\0' "$OS_TYPE" "$SYSTEMD_DIR" "$SERVICE_NAME" "$wr" >"$out""#;
+const HELPER: &str = "f=$1; fn=$2; shift 2; args=(\"$@\"); set --; source \"$f\" || exit; set +e; \"$fn\" ${args[@]+\"${args[@]}\"}";
+const HELPER_NAME: &str = "rigforge-support-helper";
 const DOCTOR: &str = "\"$0\" doctor </dev/null 2>&1 || true";
 const LOG_TAIL_LINES: &str = "500";
 const SERVICE_FILES: [&str; 2] = ["rigforge-autotune.service", "rigforge-autotune.timer"];
@@ -67,21 +68,31 @@ pub(crate) fn exit_code(status: std::process::ExitStatus) -> u8 {
         .unwrap_or(1)
 }
 
-pub(crate) fn facts(argv0: &[u8], script: &Path) -> Result<Facts, u8> {
-    let out = Command::new("bash")
+pub(crate) fn script_arg(script: &Path) -> OsString {
+    if script.as_os_str().as_bytes().contains(&b'/') {
+        script.as_os_str().to_os_string()
+    } else {
+        Path::new(".").join(script).into_os_string()
+    }
+}
+
+pub(crate) fn facts(argv0: &[u8], script: &Path, out: &Path) -> Result<Facts, u8> {
+    let status = Command::new("bash")
         .arg("-c")
         .arg(FACTS)
-        .arg("rigforge")
-        .arg(script)
+        .arg(HELPER_NAME)
+        .arg(script_arg(script))
         .arg(OsStr::from_bytes(argv0))
+        .arg(out)
         .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
+        .status()
         .map_err(|_| 1u8)?;
-    if !out.status.success() {
-        return Err(exit_code(out.status));
+    if !status.success() {
+        return Err(exit_code(status));
     }
-    let mut fields = out.stdout.split(|b| *b == 0);
+    let bytes = fs::read(out).map_err(|_| 1u8)?;
+    let _ = fs::remove_file(out);
+    let mut fields = bytes.split(|b| *b == 0);
     let mut next = || fields.next().unwrap_or_default().to_vec();
     Ok(Facts {
         os: lossy(&next()),
@@ -96,8 +107,8 @@ fn helper(script: &Path, name: &str, args: &[&OsStr]) -> Command {
     command
         .arg("-c")
         .arg(HELPER)
-        .arg("rigforge")
-        .arg(script)
+        .arg(HELPER_NAME)
+        .arg(script_arg(script))
         .arg(name)
         .args(args);
     command
@@ -114,14 +125,18 @@ fn redact_into(source: &Path, dest: &Path) -> bool {
     written
 }
 
-pub(crate) fn command_text(program: &str, args: &[&str]) -> Vec<u8> {
-    Command::new(program)
+pub(crate) fn command_text(program: &str, args: &[&str]) -> Result<Vec<u8>, u8> {
+    let out = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map(|o| trim_newlines(o.stdout))
-        .unwrap_or_default()
+        .map_err(|_| 127u8)?;
+    if out.status.success() {
+        Ok(trim_newlines(out.stdout))
+    } else {
+        Err(exit_code(out.status))
+    }
 }
 
 fn append_system(file: &File, program: &str, args: &[&str]) {
@@ -193,15 +208,14 @@ pub(crate) fn collect(
         } else {
             ledger.skip("xmrig-config.redacted.json(unparseable)");
         }
-        if let (Ok(input), Ok(output)) = (
-            File::open(&built),
-            File::create(stage.join("xmrig-logging.json")),
-        ) && helper(script, "_xmrig_logging_in_effect", &[])
-            .stdin(input)
-            .stdout(output)
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+        if let Ok(input) = File::open(&built)
+            && let Ok(output) = File::create(stage.join("xmrig-logging.json"))
+            && helper(script, "_xmrig_logging_in_effect", &[])
+                .stdin(input)
+                .stdout(output)
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
         {
             ledger.take("xmrig-logging.json");
         }
