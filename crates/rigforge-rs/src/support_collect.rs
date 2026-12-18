@@ -303,8 +303,10 @@ fn topology(script: &Path, wr: &Path, dest: &Path) -> Option<String> {
     )
     .stdout(Stdio::piped())
     .stderr(Stdio::inherit())
-    .output()
-    .ok()?;
+    .output();
+    let Ok(out) = out else {
+        return Some(String::from("helper-unavailable"));
+    };
     if out.status.success() {
         return None;
     }

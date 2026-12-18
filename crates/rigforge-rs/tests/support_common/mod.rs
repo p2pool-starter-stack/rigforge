@@ -42,10 +42,23 @@ impl Rig {
         );
         assert_ne!(script, guarded, "support_bundle() not found in rigforge.sh");
         fs::write(root.join("rigforge.sh"), guarded).expect("script copy");
+        fs::set_permissions(root.join("rigforge.sh"), fs::Permissions::from_mode(0o755))
+            .expect("chmod script");
         for entry in fs::read_dir(repo().join("util")).expect("util") {
             let entry = entry.expect("entry");
             if entry.file_type().expect("type").is_file() {
-                fs::copy(entry.path(), root.join("util").join(entry.file_name())).expect("util");
+                let dest = root.join("util").join(entry.file_name());
+                fs::copy(entry.path(), &dest).expect("util");
+                if entry.file_name() == "doctor-report.sh" {
+                    let body = fs::read_to_string(&dest).expect("doctor-report");
+                    let fake = body.replacen(
+                        "\ndoctor_command() {\n",
+                        "\ndoctor_command() {\n    if [ -e \"${0%/*}/fake-doctor\" ]; then printf '\\033[1;32mdoctor-ok\\033[0m\\n'; echo warn-line >&2; return 0; fi\n",
+                        1,
+                    );
+                    assert_ne!(body, fake, "doctor_command() not found");
+                    fs::write(&dest, fake).expect("patched doctor-report");
+                }
             }
         }
         fs::write(root.join("VERSION"), "9.8.7\n").expect("version");

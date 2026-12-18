@@ -218,8 +218,45 @@ fn a_relative_script_path_works_like_bash() {
             "{impl_name}: {}",
             text(&out.stderr)
         );
-        let doctor = rig.archives().len();
-        assert_eq!(doctor, 1, "{impl_name}");
+        assert_eq!(rig.archives().len(), 1, "{impl_name}");
+        let into = rig.root.join(format!("relative-{impl_name}"));
+        let _ = fs::remove_dir_all(&into);
+        fs::create_dir_all(&into).expect("dir");
+        assert!(
+            Command::new("tar")
+                .arg("-xzf")
+                .arg(&rig.archives()[0])
+                .arg("-C")
+                .arg(&into)
+                .status()
+                .expect("tar")
+                .success()
+        );
+        let redacted = fs::read_to_string(into.join("config.redacted.json")).expect("config");
+        assert!(redacted.contains("<redacted>"), "{impl_name}");
+        assert!(into.join("xmrig.service").exists(), "{impl_name}");
+        assert!(text(&fs::read(into.join("version.txt")).expect("v")).starts_with("RigForge"));
         fs::remove_file(&rig.archives()[0]).expect("remove");
     }
+}
+
+#[test]
+fn doctor_output_is_collected_and_stripped_of_colour() {
+    let rig = Rig::new("doctor", FULL);
+    populate(&rig);
+    fs::write(rig.root.join("fake-doctor"), "").expect("marker");
+    let (_, bash, rust) = assert_same_outcome(&rig, "doctor");
+    assert_eq!(bash.members["doctor.txt"], b"doctor-ok\nwarn-line\n");
+    assert_eq!(rust.members["doctor.txt"], b"doctor-ok\nwarn-line\n");
+}
+
+#[test]
+fn the_real_doctor_runs_through_the_script_path() {
+    let rig = Rig::new("real-doctor", FULL);
+    populate(&rig);
+    let (_, rust) = rig.bundle("rust");
+    let doctor = text(&rust.expect("bundle").members["doctor.txt"]);
+    assert!(!doctor.contains("Permission denied"), "{doctor}");
+    assert!(!doctor.contains('\u{1b}'), "{doctor}");
+    assert!(!doctor.trim().is_empty());
 }

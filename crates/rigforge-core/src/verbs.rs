@@ -30,7 +30,7 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    pub fn ok(stdout: Vec<u8>) -> Self {
+    fn ok(stdout: Vec<u8>) -> Self {
         Outcome {
             stdout,
             stderr: Vec::new(),

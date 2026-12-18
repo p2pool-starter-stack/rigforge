@@ -2,7 +2,7 @@ use crate::emit::pretty;
 use crate::json::Value;
 use crate::num::JqMode;
 
-pub const NOT_COLLECTED: [&str; 4] = [
+const NOT_COLLECTED: [&str; 4] = [
     "journalctl (system-wide)",
     "shell history",
     "unredacted configs",
