@@ -193,7 +193,12 @@ fn trailing_junk_after_home_dir_behaves_like_bash() {
         ("trailing word", "", " x", false),
         ("unsafe home with junk", "", " x", true),
         ("non-object before home", "[1] ", "", false),
-        ("non-object then a second home", "", " [1] {\"HOME_DIR\":\"/b\"}", true),
+        (
+            "non-object then a second home",
+            "",
+            " [1] {\"HOME_DIR\":\"/b\"}",
+            true,
+        ),
         ("home then a trailing non-object", "", " [1]", false),
     ] {
         let t = tree("junk");
