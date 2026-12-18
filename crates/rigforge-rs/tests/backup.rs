@@ -187,6 +187,60 @@ fn backup_errors_match_bash() {
 }
 
 #[test]
+fn trailing_junk_after_home_dir_behaves_like_bash() {
+    for (label, suffix, unsafe_home) in [
+        ("extra brace", "}", false),
+        ("trailing word", " x", false),
+        ("unsafe home with junk", " x", true),
+    ] {
+        let t = tree("junk");
+        let tmp = scratch("junk-tmp");
+        worker_config(&t, true);
+        let home = if unsafe_home {
+            "/etc".to_string()
+        } else {
+            t.join("rig").display().to_string()
+        };
+        fs::write(
+            t.join("config.json"),
+            format!("{{\"HOME_DIR\":\"{home}\"}}{suffix}\n"),
+        )
+        .expect("config");
+        let bash = run(&t, "bash", &tmp, &["backup", "-y"]);
+        let bash_out = normalised(&bash, &t);
+        let bash_facts = (!archives(&t).is_empty()).then(|| archive_facts(&t));
+        let _ = fs::remove_dir_all(t.join("backups"));
+        let rust = run(&t, "rust", &tmp, &["backup", "-y"]);
+        assert_eq!(bash_out, normalised(&rust, &t), "{label}");
+        let rust_facts = (!archives(&t).is_empty()).then(|| archive_facts(&t));
+        assert_eq!(bash_facts, rust_facts, "{label}");
+        assert_eq!(unsafe_home, bash.status.code() == Some(1), "{label}");
+        if !unsafe_home {
+            let facts = rust_facts.expect("archive");
+            assert!(facts.0.contains(&"./tune-overrides.json".to_string()), "{label}");
+        }
+    }
+}
+
+#[test]
+fn malformed_configs_behave_like_bash() {
+    for content in ["{\n", "[1]\n", "{\"HOME_DIR\":\n", "1 2\n"] {
+        let t = tree("malformed");
+        let tmp = scratch("malformed-tmp");
+        worker_config(&t, true);
+        fs::write(t.join("config.json"), content).expect("config");
+        let bash = run(&t, "bash", &tmp, &["backup", "-y"]);
+        let bash_out = normalised(&bash, &t);
+        let bash_facts = (!archives(&t).is_empty()).then(|| archive_facts(&t));
+        let _ = fs::remove_dir_all(t.join("backups"));
+        let rust = run(&t, "rust", &tmp, &["backup", "-y"]);
+        assert_eq!(bash_out, normalised(&rust, &t), "{content:?}");
+        let rust_facts = (!archives(&t).is_empty()).then(|| archive_facts(&t));
+        assert_eq!(bash_facts, rust_facts, "{content:?}");
+    }
+}
+
+#[test]
 fn a_missing_config_is_the_bash_error_and_leaves_nothing_behind() {
     let t = tree("noconfig");
     let tmp = scratch("noconfig-tmp");

@@ -1,5 +1,5 @@
 use crate::emit::pretty;
-use crate::json::{Value, parse_all};
+use crate::json::{Value, parse_prefix};
 use crate::limits::CONFIG;
 use crate::num::JqMode;
 use crate::ops::{alt, raw_text};
@@ -41,20 +41,23 @@ const SYSTEM_ROOTS: &[&str] = &[
     "/private",
 ];
 
-pub fn home_dir_raw(config: &[u8]) -> String {
-    let Ok(docs) = parse_all(config, &CONFIG) else {
-        return String::new();
-    };
+pub fn home_dir_raw(config: &[u8]) -> (String, bool) {
+    let (docs, err) = parse_prefix(config, &CONFIG);
     let mut out = Vec::new();
+    let mut failed = err.is_some();
     for doc in docs {
         let (Value::Obj(_) | Value::Null) = doc else {
+            failed = true;
             break;
         };
         let home = doc.get("HOME_DIR").cloned().unwrap_or(Value::Null);
         let shown = alt(home, Value::Str(String::from(DYNAMIC_HOME)));
         out.extend_from_slice(raw_text(&shown, JqMode::Literal).as_bytes());
     }
-    String::from_utf8_lossy(&cmd_subst(&out)).into_owned()
+    (
+        String::from_utf8_lossy(&cmd_subst(&out)).into_owned(),
+        failed,
+    )
 }
 
 fn is_clean_path(raw: &str) -> bool {
@@ -137,20 +140,29 @@ mod tests {
 
     #[test]
     fn home_dir_reads_like_jq_raw_output() {
-        assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/data/x"}"#), "/data/x");
-        assert_eq!(home_dir_raw(br#"{}"#), "DYNAMIC_HOME");
-        assert_eq!(home_dir_raw(br#"{"HOME_DIR":null}"#), "DYNAMIC_HOME");
-        assert_eq!(home_dir_raw(br#"{"HOME_DIR":false}"#), "DYNAMIC_HOME");
-        assert_eq!(home_dir_raw(br#"{"HOME_DIR":7}"#), "7");
-        assert_eq!(home_dir_raw(br#"{"HOME_DIR":true}"#), "true");
-        assert_eq!(home_dir_raw(b"null"), "DYNAMIC_HOME");
-        assert_eq!(home_dir_raw(b"[1]"), "");
-        assert_eq!(home_dir_raw(b"{"), "");
-        assert_eq!(home_dir_raw(b""), "");
+        assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/data/x"}"#).0, "/data/x");
+        assert_eq!(home_dir_raw(br#"{}"#).0, "DYNAMIC_HOME");
+        assert_eq!(home_dir_raw(br#"{"HOME_DIR":null}"#).0, "DYNAMIC_HOME");
+        assert_eq!(home_dir_raw(br#"{"HOME_DIR":false}"#).0, "DYNAMIC_HOME");
+        assert_eq!(home_dir_raw(br#"{"HOME_DIR":7}"#).0, "7");
+        assert_eq!(home_dir_raw(br#"{"HOME_DIR":true}"#).0, "true");
+        assert_eq!(home_dir_raw(b"null").0, "DYNAMIC_HOME");
+        assert_eq!(home_dir_raw(b"[1]").0, "");
+        assert_eq!(home_dir_raw(b"{").0, "");
+        assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/data/rig"}}"#).0, "/data/rig");
+        assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/etc"} x"#).0, "/etc");
+        assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/a"} [1] {"HOME_DIR":"/b"}"#).0, "/a");
+        assert_eq!(home_dir_raw(b"").0, "");
         assert_eq!(
             home_dir_raw(br#"{"HOME_DIR":"/a"} {"HOME_DIR":"/b"}"#),
-            "/a\n/b"
+            ("/a\n/b".to_string(), false)
         );
+        for bad in [&b"{"[..], b"[1]", b"{} x", br#"{"HOME_DIR":"/a"}}"#] {
+            assert!(home_dir_raw(bad).1, "{bad:?}");
+        }
+        for fine in [&b""[..], b"null", b"{}"] {
+            assert!(!home_dir_raw(fine).1, "{fine:?}");
+        }
     }
 
     #[test]

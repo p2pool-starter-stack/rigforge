@@ -46,12 +46,12 @@ fn fail(env: &Env<'_>, msg: &[u8]) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn aborted(env: &Env<'_>) -> Vec<u8> {
+fn aborted(env: &Env<'_>, code: u8) -> Vec<u8> {
     let mut out = line(
         env,
         "ERROR",
         "\\033[1;31m",
-        b"rigforge aborted while running 'backup' (exit 1).",
+        format!("rigforge aborted while running 'backup' (exit {code}).").as_bytes(),
     );
     let mut hint = b"  Re-run with 'bash -x ".to_vec();
     hint.extend_from_slice(env.argv0);
@@ -131,7 +131,12 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     let Ok(config_bytes) = fs::read(&config) else {
         return fail(env, &joined(&[b"Could not read ", bytes(&config)]));
     };
-    let raw = home_dir_raw(&config_bytes);
+    let (raw, jq_failed) = home_dir_raw(&config_bytes);
+    if jq_failed {
+        for _ in 0..2 {
+            let _ = std::io::stderr().lock().write_all(&aborted(env, 5));
+        }
+    }
     let Some(root) = worker_root_for_home(&raw, &String::from_utf8_lossy(bytes(state))) else {
         let refused = fail(
             env,
@@ -143,7 +148,7 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
                 b"') is not a clean absolute path. Fix it first.",
             ]),
         );
-        let _ = std::io::stderr().lock().write_all(&aborted(env));
+        let _ = std::io::stderr().lock().write_all(&aborted(env, 1));
         return refused;
     };
     let root = PathBuf::from(OsString::from_vec(root.into_bytes()));
