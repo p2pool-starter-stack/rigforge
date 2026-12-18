@@ -60,8 +60,9 @@ header or suite call is missing from it, and `test-suite-profile.sh` covers
 | **Native macOS e2e** | [`e2e/macos.sh`](e2e/macos.sh) | A real Mac, **manual, local only. Not in CI** (macOS is best effort). | The macOS deploy path with genuine BSD tools the Linux CI can only stub: BSD `sed`, the macOS config profile, `mac_*` process control (real `nohup` + PID file), the launchd login agent, `backup`/`restore`. | `make test-e2e-macos` |
 | **Coverage gate** | [`coverage.sh`](coverage.sh) | kcov in **Docker**. **In CI.** | Line coverage of `rigforge.sh` and its shell helpers by running `run.sh` under kcov; enforces the committed floor ([`coverage-floor.txt`](coverage-floor.txt)) plus a patch-coverage gate (diff-cover) on changed lines. | `make coverage` |
 | **Package upgrade** | [`test-package-upgrade.sh`](test-package-upgrade.sh) | Any host, no Docker. **In CI** (`make test-suite`). | [`../packaging/debian/postinst`](../packaging/debian/postinst) creates the state dir, reloads systemd and prints the first-run step on a first install, and queues only on a greater version with a config, never failing dpkg; `prerm` stops and disables only the units the package rendered, on remove only and `postrm` accepts every dpkg action and on purge deletes config, state, control state, every rendered unit, timer and path, the firewall rules and logrotate rule, and keeps an `xmrig.service` the package did not render; `package-upgrade` re-renders units and clears the marker on success, and on failure keeps it, records it for status/doctor and does not restart. | `bash tests/test-package-upgrade.sh` |
+| **Apt fetch retry** | [`test-apt-retry.sh`](test-apt-retry.sh) | Pure bash with a fake `apt-get`, no Docker. **In CI** (`make test-suite`). | The retry helper the deb install test uses retries on a simulated fetch failure, stops after three tries with the apt error, and never retries another apt failure. | `bash tests/test-apt-retry.sh` |
 | **Debian package build** | [`test-build-deb.sh`](test-build-deb.sh) | Linux with `dpkg-deb`, no Docker. **In CI** (`make test-suite`). | [`../scripts/build-deb.sh`](../scripts/build-deb.sh) builds a byte-reproducible `.deb` from the release bundle with the marker where `util/package-mode.sh` reads it, the `packaging/debian` maintainer scripts and upgrade unit, the full `Depends`, and no apt keyring. | `bash tests/test-build-deb.sh` |
-| **Debian package install** | [`test-deb-install.sh`](test-deb-install.sh) | Clean `ubuntu:24.04` container, **needs Docker**. **In CI** (`make test-e2e`). | `apt install` of the built `.deb`, `rigforge --version`, `doctor`, an upgrade to the next version, with config in `/var/lib/rigforge` and nothing written under `/usr/lib/rigforge`, a direct `rigforge.sh` run using the package layout, an upgrade that queues the package upgrade, then remove keeps config, state and units and purge removes them. | `bash tests/test-deb-install.sh` |
+| **Debian package install** | [`test-deb-install.sh`](test-deb-install.sh) | Clean `ubuntu:24.04` container, **needs Docker**. **In CI** (`make test-e2e`). | `apt install` of the built `.deb`, `rigforge --version`, `doctor`, an upgrade to the next version, with config in `/var/lib/rigforge` and nothing written under `/usr/lib/rigforge`, a direct `rigforge.sh` run using the package layout, an upgrade that queues the package upgrade, then remove keeps config, state and units and purge removes them. Its apt calls go through [`apt-retry.sh`](apt-retry.sh), which refreshes the index and retries up to three times only when apt reports `Failed to fetch` with exit 100 (an archive mid-sync); any other apt failure fails at once. | `bash tests/test-deb-install.sh` |
 | **APT feed** | [`test-apt-feed.sh`](test-apt-feed.sh) | Ubuntu 24.04, **root**, no Docker (needs `apt-utils`). **In CI.** (`ci.yml` job) | [`../scripts/build-apt.sh`](../scripts/build-apt.sh) end to end with throwaway keys: refusal of missing/bad fingerprints and keyrings without the secret key; a signed flat feed that `apt-get update` and `download` accept from `file://`; refusal of tampered `Release`/`InRelease`/`.deb` and of a feed signed by another key. | CI only (`sudo bash tests/test-apt-feed.sh`) |
 | **Release smoke (quick)** | [`smoke.sh`](smoke.sh) | Real Linux rig, **manual**. Not in CI. | The compiled binary actually starts and hashes (`xmrig --bench`, fully offline). Fast pre-tag confidence that the worker we ship runs. | `make smoke` |
 | **Release e2e (full)** | [`e2e-real.sh`](e2e-real.sh) | Real Linux rig, **manual, root**. Not in CI. | The real thing end to end: build + tune + kernel tuning + service + a real hash, the writable control path (#236) against real systemd (`control` phase), the remote-upgrade chain with real git as the root oneshot (`upgrade` phase, #322), then a clean uninstall. **The release gate.** | `make e2e-real` (see [`RELEASING.md`](../RELEASING.md)) |
@@ -265,6 +266,50 @@ Only `stratum-auth` and `dashboard` skip cleanly when their input is absent; eve
 Release gates and the stack's own e2e tests must not run on one rig at the same time: the gates mutate the rig, the stack's tests
 assume a steadily-hashing miner. Both take a kernel `flock` on `/var/lock/rig-e2e.lock` at entry; a second arrival exits 75 naming
 the holder (set `RIG_LOCK_WAIT=1` to queue instead). `RIG_LOCK_FILE` and `RIG_LOCK_HOLDER` relocate the lock and its holder file (#183).
+
+## The proof manifest
+
+[`proof-manifest.json`](proof-manifest.json) is a versioned inventory of what each
+required gate runs today. It records:
+
+- every workflow under `.github/workflows` (`.yml` and `.yaml`): its trigger header,
+  and for each job its runner platforms, static matrix values, the `uses`, `if`,
+  `continue-on-error` and `RIGFORGE_IMPL` settings, the make/bash/python/cargo/docker
+  commands it runs in order, the `tests/` and `scripts/` files those commands name,
+  and a SHA-256 digest of the job's whole text, so any edit to a job (a step, an
+  `if`, a matrix include row) shows as a manifest diff even where no field names it;
+- for `make test`, `test-suite`, `test-e2e`, `coverage`, `lint`, `smoke`,
+  `e2e-real` and `e2e-pithead`: the prerequisites, the recipe commands and the
+  files they reach;
+- the `run.sh` section headers and the chained suites from
+  [`docs/dev/suite-inventory.tsv`](../docs/dev/suite-inventory.tsv);
+- the phases `tests/e2e-pithead.sh` dispatches (the `tier4-e2e` phases) and which of
+  them `all` runs, the `tests/e2e-real.sh` phases and its `all` order, and the
+  smoke gate;
+- the patch-coverage minimum.
+
+`scripts/proof-manifest.py` generates it from those files, and
+`tests/test-proof-manifest.sh` (run by `make test-suite`, so by the `Test suite`
+job) fails when the committed file differs from a fresh generation. It also mutates
+a copy of each source (a renamed job, a lowered guard, a dropped suite, prerequisite,
+recipe line, phase, Docker mode or matrix route, `|| true`, `continue-on-error`, a
+changed `RIGFORGE_IMPL`) and requires each to show as drift, and requires a parser
+that no longer matches its source to fail instead of emitting an empty list. After
+changing a workflow, the Makefile, a suite or a phase list, run
+`python3 scripts/proof-manifest.py` and commit the result, so the change shows as a
+manifest diff in review.
+
+The workflow parser is line-based. A dynamic matrix (`fromJSON`) is recorded as
+written and its expansion is not; only the digest sees env values other than
+`RIGFORGE_IMPL` and steps that do not run one of the listed tools, and recipe lines
+keep make variables such as `$(SHELL_FILES)` unexpanded. Anything a shell script
+calls internally is not recorded; the tier and release-gate names, their `real-rig` platform and the
+smoke phase are fixed in the generator, not read from a file. Unknown or shared
+changes keep every gate: the manifest records what runs and never narrows it.
+
+This is the first slice of the proof-manifest work (#625). No bench-ci or
+pithead-developer consumer reads it yet, and it does not record per-assertion IDs,
+timing baselines or hardware variants.
 
 ## Where does my test go?
 

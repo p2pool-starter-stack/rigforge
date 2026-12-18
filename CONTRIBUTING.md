@@ -59,7 +59,7 @@ private-key detection, a large-file guard, and final-newline and trailing-whites
 - A file over **400 lines** must have a row in `docs/dev/file-budget.tsv` recording its current line
   count. Over **800** with no row, the refusal names the hard ceiling instead — a new file has no
   reason to be born that big.
-- **Ceilings only ever go down.** The gate compares your budget file against `develop` and rejects
+- **Ceilings only ever go down.** The gate compares your budget file against its merge base with `develop` (so a ceiling `develop` lowered after you branched is not a raise) and rejects
   any row whose ceiling rose. A row's *first* appearance must record the file's real count, not
   reserve headroom above it. A file that shrinks back to 400 or under drops its row.
 
@@ -136,7 +136,7 @@ honest.
 Why the workflows look the way they do: the lint, coverage and stock-home checkouts and the gitleaks
 checkout fetch full history, because gitleaks scans every commit, diff-cover compares against the
 base branch, and `FILE_BUDGET_REQUIRE_BASE=1` makes the file-budget gate fail rather than skip its
-ceilings-only-go-down half when `origin/develop` is missing. Tool installs (shellcheck, shfmt,
+ceilings-only-go-down half when `origin/develop` or its merge base with HEAD is missing (a shallow checkout). Tool installs (shellcheck, shfmt,
 actionlint, gitleaks) are pinned and checksum-verified; the lint job unpacks shellcheck and shfmt in
 `RUNNER_TEMP` so the file-budget gate never counts an unpacked toolchain as a source file; keep
 `GITLEAKS_VERSION` in lockstep with the gitleaks pre-commit hook. gitleaks runs with `--redact` so a

@@ -232,6 +232,49 @@ mklines "$R/big.sh" 600
 budget "$R" "$(printf 'big.sh\t600')" # record the growth AND raise the ceiling: still refused
 expect_fail "a monotonic refusal leaves the budget byte-identical" "$R" "Ceilings only go down"
 
+R=$(mkrepo)
+mklines "$R/big.sh" 500
+budget "$R" "$(printf 'big.sh\t500')"
+commit_all "$R" base
+git -C "$R" checkout -q -b feature
+mklines "$R/other.sh" 3
+commit_all "$R" feature-work
+git -C "$R" checkout -q develop
+mklines "$R/big.sh" 450
+budget "$R" "$(printf 'big.sh\t450')"
+commit_all "$R" develop-lowers
+git -C "$R" checkout -q feature
+expect_pass "a branch that never touched the budget passes after the base lowered a ceiling" "$R"
+shallow_clone() {
+    local c="$TMP/$2.$$"
+    git clone -q --depth 1 --no-single-branch "file://$1" "$c"
+    git -C "$c" config user.email selftest@example.invalid
+    git -C "$c" config user.name selftest
+    git -C "$c" checkout -q -b "$2" origin/feature
+    echo "$c"
+}
+S=$(shallow_clone "$R" shallow-clean)
+SELFTEST_REQUIRE_BASE=1 expect_fail "strict mode refuses a shallow checkout with an unchanged ceiling" "$S" "no merge base"
+SELFTEST_REQUIRE_BASE=0 expect_pass "outside strict mode a shallow checkout notes the skipped check" "$S" "no merge base"
+budget "$R" "$(printf 'big.sh\t600')"
+mklines "$R/big.sh" 600
+commit_all "$R" feature-raises
+expect_fail "a raise above the merge base still fails after the base lowered a ceiling" "$R" "Ceilings only go down"
+S=$(shallow_clone "$R" shallow-raise)
+SELFTEST_REQUIRE_BASE=1 expect_fail "strict mode refuses a shallow checkout with a committed raise" "$S" "no merge base"
+
+R=$(mkrepo)
+commit_all "$R" base
+git -C "$R" checkout -q -b feature
+printf 'echo f\n' >"$R/feat.sh"
+commit_all "$R" feature-work
+git -C "$R" checkout -q develop
+printf 'echo d\n' >"$R/dev.sh"
+commit_all "$R" develop-work
+S=$(shallow_clone "$R" shallow-nobudget)
+SELFTEST_REQUIRE_BASE=1 expect_fail "strict mode refuses a shallow checkout even with no budget file" "$S" "no merge base"
+SELFTEST_REQUIRE_BASE=0 expect_pass "a shallow checkout with no budget file notes the skipped check outside strict mode" "$S" "no merge base"
+
 # --- --generate produces a proposed baseline on stdout and never creates one itself -------------
 R=$(mkrepo)
 mklines "$R/big.sh" 500

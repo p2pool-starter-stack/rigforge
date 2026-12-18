@@ -8,6 +8,7 @@ serves pending, started, and terminal records with a derived age. Python stdlib 
 import fcntl
 import hmac
 import json
+import math
 import os
 import re
 import runpy
@@ -46,6 +47,16 @@ def tor_effective(cfg_path):
     return isinstance(tor, str) and tor != ""
 
 
+def _ascii_uint(s):
+    return isinstance(s, str) and s.isascii() and s.isdigit()
+
+
+def parse_json_strict(raw):
+    def refuse(text):
+        raise ValueError("non-finite number %s" % text)
+    return json.loads(raw, parse_constant=refuse, parse_float=lambda t: float(t) if math.isfinite(float(t)) else refuse(t))
+
+
 def donation_tor_reasons(change):
     if "DONATION" not in change or not CFG_PATH:
         return []
@@ -58,7 +69,7 @@ def donation_tor_reasons(change):
     d = change["DONATION"]
     if d is None:
         return []
-    if isinstance(d, bool) or not (isinstance(d, int) or (isinstance(d, str) and d.strip().isdigit())):
+    if isinstance(d, bool) or not (isinstance(d, int) or (isinstance(d, str) and _ascii_uint(d.strip()) and len(d.strip()) <= 3)):
         return ["DONATION must be a whole number 0-100"]
     if int(str(d).strip()) != 0:
         return ["DONATION above 0 is refused while Tor is in effect (tor_socks5 is set, or unset on an appliance rig; a donation pool would dial direct; set DONATION to 0 or set tor_socks5 to null)"]
@@ -66,7 +77,6 @@ def donation_tor_reasons(change):
 
 
 def unsafe_reasons(change):
-    """Safety-critical values the remote control path must refuse (#257). Empty list = OK to stage."""
     out = []
     if "watchdog" in change and str(change["watchdog"]).strip().lower() in WATCHDOG_OFF:
         out.append("the watchdog cannot be disabled")
@@ -75,11 +85,7 @@ def unsafe_reasons(change):
         if mt is None or (isinstance(mt, str) and not mt.strip()):
             out.append("max_temp_c cannot be unset (that removes the thermal cutoff)")
         else:
-            v = None
-            if isinstance(mt, int) and not isinstance(mt, bool):
-                v = mt
-            elif isinstance(mt, str) and mt.strip().isdigit():
-                v = int(mt.strip())
+            v = mt if isinstance(mt, int) and not isinstance(mt, bool) else int(mt) if _ascii_uint(mt) and len(mt) <= len(str(TEMP_MAX)) else None
             if v is None or v < TEMP_MIN or v > TEMP_MAX:
                 out.append("max_temp_c must be a whole number %d-%d degC" % (TEMP_MIN, TEMP_MAX))
     return out
@@ -302,8 +308,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(413, "Payload Too Large", {"error": "body must be 1..%d bytes" % MAX_BODY})
             return None
         try:
-            obj = json.loads(self.rfile.read(length))
-        except ValueError:
+            obj = parse_json_strict(self.rfile.read(length))
+        except (ValueError, RecursionError):
             self._send(400, "Bad Request", {"error": "body is not valid JSON"})
             return None
         self._reaper.cancel()
