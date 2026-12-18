@@ -252,6 +252,39 @@ fn the_staging_directory_is_removed_when_the_archive_cannot_be_written() {
 }
 
 #[test]
+fn the_staging_directory_comes_from_the_mktemp_on_the_path() {
+    let t = tree("mktemp");
+    let tmp = scratch("mktemp-tmp");
+    worker_config(&t, false);
+    let bin = scratch("mktemp-bin");
+    let log = bin.join("mktemp.log");
+    fs::write(
+        bin.join("mktemp"),
+        format!(
+            "#!/bin/sh\np=$(/usr/bin/mktemp \"$@\")\necho \"$p\" >> {}\nprintf '%s' \"$p\"\n",
+            log.display()
+        ),
+    )
+    .expect("stub");
+    fs::set_permissions(bin.join("mktemp"), fs::Permissions::from_mode(0o755)).expect("chmod");
+    fs::write(bin.join("tar"), "#!/bin/sh\nexit 1\n").expect("tar");
+    fs::set_permissions(bin.join("tar"), fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let out = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"))
+        .arg("backup")
+        .env("RIGFORGE_HOME", &t)
+        .env("PATH", path)
+        .env("TMPDIR", &tmp)
+        .output()
+        .expect("runs");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let logged = fs::read_to_string(&log).expect("mktemp was called");
+    let stage = logged.lines().last().expect("a staging path");
+    assert!(stage.starts_with(tmp.to_str().expect("utf8")), "{stage}");
+    assert!(!Path::new(stage).exists());
+}
+
+#[test]
 fn the_state_directory_holds_the_archive_when_it_differs_from_the_home() {
     let t = tree("state");
     let tmp = scratch("state-tmp");

@@ -1,11 +1,10 @@
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use rigforge_core::backup::{TUNING_FILES, home_dir_raw, manifest, worker_root_for_home};
 use rigforge_core::echo::echo_e;
@@ -13,7 +12,6 @@ use rigforge_core::text::cmd_subst;
 use rigforge_core::verbs::version_text;
 
 const VERSION_FILE_CAP: u64 = 65536;
-const STAGE_ATTEMPTS: u32 = 64;
 
 pub struct Env<'a> {
     pub argv0: &'a [u8],
@@ -77,22 +75,11 @@ fn joined(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 fn make_stage() -> Option<Stage> {
-    let base = std::env::temp_dir();
-    let seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    for attempt in 0..STAGE_ATTEMPTS {
-        let mix = seed
-            .wrapping_add(u128::from(std::process::id()))
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(u128::from(attempt));
-        let name = format!("tmp.{:010x}", mix % 0x100_0000_0000);
-        let path = base.join(name);
-        if DirBuilder::new().mode(0o700).create(&path).is_ok() {
-            return Some(Stage(path));
-        }
+    let path = command_text("mktemp", &["-d"])?;
+    if path.is_empty() {
+        return None;
     }
-    None
+    Some(Stage(PathBuf::from(OsString::from_vec(path))))
 }
 
 fn read_version(lib: &Path) -> Vec<u8> {
