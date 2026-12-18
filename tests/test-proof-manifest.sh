@@ -28,25 +28,41 @@ expect_drift() {
     printf 'PASS: %s is refused\n' "$label"
 }
 
-cp "$ROOT/.github/workflows/ci.yml" "$WORK/.github/workflows/ci.yml"
-sed -i 's/^  apt-feed:$/  apt-feed-renamed:/' "$WORK/.github/workflows/ci.yml"
-expect_drift 'a renamed CI job'
-cp "$ROOT/.github/workflows/ci.yml" "$WORK/.github/workflows/ci.yml"
+restore() {
+    cp "$ROOT/Makefile" "$WORK/Makefile"
+    cp "$ROOT"/.github/workflows/*.yml "$WORK/.github/workflows/"
+    cp "$ROOT/tests/e2e-pithead.sh" "$ROOT/tests/e2e-real.sh" "$WORK/tests/"
+}
+mutate() {
+    local label=$1 file=$2 expr=$3
+    restore
+    sed -i.bak "$expr" "$WORK/$file"
+    cmp -s "$WORK/$file" "$ROOT/$file" && fail "$label: the mutation changed nothing"
+    expect_drift "$label"
+}
 
-sed -i 's/PATCH_COVERAGE_MIN: "90"/PATCH_COVERAGE_MIN: "80"/' "$WORK/.github/workflows/ci.yml"
-expect_drift 'a lowered patch-coverage guard'
-cp "$ROOT/.github/workflows/ci.yml" "$WORK/.github/workflows/ci.yml"
+mutate 'a renamed CI job' .github/workflows/ci.yml 's/^  apt-feed:$/  apt-feed-renamed:/'
+mutate 'a lowered patch-coverage guard' .github/workflows/ci.yml 's/PATCH_COVERAGE_MIN: "90"/PATCH_COVERAGE_MIN: "80"/'
+mutate 'a suite dropped from make test-suite' Makefile '/^\tbash tests\/test-workflow-contract.sh$/d'
+mutate 'a lint prerequisite dropped from make lint' Makefile 's/^lint: lint-topology lint-file-budget lint-env-docs/lint: lint-topology lint-env-docs/'
+mutate 'a shellcheck recipe line dropped' Makefile '/^\tshellcheck --severity=warning/d'
+mutate 'a dropped live phase' tests/e2e-pithead.sh 's/^connect) phase_connect ;;$//'
+mutate 'a phase dropped from the e2e-real all sequence' tests/e2e-real.sh '/^        perf$/d'
+mutate 'a phase arm dropped from e2e-real dispatch' tests/e2e-real.sh '/^perf) perf ;;$/d'
+mutate 'a Docker e2e mode dropped' .github/workflows/ci.yml '/run: bash tests\/e2e\/linux.sh isolation$/d'
+mutate 'a suite made non-blocking' .github/workflows/ci.yml 's/run: make test-suite$/run: make test-suite || true/'
+mutate 'a continue-on-error added' .github/workflows/ci.yml 's/^    name: Test suite$/    name: Test suite\n    continue-on-error: true/'
+mutate 'a matrix route dropped' .github/workflows/verify-channel.yml 's/route: \[direct, tor\]/route: [direct]/'
+mutate 'a changed RIGFORGE_IMPL' .github/workflows/rust.yml 's/RIGFORGE_IMPL: rust/RIGFORGE_IMPL: bash/'
 
-sed -i 's/^\tbash tests\/test-workflow-contract.sh$//' "$WORK/Makefile"
-expect_drift 'a suite dropped from make test-suite'
-cp "$ROOT/Makefile" "$WORK/Makefile"
-
-sed -i 's/^connect) phase_connect ;;$//' "$WORK/tests/e2e-pithead.sh"
-expect_drift 'a dropped live phase'
-cp "$ROOT/tests/e2e-pithead.sh" "$WORK/tests/e2e-pithead.sh"
-
+restore
 printf '\n' >>"$WORK/tests/proof-manifest.json"
 expect_drift 'a hand-edited manifest'
 rm "$WORK/tests/proof-manifest.json"
 out=$(check) && fail "a missing manifest was accepted"
 case "$out" in *"is missing"*) printf 'PASS: a missing manifest is refused\n' ;; *) fail "wrong message: $out" ;; esac
+
+restore
+printf 'esac\n' >"$WORK/tests/e2e-real.sh"
+out=$(check) && fail "an unparsable phase list was accepted"
+case "$out" in *"found no"*) printf 'PASS: an unparsable phase list fails loudly\n' ;; *) fail "wrong message: $out" ;; esac
