@@ -44,19 +44,19 @@ const SYSTEM_ROOTS: &[&str] = &[
 pub fn home_dir_raw(config: &[u8]) -> (String, bool) {
     let (docs, err) = parse_prefix(config, &CONFIG);
     let mut out = Vec::new();
-    let mut failed = err.is_some();
+    let mut last_failed = false;
     for doc in docs {
-        let (Value::Obj(_) | Value::Null) = doc else {
-            failed = true;
-            break;
-        };
+        last_failed = !matches!(doc, Value::Obj(_) | Value::Null);
+        if last_failed {
+            continue;
+        }
         let home = doc.get("HOME_DIR").cloned().unwrap_or(Value::Null);
         let shown = alt(home, Value::Str(String::from(DYNAMIC_HOME)));
         out.extend_from_slice(raw_text(&shown, JqMode::Literal).as_bytes());
     }
     (
         String::from_utf8_lossy(&cmd_subst(&out)).into_owned(),
-        failed,
+        err.is_some() || last_failed,
     )
 }
 
@@ -152,8 +152,16 @@ mod tests {
         assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/data/rig"}}"#).0, "/data/rig");
         assert_eq!(home_dir_raw(br#"{"HOME_DIR":"/etc"} x"#).0, "/etc");
         assert_eq!(
-            home_dir_raw(br#"{"HOME_DIR":"/a"} [1] {"HOME_DIR":"/b"}"#).0,
-            "/a"
+            home_dir_raw(br#"{"HOME_DIR":"/a"} [1] {"HOME_DIR":"/b"}"#),
+            ("/a\n/b".to_string(), false)
+        );
+        assert_eq!(
+            home_dir_raw(br#"[1] {"HOME_DIR":"/d"}"#),
+            ("/d".to_string(), false)
+        );
+        assert_eq!(
+            home_dir_raw(br#"{"HOME_DIR":"/a"} [1]"#),
+            ("/a".to_string(), true)
         );
         assert_eq!(home_dir_raw(b"").0, "");
         assert_eq!(

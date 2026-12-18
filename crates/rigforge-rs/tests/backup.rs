@@ -188,22 +188,25 @@ fn backup_errors_match_bash() {
 
 #[test]
 fn trailing_junk_after_home_dir_behaves_like_bash() {
-    for (label, suffix, unsafe_home) in [
-        ("extra brace", "}", false),
-        ("trailing word", " x", false),
-        ("unsafe home with junk", " x", true),
+    for (label, prefix, suffix, refused) in [
+        ("extra brace", "", "}", false),
+        ("trailing word", "", " x", false),
+        ("unsafe home with junk", "", " x", true),
+        ("non-object before home", "[1] ", "", false),
+        ("non-object then a second home", "", " [1] {\"HOME_DIR\":\"/b\"}", true),
+        ("home then a trailing non-object", "", " [1]", false),
     ] {
         let t = tree("junk");
         let tmp = scratch("junk-tmp");
         worker_config(&t, true);
-        let home = if unsafe_home {
+        let home = if label == "unsafe home with junk" {
             "/etc".to_string()
         } else {
             t.join("rig").display().to_string()
         };
         fs::write(
             t.join("config.json"),
-            format!("{{\"HOME_DIR\":\"{home}\"}}{suffix}\n"),
+            format!("{prefix}{{\"HOME_DIR\":\"{home}\"}}{suffix}\n"),
         )
         .expect("config");
         let bash = run(&t, "bash", &tmp, &["backup", "-y"]);
@@ -214,8 +217,8 @@ fn trailing_junk_after_home_dir_behaves_like_bash() {
         assert_eq!(bash_out, normalised(&rust, &t), "{label}");
         let rust_facts = (!archives(&t).is_empty()).then(|| archive_facts(&t));
         assert_eq!(bash_facts, rust_facts, "{label}");
-        assert_eq!(unsafe_home, bash.status.code() == Some(1), "{label}");
-        if !unsafe_home {
+        assert_eq!(refused, bash.status.code() == Some(1), "{label}");
+        if !refused {
             let facts = rust_facts.expect("archive");
             assert!(
                 facts.0.contains(&"./tune-overrides.json".to_string()),
