@@ -8,7 +8,7 @@ const SECRET_CONFIG: &[u8] = b"{\"ACCESS_TOKEN\":\"supersecrettoken\",\"ACCESS_T
 #[test]
 fn redact_matches_jq() -> TestResult {
     let (accepted, rejected) = compare("redact-config", redact_bytes)?;
-    if accepted < 27 || rejected < 6 {
+    if accepted < 32 || rejected < 7 {
         return Err(format!(
             "redact-config: only {accepted} accepted and {rejected} rejected rows"
         ));
@@ -64,6 +64,50 @@ fn golden_program_is_the_one_in_rigforge_sh() -> TestResult {
         return Err(String::from(
             "golden program differs from _redact_config in rigforge.sh",
         ));
+    }
+    Ok(())
+}
+
+#[test]
+fn empty_input_is_accepted_with_no_output() -> TestResult {
+    for input in [&b""[..], b" \n\t"] {
+        let out = redact_bytes(input).map_err(|e| e.to_string())?;
+        if !out.is_empty() {
+            return Err(format!("{input:?} produced {out:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_document_of_a_stream_is_redacted() -> TestResult {
+    let out =
+        redact_bytes(b"{\"ACCESS_TOKEN\":\"first\"} {\"http\":{\"access-token\":\"second\"}}")
+            .map_err(|e| e.to_string())?;
+    let text = String::from_utf8(out).map_err(|e| e.to_string())?;
+    if text.contains("first") || text.contains("second") {
+        return Err(format!("a document of the stream leaked: {text}"));
+    }
+    if text.matches("<redacted>").count() != 2 {
+        return Err(format!("expected both documents redacted: {text}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failing_middle_document_is_dropped_and_the_last_decides() -> TestResult {
+    let kept = redact_bytes(b"5 {\"ACCESS_TOKEN\":\"t\"}").map_err(|e| e.to_string())?;
+    if kept != b"{\n  \"ACCESS_TOKEN\": \"<redacted>\"\n}\n" {
+        return Err(format!(
+            "unexpected output {:?}",
+            String::from_utf8_lossy(&kept)
+        ));
+    }
+    if redact_bytes(b"{} 5").is_ok() {
+        return Err(String::from("a failing last document must fail the stream"));
+    }
+    if redact_bytes(b"{} {bad").is_ok() {
+        return Err(String::from("a syntax error anywhere must fail the stream"));
     }
     Ok(())
 }

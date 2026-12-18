@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 
-_IMPL_NATIVE_VERBS="version --version -v help -h --help completion"
+_IMPL_NATIVE_VERBS="version --version -v help -h --help completion support-bundle"
 
 _impl_select() {
     local root="${BASH_SOURCE[0]%/util/impl-handover.sh}" impl="${RIGFORGE_IMPL:-}" marker line=
@@ -44,6 +44,7 @@ _impl_handover() {
     _impl_select
     [ "$_IMPL_CHOICE" = rust ] || return 0
     export RIGFORGE_HOME="${SCRIPT_DIR:-$_IMPL_ROOT}"
+    export RIGFORGE_SCRIPT="$_IMPL_ROOT/rigforge.sh"
     export XMRIG_VERSION XMRIG_COMMIT RIGFORGE_APPLIANCE MIN_CLOCK_PCT
     trap - ERR
     shopt -s execfail
