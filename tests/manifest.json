@@ -254,6 +254,18 @@
       "needs": []
     },
     {
+      "name": "apt-retry",
+      "file": "tests/test-apt-retry.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "deb-install",
       "file": "tests/test-deb-install.sh",
       "phases": [],
