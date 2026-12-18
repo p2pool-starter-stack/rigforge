@@ -2,6 +2,7 @@
 
 mod backup_cmd;
 mod fetch_cmd;
+mod restore_cmd;
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -30,13 +31,17 @@ fn main() -> ExitCode {
         .filter(|l| !l.is_empty())
         .unwrap_or_else(|| home.clone());
     let args: Vec<Vec<u8>> = rest.into_iter().map(OsStringExt::into_vec).collect();
-    if args.first().is_some_and(|verb| verb == b"backup") {
+    if args
+        .first()
+        .is_some_and(|verb| verb == b"backup" || verb == b"restore")
+    {
         let state = std::env::var_os("RIGFORGE_STATE")
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| home.clone());
         let no_color = std::env::var_os("NO_COLOR");
         let env = backup_cmd::Env {
             argv0: argv0.as_bytes(),
+            home: &home,
             lib: &lib,
             state: &state,
             color: verbs::use_color(
@@ -44,7 +49,11 @@ fn main() -> ExitCode {
                 no_color.as_deref().map(OsStrExt::as_bytes),
             ),
         };
-        return backup_cmd::run(&env, args.get(1..).unwrap_or_default());
+        let rest = args.get(1..).unwrap_or_default();
+        if args.first().is_some_and(|verb| verb == b"restore") {
+            return restore_cmd::run(&env, rest);
+        }
+        return backup_cmd::run(&env, rest);
     }
     let needs_version = args.first().is_some_and(|verb| {
         matches!(verb.as_slice(), b"version" | b"--version" | b"-v")

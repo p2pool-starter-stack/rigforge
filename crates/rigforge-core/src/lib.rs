@@ -10,6 +10,7 @@ pub mod limits;
 pub mod num;
 pub mod ops;
 pub mod redact;
+pub mod restore;
 pub mod sha256;
 pub mod text;
 pub mod unit;
