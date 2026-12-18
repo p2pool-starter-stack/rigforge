@@ -303,11 +303,21 @@ fn strip_bom(src: &[u8]) -> Result<Option<&[u8]>> {
 }
 
 pub fn parse_all(src: &[u8], limits: &JsonLimits) -> Result<Vec<Value>> {
-    if src.len() > limits.bytes {
-        return Err(Error::Size);
+    let (docs, err) = parse_prefix(src, limits);
+    match err {
+        Some(err) => Err(err),
+        None => Ok(docs),
     }
-    let Some(body) = strip_bom(src)? else {
-        return Ok(Vec::new());
+}
+
+pub fn parse_prefix(src: &[u8], limits: &JsonLimits) -> (Vec<Value>, Option<Error>) {
+    if src.len() > limits.bytes {
+        return (Vec::new(), Some(Error::Size));
+    }
+    let body = match strip_bom(src) {
+        Ok(Some(body)) => body,
+        Ok(None) => return (Vec::new(), None),
+        Err(err) => return (Vec::new(), Some(err)),
     };
     let mut parser = Parser {
         src: body,
@@ -319,9 +329,12 @@ pub fn parse_all(src: &[u8], limits: &JsonLimits) -> Result<Vec<Value>> {
     loop {
         parser.skip_space();
         if parser.peek().is_none() {
-            return Ok(docs);
+            return (docs, None);
         }
-        docs.push(parser.value(0)?);
+        match parser.value(0) {
+            Ok(doc) => docs.push(doc),
+            Err(err) => return (docs, Some(err)),
+        }
     }
 }
 

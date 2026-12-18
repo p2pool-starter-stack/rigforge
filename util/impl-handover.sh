@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 
-_IMPL_NATIVE_VERBS="version --version -v help -h --help completion support-bundle"
+_IMPL_NATIVE_VERBS="version --version -v help -h --help completion backup support-bundle"
 
 _impl_select() {
     local root="${BASH_SOURCE[0]%/util/impl-handover.sh}" impl="${RIGFORGE_IMPL:-}" marker line=

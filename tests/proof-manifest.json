@@ -413,7 +413,7 @@
       "jobs": {
         "analyze": {
           "commands": [],
-          "digest": "178918af8db3225f4f53b5963a52d62c3a4953c6eecc8c3ff611612152aac376",
+          "digest": "7acc766c9e1f70e192f229f7d4a8e8da3b79759a68b2a54005414c410095a5b3",
           "files": [],
           "make_targets": [],
           "name": "Analyze (${{ matrix.language }})",
@@ -422,8 +422,8 @@
           ],
           "settings": [
             "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            "uses=github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3",
-            "uses=github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3"
+            "uses=github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+            "uses=github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c"
           ],
           "variants": [
             "language=actions",

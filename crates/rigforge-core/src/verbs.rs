@@ -100,14 +100,18 @@ fn usage(argv0: &[u8]) -> Vec<u8> {
     out
 }
 
-fn version(ctx: &Context<'_>) -> Outcome {
+pub fn version_text(version_file: Option<&[u8]>) -> Vec<u8> {
     let mut out = b"RigForge ".to_vec();
-    match ctx.version_file {
+    match version_file {
         None => out.extend_from_slice(b"unknown"),
         Some(text) => out.extend(text.iter().copied().filter(|b| !is_space(*b))),
     }
     out.push(b'\n');
-    Outcome::ok(out)
+    out
+}
+
+fn version(ctx: &Context<'_>) -> Outcome {
+    Outcome::ok(version_text(ctx.version_file))
 }
 
 fn is_space(b: u8) -> bool {

@@ -108,3 +108,5 @@ crates/rigforge-core/src/verbs.rs	b == 0 || matches!	b == 1 || matches!	--lib ve
 crates/rigforge-core/src/redact.rs	    last?;	    let _ = last;	--test redact_rules a_failing_middle
 crates/rigforge-core/src/bundle.rs	            b'0'..=b'9' | b';' => at += 1,	            b'0'..=b'9' => at += 1,	--lib bundle::
 crates/rigforge-core/src/bundle.rs	    not_collected.extend(skipped.iter().cloned());	    let _ = skipped;	--lib bundle::
+crates/rigforge-core/src/backup.rs	        && !raw.contains("..")	        && raw.contains("..")	--lib backup
+crates/rigforge-core/src/backup.rs	    if SYSTEM_ROOTS.contains(&trimmed) {	    if !SYSTEM_ROOTS.contains(&trimmed) {	--lib backup

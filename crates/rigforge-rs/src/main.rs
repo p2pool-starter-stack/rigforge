@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod backup_cmd;
 mod fetch_cmd;
 mod support_cmd;
 mod support_collect;
@@ -31,6 +32,22 @@ fn main() -> ExitCode {
         .filter(|l| !l.is_empty())
         .unwrap_or_else(|| home.clone());
     let args: Vec<Vec<u8>> = rest.into_iter().map(OsStringExt::into_vec).collect();
+    if args.first().is_some_and(|verb| verb == b"backup") {
+        let state = std::env::var_os("RIGFORGE_STATE")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| home.clone());
+        let no_color = std::env::var_os("NO_COLOR");
+        let env = backup_cmd::Env {
+            argv0: argv0.as_bytes(),
+            lib: &lib,
+            state: &state,
+            color: verbs::use_color(
+                std::io::stdout().is_terminal(),
+                no_color.as_deref().map(OsStrExt::as_bytes),
+            ),
+        };
+        return backup_cmd::run(&env, args.get(1..).unwrap_or_default());
+    }
     let support = args.first().is_some_and(|verb| verb == b"support-bundle");
     let needs_version = support
         || args.first().is_some_and(|verb| {
