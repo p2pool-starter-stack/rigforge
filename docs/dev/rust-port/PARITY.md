@@ -57,9 +57,24 @@ Regenerate with `ls util systemd crates`.
 | `rigforge.sh` verbs and functions | Bash fallback | See the verb table |
 | `util/*.sh` (including `impl-handover.sh`, the dispatcher) | Bash fallback | Sourced by `rigforge.sh` |
 | `util/api-server.py`, `util/control-server.py` | Python, unchanged | Run by the api and control units; not part of the refresh port |
-| `systemd/*.template` | Unchanged | Only run verbs through `rigforge.sh` |
+| `systemd/*.template` | Unchanged | Only run verbs through `rigforge.sh`; rendered by `envsubst` in Bash, and natively by `rigforge_core::unit` (see Unit rendering) |
 | `crates/rigforge-rs` binary | Native `version`, `help`, `completion`; `fetch` | Dispatcher target; `fetch` is called by the shell helpers, not by the dispatcher |
-| `crates/rigforge-core` library | `verbs`, `echo`, the text, JSON and number layer, and the `fetch` module | The library native verbs use; `fetch` holds proxy validation and the curl and git invocations |
+| `crates/rigforge-core` library | `verbs`, `echo`, the text, JSON and number layer, the `fetch` module, and the unit renderer (`unit`) | The library native verbs use; `fetch` holds proxy validation and the curl and git invocations; Bash does not call the unit renderer yet |
+
+## Unit rendering
+
+`rigforge_core::unit::render` is the native counterpart of `envsubst SHELL-FORMAT <template`, the rendering `install_service`, the autotune, watchdog, API and control installers and `_render_xmrig_unit` do in `rigforge.sh`. It takes the template bytes, the names to substitute and a lookup, and returns the rendered bytes. `UNITS` lists the names for every file in `systemd/`, so a native `setup`, `upgrade` or `apply` calls `render_unit(file, text, lookup)` and cannot pick a different set from Bash.
+
+Behaviour, each point pinned by `crates/rigforge-core/tests/unit_rules.rs` against the real `envsubst` (run here with GNU gettext 0.23.2):
+
+- A `$NAME` or `${NAME}` whose name is listed is replaced by its value; a name is `[A-Za-z_][A-Za-z0-9_]*`, read to its end, so `$NAMEx` is the name `NAMEx`.
+- A listed variable that is unset or empty becomes nothing. This is how a unit with an optional line (`MSR_APPLY_LINE`) renders today.
+- Everything else is copied byte for byte: unlisted references (`${CREDENTIALS_DIRECTORY}`, `${STATE_DIRECTORY}` stay for systemd), a `$` that starts no reference, `${NAME` with no closing brace, `${NAME-default}`, and bytes that are not UTF-8. There is no escape for `$`, and `$$NAME` is a `$` followed by the value.
+- A substituted value is never scanned again.
+- The differential tests run 1500 generated templates and every real template through the real `envsubst` and the renderer and require identical bytes. `envsubst` is required: the tests fail when it is missing, they do not skip.
+- `crates/rigforge-core/tests/unit_templates.rs` renders every file in `systemd/` under four environments (values with spaces, `$`, `%` and a backslash; all unset; all empty; alternating) and requires the bytes `envsubst` prints, and requires `UNITS` to equal the names the `envsubst` calls in `rigforge.sh` use, so adding a template or a variable without the table fails.
+
+What the renderer does not do, because the Bash pipeline does it after `envsubst`: `_shared_host_unit` and `_unit_split_env` (and `tee`) still run on its output, so the native `setup` port must port or call them as well. Bash keeps `envsubst` until every verb that renders a unit is native, so `envsubst` stays a runtime dependency (see below).
 
 ## Tests that cannot reach the binary
 
@@ -91,7 +106,7 @@ Other files that never reach the binary, each for its own reason:
 
 ## Runtime dependencies
 
-`python3` and `jq` both remain runtime dependencies. `rigforge.sh` uses `jq` throughout (config parsing, the API response files), and the api and control units run `/usr/bin/python3` on `util/api-server.py` and `util/control-server.py`. The binary uses the Rust standard library only and adds no runtime dependency; the native `api-refresh` will still run the local `jq` for canonical bytes where the design requires byte parity. `jq` can be dropped only when every verb that calls it is native; `python3` only when both servers are replaced. Neither is planned in this program.
+`python3` and `jq` both remain runtime dependencies. `rigforge.sh` uses `jq` throughout (config parsing, the API response files), and the api and control units run `/usr/bin/python3` on `util/api-server.py` and `util/control-server.py`. `envsubst` (gettext) also stays a runtime dependency of `rigforge.sh` until the unit-rendering verbs are native; the native renderer needs none. The binary uses the Rust standard library only and adds no runtime dependency; the native `api-refresh` will still run the local `jq` for canonical bytes where the design requires byte parity. `jq` can be dropped only when every verb that calls it is native; `python3` only when both servers are replaced. Neither is planned in this program.
 
 ## Coverage floor
 
