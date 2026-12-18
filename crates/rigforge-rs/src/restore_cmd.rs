@@ -7,19 +7,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use rigforge_core::backup::worker_root_for_home;
+use rigforge_core::limits::CONFIG_BYTES;
+use rigforge_core::num::jq_mode;
 use rigforge_core::restore::{
     answer_is_yes, field_or_empty, keep_chars, old_home, rewrite_home, unsafe_member_path,
 };
 use rigforge_core::text::cmd_subst;
 
-use crate::backup_cmd::{Env, fail, info, joined, line, make_stage};
+use crate::backup_cmd::{Env, command_text, fail, info, joined, line, make_stage};
 
 const BASH_CALL: &str = r#"set -Eeuo pipefail
 p="$RIGFORGE_SCRIPT"
 while [ "$p" = "$0" ]; do p="${p%rigforge.sh}./rigforge.sh"; done
 source "$p"
 set -Eeuo pipefail
+CURRENT_STEP="running 'restore'"
 trap on_err ERR
+trap '[ -z "${RIGFORGE_STAGE:-}" ] || rm -rf "$RIGFORGE_STAGE"' EXIT
 "$@""#;
 
 fn warn(env: &Env<'_>, msg: &[u8]) {
@@ -34,14 +38,18 @@ fn script_path(env: &Env<'_>) -> OsString {
         .unwrap_or_else(|| Path::new(env.home).join("rigforge.sh").into_os_string())
 }
 
-fn bash_function(env: &Env<'_>, name: &str, args: &[&Path], quiet: bool) -> u8 {
+fn bash_function(env: &Env<'_>, stage: &Path, name: &str, args: &[&Path], quiet: bool) -> u8 {
     let mut cmd = Command::new("bash");
     cmd.arg("-c")
         .arg(BASH_CALL)
         .arg(OsString::from_vec(env.argv0.to_vec()))
         .arg(name)
         .args(args)
-        .env("RIGFORGE_SCRIPT", script_path(env));
+        .env("RIGFORGE_SCRIPT", script_path(env))
+        .env_remove("RIGFORGE_STAGE");
+    if !quiet {
+        cmd.env("RIGFORGE_STAGE", stage);
+    }
     if quiet {
         cmd.stdout(Stdio::null()).stderr(Stdio::null());
     }
@@ -196,8 +204,22 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     }
 
     let state = String::from_utf8_lossy(env.state.as_bytes()).into_owned();
-    let current = fs::read(Path::new(env.state).join("config.json")).unwrap_or_default();
-    let mut home = cmd_subst(&field_or_empty(&current, "HOME_DIR"));
+    let current_path = Path::new(env.state).join("config.json");
+    let current = fs::read(&current_path).unwrap_or_default();
+    if current.len() > CONFIG_BYTES {
+        return fail(
+            env,
+            &joined(&[
+                b"Could not read ",
+                current_path.as_os_str().as_bytes(),
+                " \u{2014} it is too large for the native restore; run with RIGFORGE_IMPL=bash."
+                    .as_bytes(),
+            ]),
+        );
+    }
+    let version = command_text("jq", &["--version"]).unwrap_or_default();
+    let mode = jq_mode(&String::from_utf8_lossy(&version));
+    let mut home = cmd_subst(&field_or_empty(&current, "HOME_DIR", mode));
     if worker_root_for_home(&String::from_utf8_lossy(&home), &state).is_none() {
         home.clear();
     }
@@ -214,15 +236,17 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     let Ok(backup_config) = fs::read(&staged) else {
         return unreadable();
     };
-    let old = keep_chars(&old_home(&backup_config), b"._/-");
-    let Some(rewritten) = rewrite_home(&backup_config, &home_text) else {
+    let old = keep_chars(&old_home(&backup_config, mode), b"._/-");
+    let Some(rewritten) = rewrite_home(&backup_config, &home_text, mode) else {
         return unreadable();
     };
     if fs::write(&staged, rewritten).is_err() {
         return unreadable();
     }
-    let _ = fs::set_permissions(&staged, std::os::unix::fs::PermissionsExt::from_mode(0o600));
-    if bash_function(env, "_restore_validate", &[&staged], true) != 0 {
+    if fs::set_permissions(&staged, std::os::unix::fs::PermissionsExt::from_mode(0o600)).is_err() {
+        return fail(env, b"Could not secure the staged config.json.");
+    }
+    if bash_function(env, &stage.0, "_restore_validate", &[&staged], true) != 0 {
         return fail(
             env,
             "Backup's config.json failed validation \u{2014} existing config left untouched."
@@ -246,12 +270,18 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
         );
     }
     let manifest = fs::read(stage.0.join("rigforge-backup.json")).unwrap_or_default();
-    let source = keep_chars(&field_or_empty(&manifest, "source_host"), b"._:-");
+    let source = keep_chars(&field_or_empty(&manifest, "source_host", mode), b"._:-");
     if !source.is_empty() {
         info(env, &joined(&[b"Backup was made on host: ", &source]));
     }
 
     let wr_path = PathBuf::from(&wr);
-    let code = bash_function(env, "_restore_commit", &[&stage.0, &wr_path], false);
+    let code = bash_function(
+        env,
+        &stage.0,
+        "_restore_commit",
+        &[&stage.0, &wr_path],
+        false,
+    );
     ExitCode::from(code)
 }

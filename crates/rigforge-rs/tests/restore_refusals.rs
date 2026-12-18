@@ -183,20 +183,88 @@ fn the_backup_home_dir_is_replaced_and_the_formatting_matches_jq() {
 }
 
 #[test]
-fn an_unreachable_bash_is_not_needed_to_refuse_a_bad_archive() {
+fn a_bad_archive_is_refused_before_bash_is_needed() {
     let (t, tmp) = setup("nobash");
     let archive = t.join("junk.tar.gz");
     fs::write(&archive, "junk").expect("junk");
-    fs::set_permissions(&archive, fs::Permissions::from_mode(0o600)).expect("chmod");
+    let bin = scratch("nobash-bin");
+    for tool in ["tar", "mktemp"] {
+        let found = Command::new("sh")
+            .args(["-c", &format!("command -v {tool}")])
+            .output()
+            .expect("which");
+        let path = String::from_utf8_lossy(&found.stdout).trim().to_string();
+        std::os::unix::fs::symlink(path, bin.join(tool)).expect("link tool");
+    }
     let out = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"))
         .args(["restore", "-y"])
         .arg(&archive)
         .env("RIGFORGE_HOME", &t)
-        .env("PATH", "/nonexistent-dir:/usr/bin:/bin")
+        .env("PATH", &bin)
         .env("TMPDIR", &tmp)
         .env("NO_COLOR", "1")
         .output()
         .expect("runs");
     assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is it a RigForge backup?"));
+    assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+}
+
+#[test]
+fn a_failing_commit_aborts_with_the_restore_footer_like_bash() {
+    let mut seen = Vec::new();
+    for impl_name in ["bash", "rust"] {
+        let (t, tmp) = setup(&format!("footer-{impl_name}"));
+        fs::write(t.join("data"), "a file where the worker folder should be").expect("blocker");
+        let bin = scratch(&format!("footer-bin-{impl_name}"));
+        fs::write(bin.join("sudo"), "#!/bin/sh\nexit 1\n").expect("sudo stub");
+        fs::set_permissions(bin.join("sudo"), fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut backup = plain(BACKUP_CONFIG);
+        backup
+            .members
+            .push(("tune-overrides.json", "{\"threads\":4}\n".into()));
+        let archive = pack(&t, &backup, &[]);
+        let arg = archive.display().to_string();
+        let out = run_path(
+            &t,
+            impl_name,
+            &tmp,
+            &["restore", "-y", &arg],
+            "",
+            Some(&bin),
+        );
+        assert_eq!(
+            fs::read_dir(&tmp).expect("tmp").count(),
+            0,
+            "{impl_name} left staging"
+        );
+        seen.push((normalised(&out, &t), disk(&t)));
+    }
+    assert_eq!(seen[0], seen[1]);
+    assert_eq!(seen[0].0.2, Some(1), "{:?}", seen[0]);
+    assert!(
+        seen[0].0.1.contains("aborted while running 'restore'"),
+        "{:?}",
+        seen[0]
+    );
+}
+
+#[test]
+fn a_live_config_beyond_the_native_limit_is_refused_instead_of_misread() {
+    let (t, tmp) = setup("oversize");
+    let big = format!(
+        "{{\"HOME_DIR\":\"/srv/h\",\"pad\":\"{}\"}}\n",
+        "a".repeat(1_100_000)
+    );
+    fs::write(t.join("config.json"), &big).expect("config");
+    let archive = pack(&t, &plain(BACKUP_CONFIG), &[]);
+    let arg = archive.display().to_string();
+    let out = run(&t, "rust", &tmp, &["restore", "-y", &arg], "");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("too large for the native restore"));
+    assert_eq!(
+        fs::read_to_string(t.join("config.json")).expect("config"),
+        big
+    );
     assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
 }

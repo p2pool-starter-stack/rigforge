@@ -6,7 +6,7 @@ use crate::ops::{alt, raw_text, set_key};
 
 const HOME_KEY: &str = "HOME_DIR";
 
-pub fn field_or_empty(text: &[u8], key: &str) -> Vec<u8> {
+pub fn field_or_empty(text: &[u8], key: &str, mode: JqMode) -> Vec<u8> {
     let (docs, _) = parse_prefix(text, &CONFIG);
     let mut out = String::new();
     for doc in docs {
@@ -17,12 +17,12 @@ pub fn field_or_empty(text: &[u8], key: &str) -> Vec<u8> {
         if matches!(value, Value::Null | Value::Bool(false)) {
             continue;
         }
-        out.push_str(&raw_text(&value, JqMode::Literal));
+        out.push_str(&raw_text(&value, mode));
     }
     out.into_bytes()
 }
 
-pub fn old_home(text: &[u8]) -> Vec<u8> {
+pub fn old_home(text: &[u8], mode: JqMode) -> Vec<u8> {
     let (docs, _) = parse_prefix(text, &CONFIG);
     let mut out = String::new();
     for doc in docs {
@@ -32,13 +32,13 @@ pub fn old_home(text: &[u8]) -> Vec<u8> {
         let home = doc.get(HOME_KEY).cloned().unwrap_or(Value::Null);
         match alt(home, Value::Str(String::new())) {
             Value::Str(s) => out.push_str(&s),
-            other => out.push_str(&compact(&other, JqMode::Literal)),
+            other => out.push_str(&compact(&other, mode)),
         }
     }
     out.into_bytes()
 }
 
-pub fn rewrite_home(text: &[u8], home: &str) -> Option<String> {
+pub fn rewrite_home(text: &[u8], home: &str, mode: JqMode) -> Option<String> {
     let (docs, err) = parse_prefix(text, &CONFIG);
     if err.is_some() {
         return None;
@@ -54,7 +54,7 @@ pub fn rewrite_home(text: &[u8], home: &str) -> Option<String> {
             }
             other => other,
         };
-        out.push_str(&pretty(&doc, JqMode::Literal));
+        out.push_str(&pretty(&doc, mode));
         out.push('\n');
     }
     Some(out)
@@ -86,50 +86,72 @@ pub fn answer_is_yes(line: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::num::JqMode;
 
     #[test]
     fn field_or_empty_skips_null_false_and_non_objects() {
-        assert_eq!(field_or_empty(br#"{"a":"x"}"#, "a"), b"x\n");
-        assert_eq!(field_or_empty(br#"{"a":null}"#, "a"), b"");
-        assert_eq!(field_or_empty(br#"{"a":false}"#, "a"), b"");
-        assert_eq!(field_or_empty(br#"{"a":0}"#, "a"), b"0\n");
-        assert_eq!(field_or_empty(br#"[1] {"a":"y"}"#, "a"), b"y\n");
-        assert_eq!(field_or_empty(b"{", "a"), b"");
-        assert_eq!(field_or_empty(br#"{"a":"p"} {"a":"q"}"#, "a"), b"p\nq\n");
+        assert_eq!(
+            field_or_empty(br#"{"a":"x"}"#, "a", JqMode::Literal),
+            b"x\n"
+        );
+        assert_eq!(field_or_empty(br#"{"a":null}"#, "a", JqMode::Literal), b"");
+        assert_eq!(field_or_empty(br#"{"a":false}"#, "a", JqMode::Literal), b"");
+        assert_eq!(field_or_empty(br#"{"a":0}"#, "a", JqMode::Literal), b"0\n");
+        assert_eq!(
+            field_or_empty(br#"[1] {"a":"y"}"#, "a", JqMode::Literal),
+            b"y\n"
+        );
+        assert_eq!(field_or_empty(b"{", "a", JqMode::Literal), b"");
+        assert_eq!(
+            field_or_empty(br#"{"a":"p"} {"a":"q"}"#, "a", JqMode::Literal),
+            b"p\nq\n"
+        );
     }
 
     #[test]
     fn old_home_is_tostring_of_the_value_or_empty() {
-        assert_eq!(old_home(br#"{"HOME_DIR":"/d/r"}"#), b"/d/r");
-        assert_eq!(old_home(br#"{}"#), b"");
-        assert_eq!(old_home(br#"{"HOME_DIR":null}"#), b"");
-        assert_eq!(old_home(br#"{"HOME_DIR":7}"#), b"7");
-        assert_eq!(old_home(br#"{"HOME_DIR":[1,"a"]}"#), br#"[1,"a"]"#);
-        assert_eq!(old_home(b"[1]"), b"");
-        assert_eq!(old_home(br#"{"HOME_DIR":"/a"} {"HOME_DIR":"/b"}"#), b"/a/b");
+        assert_eq!(
+            old_home(br#"{"HOME_DIR":"/d/r"}"#, JqMode::Literal),
+            b"/d/r"
+        );
+        assert_eq!(old_home(br#"{}"#, JqMode::Literal), b"");
+        assert_eq!(old_home(br#"{"HOME_DIR":null}"#, JqMode::Literal), b"");
+        assert_eq!(old_home(br#"{"HOME_DIR":7}"#, JqMode::Literal), b"7");
+        assert_eq!(
+            old_home(br#"{"HOME_DIR":[1,"a"]}"#, JqMode::Literal),
+            br#"[1,"a"]"#
+        );
+        assert_eq!(old_home(b"[1]", JqMode::Literal), b"");
+        assert_eq!(
+            old_home(br#"{"HOME_DIR":"/a"} {"HOME_DIR":"/b"}"#, JqMode::Literal),
+            b"/a/b"
+        );
     }
 
     #[test]
     fn rewrite_home_sets_deletes_and_passes_non_objects_through() {
         assert_eq!(
-            rewrite_home(br#"{"HOME_DIR":"/old","a":1}"#, "/new").as_deref(),
+            rewrite_home(br#"{"HOME_DIR":"/old","a":1}"#, "/new", JqMode::Literal).as_deref(),
             Some("{\n  \"HOME_DIR\": \"/new\",\n  \"a\": 1\n}\n")
         );
         assert_eq!(
-            rewrite_home(br#"{"a":1}"#, "/new").as_deref(),
+            rewrite_home(br#"{"a":1}"#, "/new", JqMode::Literal).as_deref(),
             Some("{\n  \"a\": 1,\n  \"HOME_DIR\": \"/new\"\n}\n")
         );
         assert_eq!(
-            rewrite_home(br#"{"HOME_DIR":"/old","a":1}"#, "").as_deref(),
+            rewrite_home(br#"{"HOME_DIR":"/old","a":1}"#, "", JqMode::Literal).as_deref(),
             Some("{\n  \"a\": 1\n}\n")
         );
         assert_eq!(
-            rewrite_home(b"[1,2]", "/x").as_deref(),
+            rewrite_home(b"[1,2]", "/x", JqMode::Literal).as_deref(),
             Some("[\n  1,\n  2\n]\n")
         );
-        assert_eq!(rewrite_home(b"", "/x").as_deref(), Some(""));
-        assert_eq!(rewrite_home(b"{", "/x"), None);
-        assert_eq!(rewrite_home(br#"{"a":1} x"#, "/x"), None);
+        assert_eq!(
+            rewrite_home(b"", "/x", JqMode::Literal).as_deref(),
+            Some("")
+        );
+        assert_eq!(rewrite_home(b"{", "/x", JqMode::Literal), None);
+        assert_eq!(rewrite_home(br#"{"a":1} x"#, "/x", JqMode::Literal), None);
     }
 
     #[test]

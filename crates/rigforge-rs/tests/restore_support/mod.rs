@@ -36,7 +36,23 @@ pub fn tree(name: &str) -> PathBuf {
 }
 
 pub fn run(tree: &Path, impl_name: &str, tmp: &Path, args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new("bash")
+    run_path(tree, impl_name, tmp, args, stdin, None)
+}
+
+pub fn run_path(
+    tree: &Path,
+    impl_name: &str,
+    tmp: &Path,
+    args: &[&str],
+    stdin: &str,
+    path: Option<&Path>,
+) -> Output {
+    let mut cmd = Command::new("bash");
+    if let Some(dir) = path {
+        let old = std::env::var("PATH").expect("PATH");
+        cmd.env("PATH", format!("{}:{old}", dir.display()));
+    }
+    let mut child = cmd
         .arg(tree.join("rigforge.sh"))
         .args(args)
         .current_dir(tree)
