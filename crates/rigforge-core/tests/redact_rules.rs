@@ -48,9 +48,12 @@ fn the_streaming_redactor_keeps_strings_and_separators_intact() -> TestResult {
     }
     let mut long = b"{\"note\":\"".to_vec();
     let mut kept = Vec::new();
-    for _ in 0..3 {
-        kept.extend(std::iter::repeat_n(b' ', 40_000));
+    for spaces in [65_526, 65_534, 40_000] {
+        kept.extend(std::iter::repeat_n(b' ', spaces));
         kept.extend_from_slice(b"\\\"\\t \\\\x");
+    }
+    if long.len() + 65_526 != 65_535 {
+        return Err(String::from("the first escape must end the first chunk"));
     }
     long.extend_from_slice(&kept);
     long.extend_from_slice(b"\"}");
@@ -60,6 +63,15 @@ fn the_streaming_redactor_keeps_strings_and_separators_intact() -> TestResult {
     expected.extend_from_slice(b"\"\n}\n");
     if out != expected {
         return Err(String::from("a string spanning chunk boundaries changed"));
+    }
+    let mut secret = b"{\"pools\":[{\"pass\":\"".to_vec();
+    secret.extend(std::iter::repeat_n(b' ', 70_000));
+    secret.extend_from_slice(b"FAKEPASS_b0a7\"}]}");
+    let out = redact_reader(&secret[..]).map_err(|e| e.to_string())?;
+    if String::from_utf8_lossy(&out).contains("FAKEPASS") || Ok(out) != redact_bytes(&secret) {
+        return Err(String::from(
+            "a padded secret spanning chunks was not redacted",
+        ));
     }
     let mut padded = b"{}".to_vec();
     padded.extend(std::iter::repeat_n(b' ', 1_048_575));

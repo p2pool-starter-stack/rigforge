@@ -165,62 +165,62 @@ fn an_existing_directory_at_the_archive_name_is_left_alone() {
 #[test]
 fn a_terminated_run_leaves_no_partial_archive_or_staging() {
     use std::fs;
+    use std::os::unix::process::CommandExt;
     use std::time::{Duration, Instant};
     let real_tar = ["/usr/bin/tar", "/bin/tar"]
         .into_iter()
         .find(|p| std::path::Path::new(p).exists())
         .expect("tar");
-    for impl_name in ["bash", "rust"] {
-        let rig = Rig::new(&format!("sigterm-{impl_name}"), FULL);
-        populate(&rig);
-        let marker = rig.root.join("tar-started");
-        let done = rig.root.join("tar-done");
-        rig.stub(
-            "tar",
-            &format!(
-                ": >\"{}\"\nsleep 2\n\"{real_tar}\" \"$@\"\nrc=$?\n: >\"{}\"\nexit $rc",
-                marker.display(),
-                done.display()
-            ),
-        );
-        let mut child = rig
-            .command(impl_name, &["support-bundle"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("spawn");
-        let start = Instant::now();
-        while !marker.exists() {
-            assert!(
-                start.elapsed() < Duration::from_secs(60),
-                "{impl_name}: tar never started"
+    for group in [false, true] {
+        for impl_name in ["bash", "rust"] {
+            let label = format!("{impl_name} group={group}");
+            let rig = Rig::new(&format!("sigterm-{impl_name}-{group}"), FULL);
+            populate(&rig);
+            let marker = rig.root.join("tar-started");
+            rig.stub(
+                "tar",
+                &format!(
+                    ": >\"{}\"\nsleep 2\nexec \"{real_tar}\" \"$@\"",
+                    marker.display()
+                ),
             );
-            std::thread::sleep(Duration::from_millis(20));
+            let mut child = rig
+                .command(impl_name, &["support-bundle"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .process_group(0)
+                .spawn()
+                .expect("spawn");
+            let start = Instant::now();
+            while !marker.exists() {
+                assert!(
+                    start.elapsed() < Duration::from_secs(60),
+                    "{label}: tar never started"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let target = if group {
+                format!("-{}", child.id())
+            } else {
+                child.id().to_string()
+            };
+            let killed = std::process::Command::new("kill")
+                .args(["-TERM", "--", &target])
+                .status()
+                .expect("kill");
+            assert!(killed.success(), "{label}: kill");
+            let _ = child.wait();
+            std::thread::sleep(Duration::from_secs(4));
+            let left: Vec<String> = fs::read_dir(&rig.root)
+                .expect("root")
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| {
+                    n.starts_with(".rigforge-support") || n.starts_with("rigforge-support-")
+                })
+                .collect();
+            assert!(left.is_empty(), "{label}: left {left:?}");
+            assert_eq!(rig.staging_left(), 0, "{label}: staging left");
         }
-        let killed = std::process::Command::new("kill")
-            .args(["-TERM", &child.id().to_string()])
-            .status()
-            .expect("kill");
-        assert!(killed.success(), "{impl_name}: kill");
-        let _ = child.wait();
-        while !done.exists() {
-            assert!(
-                start.elapsed() < Duration::from_secs(60),
-                "{impl_name}: tar never finished"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        std::thread::sleep(Duration::from_millis(500));
-        let partials: Vec<_> = fs::read_dir(&rig.root)
-            .expect("root")
-            .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(".rigforge-support")
-            })
-            .collect();
-        assert!(partials.is_empty(), "{impl_name}: partial archive left");
-        assert_eq!(rig.staging_left(), 0, "{impl_name}: staging left");
     }
 }

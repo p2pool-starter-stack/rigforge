@@ -10,12 +10,14 @@ use rigforge_core::verbs::{self, Context, Outcome};
 use crate::support_collect::{collect, command_text, exit_code, facts, lossy, trim_newlines};
 
 const PUBLISH: &str = r#"umask 077
-tmp=$(mktemp "$1/.rigforge-support.XXXXXX") || exit
+tmp=
 trap 'rm -f "$tmp"; rm -rf "$3"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+tmp=$(mktemp "$1/.rigforge-support.XXXXXX") || exit
 tar -czf "$tmp" -C "$3" . || exit
+kill -0 "$PPID" 2>/dev/null || exit 143
 [ ! -e "$2" ] && [ ! -L "$2" ] || exit 75
 ln "$tmp" "$2" 2>/dev/null && exit 0
 [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$tmp" "$2" 2>/dev/null || exit 75"#;
