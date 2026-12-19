@@ -836,15 +836,20 @@ How a change flows:
    The body is empty or `{}`; any other body is `400`, and no URL, host or tag is ever accepted.
    Only `ACCESS_TOKEN` and the names in `ACCESS_TOKENS_UPDATE` may call it (`401` for a missing,
    wrong or derived read token, `403` for an ungranted named token). It is refused with `409`
-   while a check or an upgrade is in flight and with `429` plus `retry_after` inside 60 seconds
-   of the last check. Like restart, it is staged (`update-check-*.json`, the same durable queue) and
+   while a check is staged or running, or while a control run (an upgrade, say) reports `started`,
+   and with `429` plus `retry_after` inside 60 seconds of the last check. The root oneshot keeps
+   its own root-owned 60-second stamp and records `throttled` for a request that reaches it
+   sooner, whatever the receiver admitted, so a compromised receiver cannot make the rig dial out
+   in a loop. Like restart, it is staged (`update-check-*.json`, the same durable queue) and
    returns `202` with a `change_id`; the root oneshot `rigforge-control-update-check.service`
    (fired by `rigforge-control-update-check.path`, installed whenever `control` is enabled) runs
    it, so the unprivileged receiver never touches the network. A request the oneshot reaches
-   more than ten minutes after it was accepted, or while another control run holds the privileged
-   lock, is `rejected` and makes no request. Poll `GET :8082/status?change_id=<id>`: `pending`,
-   then `applied` with an `update_check` object, or `failed` with a `reason` that carries no token
-   or path. The record has `verb: "update-check"` and empty `changed_keys`.
+   more than ten minutes after it was accepted is `rejected` and makes no request. The check is
+   read-only, so it takes no control lock and never blocks an apply, upgrade or restart, and it
+   keeps its own status file instead of the shared `GET /status` record. Poll
+   `GET :8082/status?change_id=<id>`: `pending`, then `applied` with an `update_check` object, or
+   `failed` with a fixed `reason` that carries no token, path or text from the updater. The record
+   has `verb: "update-check"` and empty `changed_keys`.
 
    ```json
    {"status": "applied", "verb": "update-check", "update_check": {
@@ -860,9 +865,10 @@ How a change flows:
    downloaded or installed. `os.available` is the release the channel offers (`newer` is false
    when it equals the running version), `rigforge.available` is `null` because RigForge travels
    inside the OS bundle, and `note` carries the channel's own warning when its listing looks stale
-   or replayed. `listing_seen_at` is the UTC time the rig read that listing. An image without the
-   updater, a refused or unreachable channel, or an updater that has not answered within 240
-   seconds ends as `failed`. On a **standalone** install, with no image updater, the oneshot reads
+   or replayed (one of two fixed sentences, never the updater's own wording). `listing_seen_at` is
+   the UTC time the rig read that listing. An image without the updater, a refused or unreachable
+   channel (run `pithead rig-update check` on the rig for the reason), or an updater that has not
+   answered within 240 seconds ends as `failed`. On a **standalone** install, with no image updater, the oneshot reads
    the latest RigForge release from the GitHub API, through `tor_socks5` when that is set (and then
    with no direct fallback; the answer is `failed` if the proxy cannot reach it) or directly when it
    is not. `kind` is `standalone`, `os` is `null`, and `rigforge.available` is the latest tag; the
