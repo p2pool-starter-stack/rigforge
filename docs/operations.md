@@ -842,7 +842,7 @@ How a change flows:
    its `error` text, and a refused request is not counted. A request is counted only once its
    token is valid and holds the update scope, and, for a route that starts an update, no update is in flight: a missing or wrong token
    is the failed-authentication limit's business, an ungranted token gets `403`, and a request
-   refused with `409` costs nothing. Status polls have no `409`. The checks run in that order: `401`, `403`, `409`, `429`.
+   refused with `409` costs nothing. Status polls have no `409`. After the failed-authentication limit, the checks run in that order: `401`, `403`, `409`, `429`.
    The counters are not persisted: they start empty whenever the receiver starts, including after
    a reboot, and hold at most 80 timestamps per configured token.
    `GET :8082/update/status` answers with the last update-check record the rig wrote to the

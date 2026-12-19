@@ -16,7 +16,7 @@ A named token holds the update scope only when its name is listed in `ACCESS_TOK
 
 ### D2. The status code matrix
 
-For an update-scoped route: no, wrong or derived read token is `401`; a valid token without the scope is `403`; a request that would start an update while one is staged or running is `409`; a request over a limit is `429`. The checks run in that order. `GET /update/status` starts nothing, so it has no `409`.
+For an update-scoped route: no, wrong or derived read token is `401`; a valid token without the scope is `403`; a request that would start an update while one is staged or running is `409`; a request over a limit is `429`. After the failed-authentication limit (D3), which answers `429` first, the checks run in that order. `GET /update/status` starts nothing, so it has no `409`.
 
 ### D3. Request limits, in memory, per source and per token
 
