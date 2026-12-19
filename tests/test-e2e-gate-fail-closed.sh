@@ -101,6 +101,22 @@ pit_cleanup_case() { # apply failure -> rc:config:snapshot
     printf '%s:%s:%s\n' "$rc" "$(cat "$d/config")" "$([ -f "$d/saved" ] && echo kept || echo removed)"
 }
 assert_eq "pithead cleanup restores bytes and removes a successful snapshot" "$(pit_cleanup_case 0)" "0:original:removed"
+pit_cleanup_dash_case() {
+    local d="$T491/cleanup-dash"
+    mkdir -p "$d"
+    printf original >"$d/saved"
+    printf meta >"$d/dash-meta"
+    printf body >"$d/dash-body"
+    (
+        eval "$PIT_CLEAN"
+        eval "$PIT_RESTORE"
+        systemctl() { return 1; }
+        SAVED_XMRIG_ACTIVE=0 SAVED_CFG="$d/saved" CFG="$d/config" RIGFORGE="$T491/rigforge" HAMMER_PIDS=""
+        RIG_LOCK_HOLDER="$d/holder" FAIL_APPLY=0 DASH_META_FILE="$d/dash-meta" DASH_BODY_FILE="$d/dash-body" _cleanup
+    ) >/dev/null 2>&1 || true
+    printf '%s:%s\n' "$([ -e "$d/dash-meta" ] && echo kept || echo removed)" "$([ -e "$d/dash-body" ] && echo kept || echo removed)"
+}
+assert_eq "pithead cleanup removes the dashboard diagnostics files left by a die (F769-4)" "$(pit_cleanup_dash_case)" "removed:removed"
 pit_cleanup_status_case() {
     local d="$T491/cleanup-status"
     mkdir -p "$d"

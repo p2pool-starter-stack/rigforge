@@ -101,6 +101,7 @@ _cleanup() {
     refresh_profile_finish || cleanup_ok=0
     if [ -n "${THREAD_PROFILE_SAVED:-}" ]; then thread_profile_restore || threads_ok=0; fi
     hammer_stop
+    rm -f "${DASH_META_FILE:-}" "${DASH_BODY_FILE:-}"
     if [ -n "$SAVED_CFG" ] && [ -f "$SAVED_CFG" ] && cp "$SAVED_CFG" "$CFG" &&
         [ "$threads_ok" = 1 ] && "$RIGFORGE" apply >/dev/null 2>&1 && cmp -s "$SAVED_CFG" "$CFG"; then
         :

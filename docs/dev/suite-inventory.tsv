@@ -247,7 +247,7 @@ section	unit: e2e-real perf record gate (#214/#267)	run.sh	unit: e2e-real perf r
 section	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	5	-
 sourced	tests/test-e2e-apt-prereqs.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	10	-
 sourced	tests/test-e2e-dashboard.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	58	-
-sourced	tests/test-e2e-gate-fail-closed.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	152	-
+sourced	tests/test-e2e-gate-fail-closed.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	153	-
 sourced	tests/test-e2e-hammer.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	16	-
 section	unit: rig_lock — the shared-rig flock (#183)	run.sh	unit: rig_lock — the shared-rig flock (#183)	24	-
 section	contract guard: wire-shape fixtures (#351)	run.sh	contract guard: wire-shape fixtures (#351)	10	-
