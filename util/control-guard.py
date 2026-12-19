@@ -183,7 +183,7 @@ def restart_rate_limited(state_dir, now=None):
 
 def update_in_flight(state_dir):
     try:
-        if any(n.startswith("upgrade-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
+        if any(n.startswith(("upgrade-", "update-")) and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
             return True
         path = os.path.join(state_dir, "status.json")
         with open(path) as f:
@@ -241,6 +241,48 @@ def release_response(state_dir, stage, mark):
         print("control release bookkeeping failed: %s" % e, file=sys.stderr)
         return 500, "Internal Server Error", {"error": "could not record the release before staging it; nothing was staged"}
     return stage_response(state_dir, stage, "release", b'{"release":true}', cid)
+
+
+def _semver(value):
+    m = re.fullmatch(r"v?([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})", value) if isinstance(value, str) else None
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def _tor_effective(cfg_path):
+    try:
+        with open(cfg_path) as f:
+            tor = json.load(f).get("tor_socks5", "appliance-default" if os.environ.get("RIGFORGE_APPLIANCE") == "1" else None)
+    except (OSError, ValueError):
+        return False
+    return isinstance(tor, str) and tor != ""
+
+
+def update_request(state_dir, stage, body, cfg_path, running):
+    if not isinstance(body, dict) or not set(body) <= {"tag", "coordinator_version"}:
+        return 400, "Bad Request", {"error": 'body must be a JSON object carrying only the optional "tag" and "coordinator_version" fields'}
+    tag = body.get("tag")
+    if "tag" in body and (not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)):
+        return 400, "Bad Request", {"error": "tag must be a release tag of the form vX.Y.Z"}
+    coord = _semver(body.get("coordinator_version")) if "coordinator_version" in body else None
+    if "coordinator_version" in body and coord is None:
+        return 400, "Bad Request", {"error": "coordinator_version must be a version of the form X.Y.Z"}
+    if not _tor_effective(cfg_path):
+        return 403, "Forbidden", {"error": "update is refused on a DIY rig without tor_socks5 set; use the git /upgrade path (\"control_upgrade\": \"enabled\") instead"}
+    if tag:
+        target = _semver(tag)
+        current = _semver(running)
+        if current is None:
+            return 503, "Service Unavailable", {"error": "running version unknown; refusing to judge the target until the control unit is re-rendered"}
+        if target <= current:
+            return 400, "Bad Request", {"error": "refused: target %s is not newer than the running version v%s" % (tag, ".".join(str(x) for x in current))}
+        if coord is not None and target > coord:
+            return 400, "Bad Request", {"error": "refused: target %s is above the coordinator version v%s" % (tag, ".".join(str(x) for x in coord))}
+    staged = {}
+    if tag:
+        staged["tag"] = tag
+    if coord is not None:
+        staged["coordinator_version"] = ".".join(str(x) for x in coord)
+    return stage_response(state_dir, stage, "update", json.dumps(staged).encode(), os.urandom(8).hex())
 
 
 UPDATE_STATUS_FILE = "update-check-status.json"

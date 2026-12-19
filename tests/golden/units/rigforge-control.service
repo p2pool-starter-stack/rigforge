@@ -13,6 +13,7 @@ LoadCredential=server:@LIB@/util/control-server.py
 LoadCredential=control-guard.py:@LIB@/util/control-guard.py
 Environment=RIGFORGE_API_PORT=8081
 Environment=RIGFORGE_APPLIANCE=0
+Environment=RIGFORGE_VERSION=1.19.0
 Restart=always
 RestartSec=5
 DynamicUser=yes

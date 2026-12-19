@@ -13,6 +13,7 @@ LoadCredential=server:$SCRIPT_DIR/util/control-server.py
 LoadCredential=control-guard.py:$SCRIPT_DIR/util/control-guard.py
 Environment=RIGFORGE_API_PORT=$API_PORT
 Environment=RIGFORGE_APPLIANCE=$RIGFORGE_APPLIANCE
+Environment=RIGFORGE_VERSION=$RIGFORGE_VERSION
 Restart=always
 RestartSec=5
 DynamicUser=yes
