@@ -20,7 +20,7 @@ pub struct Env<'a> {
     pub color: bool,
 }
 
-struct Stage(PathBuf);
+pub struct Stage(pub PathBuf);
 
 impl Drop for Stage {
     fn drop(&mut self) {
@@ -28,7 +28,7 @@ impl Drop for Stage {
     }
 }
 
-fn line(env: &Env<'_>, tag: &str, hue: &str, msg: &[u8]) -> Vec<u8> {
+pub fn line(env: &Env<'_>, tag: &str, hue: &str, msg: &[u8]) -> Vec<u8> {
     let (on, off) = if env.color {
         (hue, "\\033[0m")
     } else {
@@ -39,7 +39,7 @@ fn line(env: &Env<'_>, tag: &str, hue: &str, msg: &[u8]) -> Vec<u8> {
     echo_e(&out)
 }
 
-fn fail(env: &Env<'_>, msg: &[u8]) -> ExitCode {
+pub fn fail(env: &Env<'_>, msg: &[u8]) -> ExitCode {
     let _ = std::io::stderr()
         .lock()
         .write_all(&line(env, "ERROR", "\\033[1;31m", msg));
@@ -60,21 +60,21 @@ fn aborted(env: &Env<'_>, code: u8) -> Vec<u8> {
     out
 }
 
-fn info(env: &Env<'_>, msg: &[u8]) {
+pub fn info(env: &Env<'_>, msg: &[u8]) {
     let _ = std::io::stdout()
         .lock()
         .write_all(&line(env, "INFO", "\\033[1;32m", msg));
 }
 
-fn bytes(path: &Path) -> &[u8] {
+pub fn bytes(path: &Path) -> &[u8] {
     path.as_os_str().as_bytes()
 }
 
-fn joined(parts: &[&[u8]]) -> Vec<u8> {
+pub fn joined(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
 
-fn make_stage() -> Option<Stage> {
+pub fn make_stage() -> Option<Stage> {
     let path = command_text("mktemp", &["-d"])?;
     if path.is_empty() {
         return None;
@@ -97,7 +97,7 @@ fn read_version(lib: &Path) -> Vec<u8> {
     }
 }
 
-fn command_text(program: &str, args: &[&str]) -> Option<Vec<u8>> {
+pub fn command_text(program: &str, args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
