@@ -138,11 +138,7 @@ _control_update_check_listing() {
     *replayed*) note="the release channel may have replayed an older listing" ;;
     *"stale or frozen"*) note="the release channel may be stale or frozen" ;;
     esac
-    jq -n --arg r "$run" --arg o "$offered" --arg n "$note" --arg rf "${2:-}" --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{
-        kind: "appliance", listing_seen_at: $when,
-        os: {running: $r, available: $o, newer: (([$r, $o] | map(split(".") | map(tonumber)) | .[0] < .[1]))},
-        rigforge: {running: $rf, available: null, note: "RigForge ships inside the OS bundle on an appliance"},
-        note: (if $n == "" then null else $n end)}'
+    jq -n --arg r "$run" --arg o "$offered" --arg n "$note" --arg rf "${2:-}" --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{kind: "appliance", listing_seen_at: $when, os: {running: $r, available: $o, newer: (([$r, $o] | map(split(".") | map(tonumber)) | .[0] < .[1]))}, rigforge: {running: $rf, available: null, note: "RigForge ships inside the OS bundle on an appliance"}, note: (if $n == "" then null else $n end)}'
 }
 
 _control_update_check_run() {
@@ -174,10 +170,7 @@ _control_update_check_run() {
         UPDATE_CHECK_FAIL="the RigForge release listing could not be read$([ -z "$(_tor_socks5 2>/dev/null)" ] || printf ' through tor_socks5 (no direct fallback)'); nothing was changed"
         return 1
     fi
-    UPDATE_CHECK_JSON=$(jq -n --arg r "$running" --arg a "$remote" --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{
-        kind: "standalone", listing_seen_at: $when, os: null,
-        rigforge: {running: $r, available: $a, newer: (($r | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (([$r, $a] | map(split(".") | map(tonumber))) | .[0] < .[1]))},
-        note: "standalone install: update with the git upgrade path"}')
+    UPDATE_CHECK_JSON=$(jq -n --arg r "$running" --arg a "$remote" --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{kind: "standalone", listing_seen_at: $when, os: null, rigforge: {running: $r, available: $a, newer: (($r | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (([$r, $a] | map(split(".") | map(tonumber))) | .[0] < .[1]))}, note: "standalone install: update with the git upgrade path"}')
 }
 
 control_update_check() {

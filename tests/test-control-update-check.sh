@@ -15,6 +15,7 @@ cuc_run() {
     case "$mode" in
     offer) printf '#!/bin/sh\necho "x" >>"%s/ran"\necho "rig-update: running v2.0.3, release channel offers v2.0.5 (1234 bytes) — nothing installed."\n' "$d" >"$d/pithead" ;;
     same) printf '#!/bin/sh\necho "rig-update: running v2.0.5, release channel offers v2.0.5 (1234 bytes) — nothing installed."\necho "rig-update: this rig already runs v2.0.5."\necho "rig-update: the release channel has not advanced since /secret/path — it may be stale or frozen."\n' >"$d/pithead" ;;
+    replay) printf '#!/bin/sh\necho "rig-update: running v2.0.3, release channel offers v2.0.4 (1 bytes) — nothing installed."\necho "rig-update: the release channel offered v2.0.4 after its last listing showed v2.0.5 — treat this as a possible replayed listing."\n' >"$d/pithead" ;;
     refuse) printf '#!/bin/sh\necho "rig-update: the update channel could not be reached (curl exit 7) — nothing was changed." >&2\nexit 1\n' >"$d/pithead" ;;
     garble) printf '#!/bin/sh\necho "hello"\n' >"$d/pithead" ;;
     slow) printf '#!/bin/sh\nsleep 5\n' >"$d/pithead" ;;
@@ -59,6 +60,8 @@ assert_eq "update-check: the staged request is consumed and the in-flight marker
 assert_eq "update-check: the active marker covers the claim-to-started handoff" "$(cat "$SANDBOX/cuc-run/handoff" 2>/dev/null)" "active"
 s="$(cuc_run 1 same free)"
 assert_eq "update-check: an equal version is reported as not newer, with the channel's own note" "$(uj "$s" '.update_check | "\(.os.newer)|\(.note)"')" "false|the release channel may be stale or frozen"
+s="$(cuc_run 1 replay free)"
+assert_eq "update-check: a replayed channel listing is flagged with a fixed sentence" "$(uj "$s" '.update_check.note')" "the release channel may have replayed an older listing"
 s="$(cuc_run 1 refuse free)"
 assert_eq "update-check: a refused or unreachable channel records failed with a fixed reason and none of the updater's text" "$(uj "$s" '.status + "|" + (.reason | startswith("the image updater refused the check (exit 1)") | tostring) + "|" + (.update_check | tostring)')" "failed|true|null"
 assert_absent "update-check: the updater's own wording never reaches the record" "$s" "curl exit"
