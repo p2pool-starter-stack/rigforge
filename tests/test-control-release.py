@@ -68,11 +68,21 @@ with tempfile.TemporaryDirectory() as d:
 
         code, body = call("/restart", NAMED)
         assert code == 409 and body["error"] == "a release is in flight", (code, body)
+        code, body = call("/release", MASTER)
+        assert code == 409 and body["error"] == "a release is in flight" and len(staged()) == 1, (code, body)
         for n in staged():
             os.unlink(os.path.join(spool, n))
         open(os.path.join(state, "active-release"), "w").write("1")
         code, body = call("/restart", NAMED)
         assert code == 409 and body["error"] == "a release is in flight", (code, body)
+        code, body = call("/release", MASTER)
+        assert code == 409 and not staged(), (code, body)
+        old = time.time() - 3600
+        os.utime(os.path.join(state, "active-release"), (old, old))
+        code, body = call("/release", MASTER)
+        assert code == 202, ("a stale active-release marker from a killed oneshot must not block", code, body)
+        for n in staged():
+            os.unlink(os.path.join(spool, n))
         os.unlink(os.path.join(state, "active-release"))
     finally:
         proc.terminate()

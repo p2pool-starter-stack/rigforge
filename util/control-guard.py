@@ -50,6 +50,8 @@ def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", r
         return 409, "Conflict", "an update is already in flight"
     if scope == "release" and not any(hmac.compare_digest(auth, ("Bearer " + t).encode()) for t in release_tokens):
         return 403, "Forbidden", "release requires the control token (ACCESS_TOKEN)"
+    if scope == "release" and release_in_flight(state_dir):
+        return 409, "Conflict", RELEASE_BUSY
     if scope == "restart":
         if not any(hmac.compare_digest(auth, ("Bearer " + t).encode()) for t in restart_tokens):
             return 403, "Forbidden", "this token is not granted the restart scope"
@@ -96,6 +98,18 @@ RELEASE_BUSY = "a release is in flight"
 UPGRADE_BUSY = "an upgrade is in flight"
 APPLY_BUSY = "an apply is in flight"
 ACTIVE_TTL = 600
+
+
+def release_in_flight(state_dir):
+    try:
+        if any(n.startswith("release-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
+            return True
+    except OSError:
+        pass
+    try:
+        return time.time() - os.stat(os.path.join(state_dir, "active-release")).st_mtime < ACTIVE_TTL
+    except OSError:
+        return False
 
 
 def restart_blocker(state_dir):

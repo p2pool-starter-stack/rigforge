@@ -4,13 +4,16 @@ RIGFORGE_RELEASED=""
 
 _control_release_drop_staged() {
     local spool="$1"
-    rm -f -- "$spool"/pending-*.json "$spool"/upgrade-*.json "$spool"/restart-*.json 2>/dev/null || true
+    rm -f -- "$spool"/pending-*.json "$spool"/upgrade-*.json "$spool"/restart-*.json "$spool"/release-*.json 2>/dev/null || true
 }
 
 _control_release_write_token() {
     local file="$1" token="$2" tmp
-    tmp=$(umask 077 && mktemp "$file.XXXXXX") || return 1
-    if ! printf '%s\n' "$token" >"$tmp" || ! chmod 600 "$tmp" || ! { [ -z "${RIGFORGE_OPERATOR:-}" ] || [ "$(id -u)" -ne 0 ] || chown "$RIGFORGE_OPERATOR" "$tmp"; } || ! mv -f "$tmp" "$file"; then
+    tmp="$file.$$.$RANDOM$RANDOM"
+    if ! (set -C && umask 077 && printf '%s\n' "$token" >"$tmp") 2>/dev/null; then
+        return 1
+    fi
+    if ! { [ -z "${RIGFORGE_OPERATOR:-}" ] || [ "$(id -u)" -ne 0 ] || chown -h "$RIGFORGE_OPERATOR" "$tmp"; } || ! mv -f "$tmp" "$file"; then
         rm -f "$tmp"
         return 1
     fi
@@ -26,7 +29,7 @@ _control_release_install() {
         rm -f "$cand"
         return 1
     fi
-    _rg_config_snapshot "$backup" && chmod 600 "$cand" && _fsync_paths "$cand" && mv -f "$cand" "$CONFIG_JSON" || {
+    _rg_config_snapshot "$backup" && _fsync_paths "$backup" "$(dirname "$backup")" && chmod 600 "$cand" && _fsync_paths "$cand" && mv -f "$cand" "$CONFIG_JSON" || {
         rm -f "$cand"
         return 1
     }
@@ -97,5 +100,7 @@ control_release() {
 control_release_then_apply() {
     RIGFORGE_RELEASED=""
     control_release
+    # shellcheck disable=SC2034
+    RIGFORGE_CONTROL_VERB=""
     [ -n "$RIGFORGE_RELEASED" ] || control_apply
 }

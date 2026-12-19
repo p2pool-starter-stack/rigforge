@@ -54,7 +54,7 @@ crl_run() {
             echo "apply:$(jq -r '.ACCESS_TOKEN + "|" + .control + "|" + .api_allow_from + "|" + .control_upgrade' "$d/config.json")" >>"$d/order"
             [ "$mode" != applyfail ]
         }
-        control_apply() { echo control_apply >>"$d/order"; }
+        control_apply() { echo "control_apply:${RIGFORGE_CONTROL_VERB:-none}" >>"$d/order"; }
         od() {
             if [ "$mode" = mintfail ]; then
                 echo abc
@@ -62,14 +62,18 @@ crl_run() {
             fi
             command od "$@"
         }
-        chmod() {
+        mv() {
             if [ "$mode" = writefail ]; then
                 case "$*" in *released-token*) return 1 ;; esac
             fi
-            command chmod "$@"
+            command mv "$@"
         }
+        if [ "$mode" = createfail ]; then
+            _state_dir() { printf '%s' "$d/missing"; }
+        fi
         _rg_config_snapshot() {
             [ "$mode" != snapfail ] || return 1
+            [ "$mode" != second ] || printf '{"release":true}\n' >"$d/state/spool/release-ffffffffffffffff.json"
             mkdir -p "${1%/*}" && cat "$CONFIG_JSON" >"$1"
         }
         [ "$mode" != jqfail ] || printf '{bad' >"$d/config.json"
@@ -98,14 +102,18 @@ assert_eq "release: a malformed change id is rejected and changes nothing" "$(cr
 crl_run badcand
 assert_eq "release: a re-keyed config that does not parse is refused with the old token intact" "$(crl_status .status)|$(crl_cfg .ACCESS_TOKEN)|$([ -e "$SANDBOX/crl-run/released-token" ] && echo token || echo none)" "failed|$OLD_TOK|none"
 crl_run none
-assert_eq "release: with nothing staged nothing is re-keyed and the normal apply still runs" "$(crl_cfg .ACCESS_TOKEN)|$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "$OLD_TOK|control_apply "
+assert_eq "release: with nothing staged nothing is re-keyed and the normal apply still runs" "$(crl_cfg .ACCESS_TOKEN)|$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "$OLD_TOK|control_apply:none "
 crl_run stopfail
 assert_eq "release: a receiver that cannot be stopped is reported failed, never applied, and no apply runs" "$(crl_status .status)|$(tr '\n' ' ' <"$SANDBOX/crl-run/order")|$(crl_cfg .ACCESS_TOKEN | grep -c "^$OLD_TOK$")" "failed|stop:3 |0"
 assert_eq "release: even then the requests staged with the old token are dropped" "$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')" "0"
 crl_run fsyncfail
 assert_eq "release: a flush failure after the config is installed keeps the new token file and still revokes" "$(crl_status .status)|$([ "$(cat "$SANDBOX/crl-run/released-token")" = "$(crl_cfg .ACCESS_TOKEN)" ] && echo match || echo drift)" "applied|match"
-for m in mintfail writefail jqfail snapfail; do
+CRL_BODY='{"release":false}' crl_run ok
+assert_eq "release: the apply that follows a rejected release records no release verb" "$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "control_apply:none "
+crl_run second
+assert_eq "release: a second release staged with the old token during the re-key is dropped, not left to fire later" "$(crl_status .status)|$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')" "applied|0"
+for m in mintfail writefail createfail jqfail snapfail; do
     crl_run "$m"
-    assert_eq "release: $m fails closed - the old token stays in force and no token file is left" "$(crl_status .status)|$([ "$m" = jqfail ] || crl_cfg .ACCESS_TOKEN)|$(ls "$SANDBOX"/crl-run/released-token* 2>/dev/null | wc -l | tr -d ' ')|$(tr '\n' ' ' <"$SANDBOX/crl-run/order" 2>/dev/null)" "failed|$([ "$m" = jqfail ] || echo "$OLD_TOK")|0|control_apply "
+    assert_eq "release: $m fails closed - the old token stays in force and no token file is left" "$(crl_status .status)|$([ "$m" = jqfail ] || crl_cfg .ACCESS_TOKEN)|$(ls "$SANDBOX"/crl-run/released-token* 2>/dev/null | wc -l | tr -d ' ')|$(tr '\n' ' ' <"$SANDBOX/crl-run/order" 2>/dev/null)" "failed|$([ "$m" = jqfail ] || echo "$OLD_TOK")|0|control_apply:none "
 done
 [ "$FAIL" -eq 0 ]

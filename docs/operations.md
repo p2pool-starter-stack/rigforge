@@ -893,7 +893,8 @@ How a change flows:
    a rig that was removed from its coordinator, sold, reused, or whose token leaked. Only
    `ACCESS_TOKEN` may call it: a named `ACCESS_TOKENS` entry gets `403` even when granted another
    scope, and a wrong, missing or derived read token gets `401`. The receiver stages a
-   `release-*.json` request and returns `202` with a `change_id`; the same root oneshot that applies
+   `release-*.json` request and returns `202` with a `change_id`. A second `/release` while one is
+   staged or running gets `409 a release is in flight`. The same root oneshot that applies
    changes (`rigforge-control-apply.service`, whose path unit now also watches `release-*.json`)
    then:
    - mints a new random 64-hex `ACCESS_TOKEN` and writes it, mode `0600`, to
@@ -904,12 +905,13 @@ How a change flows:
      The pinned coordinator address and the trust to control the rig are cleared together, so the
      rig stays uncontrolled until someone re-pairs it locally;
    - stops the control receiver first, so nothing new can be staged with the old token, then drops
-     every `/apply`, `/upgrade` or `/restart` request already staged, and runs the normal `apply`,
+     every `/apply`, `/upgrade`, `/restart` or `/release` request already staged, and runs the normal `apply`,
      which restarts the sister API and the miner with the new token and removes the control units.
      A receiver that cannot be stopped ends the run `failed` without applying: stop
      `rigforge-control.service` by hand, then run `rigforge.sh apply`; requests staged with the old token are dropped either way.
-   The rig's own setup page and console, which belong to the appliance image and not to this
-   repository, show the new token by reading `released-token`.
+   On an appliance (stick) rig, the setup page and console belong to the appliance image, not to
+   RigForge. Showing the token there, and adopting it into the stick's own rig configuration so a
+   reboot does not restore the old token, is tracked in p2pool-starter-stack/pithead#4854.
    After that the old token and every read bearer derived from it get `401` on `:8081`, `:8082`
    and xmrig's `:8080`; the miner keeps mining against its configured pool. Named `ACCESS_TOKENS`
    entries are not touched and keep working on the read API, so remove a leaked named token by editing
@@ -922,10 +924,11 @@ How a change flows:
    `openssl rand -hex 32`), clear `api_allow_from` or point it at the new coordinator, and run
    `sudo ./rigforge.sh apply`. A headless rig that was released reads its new token from
    `released-token` over SSH or on the console; give that token to the next coordinator, then set
-   `control`, `api_allow_from` and the rest again and run `apply`. Appliance images that regenerate
-   `config.json` at boot from their own state keep the re-keyed token only until that state is
-   rewritten; re-key them through the image's own configuration. The old config, including the old
-   token, stays in `config-backups/` until the periodic sweep removes it.
+   `control`, `api_allow_from` and the rest again and run `apply`. Until p2pool-starter-stack/pithead#4854
+   lands, an appliance image that regenerates `config.json` from its own state keeps the re-keyed
+   token only until that state is rewritten; re-key it through the image's own configuration. The
+   snapshot of the old config, including the old token, stays in `config-backups/` until 20 newer
+   snapshots replace it (the backups are kept by count, not age) or you delete it.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead

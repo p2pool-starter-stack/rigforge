@@ -239,7 +239,7 @@ section	unit: e2e-real git calls survive a nested sudo (#401)	run.sh	unit: e2e-r
 section	unit: control writable-keys drift guard — bash vs python (#236)	run.sh	unit: control writable-keys drift guard — bash vs python (#236)	1	-
 section	black-box: the control server (#236)	run.sh	black-box: the control server (#236)	75	-
 chained	tests/test-control-revocation.sh	run.sh	black-box: the control server (#236)	-	1
-chained	tests/test-control-release.sh	run.sh	black-box: the control server (#236)	-	20
+chained	tests/test-control-release.sh	run.sh	black-box: the control server (#236)	-	23
 chained	tests/test-control-spool-cap.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-input.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-restart.py	run.sh	black-box: the control server (#236)	-	-

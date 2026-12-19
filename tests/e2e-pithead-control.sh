@@ -93,6 +93,7 @@ phase_control() {
     [ "$observed" -gt 0 ] &&
         ok "applied max_temp_c reaches a new direct sister-API summary within ${waited}s (#540)" ||
         bad "max_temp_c feed stale after 90s (status=${st:-unknown}, temp=${feed_temp:-missing}, generated_at=${feed_stamp:-missing})"
+    control_release_leg "$tok" "$port" "$api_port"
     # No token blanking here: _cleanup's EXIT trap restores DONATION, the token and the control
     # state from the snapshot, and blanking ACCESS_TOKEN while control is enabled is #514's own
     # fail-closed abort (rigforge.sh refuses that apply) — the bug this phase must not re-enact.
@@ -188,4 +189,46 @@ control_restart_leg() (
     [[ "$before" =~ ^[0-9]+$ ]] && [[ "$after" =~ ^[0-9]+$ ]] && [ "$after" -gt "$before" ] && systemctl is-active --quiet xmrig.service &&
         ok "the miner service was really restarted and is active (#874)" ||
         bad "the miner service start time is not strictly newer after the restart (before=$before after=$after) (#874)"
+)
+
+control_release_leg() (
+    local tok="$1" port="$2" api_port="$3" resp code new_tok tokfile read_tok cid rstat="" waited=0
+    tokfile="$(dirname "$CFG")/released-token"
+    resp=$(mktemp) || bad "could not allocate the release response file"
+    trap 'rm -f "$resp" "$tokfile"' EXIT
+    read_tok=$(printf '%s' "$tok" | python3 -c 'import hmac,sys; print(hmac.new(sys.stdin.buffer.read(), b"rigforge:api-read:v1", "sha256").hexdigest())')
+    code=$(_control_curl "$read_tok" -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST "http://127.0.0.1:$port/release" 2>/dev/null || true)
+    [ "$code" = 401 ] && ok "POST /release refuses the derived read bearer with 401 (#681)" ||
+        bad "POST /release with the derived read bearer returned HTTP '$code' (expected 401) (#681)"
+    code=$(_control_curl "$tok" -s -o "$resp" -w '%{http_code}' --max-time 10 -X POST "http://127.0.0.1:$port/release" 2>/dev/null || true)
+    cid=$(jq -r '.change_id // empty' "$resp" 2>/dev/null || true)
+    [ "$code" = 202 ] && [[ "$cid" =~ ^[0-9a-f]{16}$ ]] &&
+        ok "POST /release with the control token accepted (#681)" ||
+        bad "POST /release returned HTTP '$code' (expected 202) (#681)"
+    while [ "$waited" -lt 300 ]; do
+        rstat=$(jq -r --arg c "$cid" 'select(.verb == "release" and .change_id == $c) | .status' /var/lib/rigforge-control/status.json 2>/dev/null || true)
+        case "$rstat" in applied | failed | rejected) ! systemctl is-active --quiet rigforge-control-apply.service && break ;; esac
+        sleep 5
+        waited=$((waited + 5))
+    done
+    new_tok=$(jq -r '.ACCESS_TOKEN // empty' "$CFG" 2>/dev/null || true)
+    [ "$rstat" = applied ] && [[ "$new_tok" =~ ^[0-9a-f]{64}$ ]] && [ "$(cat "$tokfile" 2>/dev/null)" = "$new_tok" ] &&
+        [ "$(stat -c %a "$tokfile" 2>/dev/null)" = 600 ] &&
+        [ "$(jq -r '[.control, .control_upgrade // "disabled", .api_allow_from] | join("|")' "$CFG")" = "disabled|disabled|" ] &&
+        ok "the release re-keyed config.json within ${waited}s, wrote the token 0600 to released-token and cleared the pin (#681)" ||
+        bad "the release did not re-key the rig within 300s (last status: ${rstat:-none}) (#681)"
+    for _ in 1 2 3 4 5 6; do
+        code=$(_control_curl "$new_tok" -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$api_port/1/summary" 2>/dev/null || true)
+        [ "$code" = 200 ] && break
+        sleep 5
+    done
+    [ "$code" = 200 ] &&
+        [ "$(_control_curl "$tok" -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$api_port/1/summary" 2>/dev/null || true)" = 401 ] &&
+        [ "$(_control_curl "$read_tok" -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$api_port/1/summary" 2>/dev/null || true)" = 401 ] &&
+        ok "after the release the old token and its derived read bearer get 401 on the sister API and the new token reads it (#681)" ||
+        bad "the sister API did not switch to the released token (new token HTTP '$code') (#681)"
+    systemctl is-active --quiet xmrig.service && api8080 "http://127.0.0.1:8080/1/summary" | jq -e '.hashrate' >/dev/null 2>&1 &&
+        [ "$(_control_curl "$tok" -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:8080/1/summary" 2>/dev/null || true)" = 401 ] &&
+        ok "the miner is active after the release, its own API serves the new token and refuses the old one (#681)" ||
+        bad "the miner is not active, or :8080 still accepts the old token, after the release (#681)"
 )
