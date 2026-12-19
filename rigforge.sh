@@ -83,6 +83,8 @@ source "${RIGFORGE_LIB:-$(_script_dir)}/util/package-mode.sh"
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/fetch-proxy.sh"
 # shellcheck source=util/package-upgrade.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/package-upgrade.sh"
+# shellcheck source=util/restore.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/restore.sh"
 REAL_USER="${SUDO_USER:-${RIGFORGE_OPERATOR:-${USER:-$(id -un)}}}"
 CONFIG_JSON="$(_state_dir)/config.json"
 APPLIANCE_MARKER="${RIGFORGE_APPLIANCE_MARKER:-$(_state_dir)/.rigforge-appliance}"
@@ -3510,43 +3512,12 @@ restore() {
     old=$(jq -r 'if type == "object" then .HOME_DIR // "" | tostring else "" end' "$STAGE_DIR/config.json" 2>/dev/null | tr -cd '[:alnum:]._/-' || true)
     jq --arg h "$home" 'if type != "object" then . elif $h == "" then del(.HOME_DIR) else .HOME_DIR = $h end' "$STAGE_DIR/config.json" >"$STAGE_DIR/home.json" && mv -f "$STAGE_DIR/home.json" "$STAGE_DIR/config.json" || error "Could not read the backup's config.json — existing config left untouched."
     chmod 600 "$STAGE_DIR/config.json"
-    (CONFIG_JSON="$STAGE_DIR/config.json" && parse_config) >/dev/null 2>&1 || error "Backup's config.json failed validation — existing config left untouched."
+    _restore_validate "$STAGE_DIR/config.json" || error "Backup's config.json failed validation — existing config left untouched."
     [ -z "$old" ] || [ "$(_worker_root_for_home "${old%/}")" = "$(_worker_root_for_home "${home%/}")" ] || warn "The backup's HOME_DIR '$old' is not kept; the restored config and tuning use this install's worker folder $wr."
     src=$(jq -r '.source_host // empty' "$STAGE_DIR/rigforge-backup.json" 2>/dev/null | tr -cd '[:alnum:]._:-' || true)
     [ -z "$src" ] || log "Backup was made on host: $src"
 
-    local backups snap && backups="$(_state_dir)/config-backups"
-    if [ -f "$CONFIG_JSON" ]; then
-        snap="$backups/config-$(date -u +%Y%m%d-%H%M%S)-restore-$$.json"
-        if ! _rg_config_snapshot "$snap"; then
-            error "Could not snapshot config.json to $backups — existing config left untouched."
-        fi
-        _sweep_config_backups "$backups" || true
-        log "Previous config saved to $snap"
-    fi
-    _config_replace "$STAGE_DIR/config.json" || error "Could not write $CONFIG_JSON."
-    _stamp_config_meta restore
-    local restored="config.json" f owned=("$CONFIG_JSON")
-    [ "$(id -u)" -ne 0 ] || WORKER_ROOT="$wr" _rg_claim_worker || ! WORKER_ROOT="$wr" _rg_worker_kept >/dev/null || error "Could not keep $wr root-owned; the tuning was not restored."
-    for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
-        if [ -f "$STAGE_DIR/$f" ]; then
-            [ -d "$wr" ] || owned+=("$wr")
-            mkdir -p "$wr" 2>/dev/null || sudo mkdir -p "$wr"
-            cp "$STAGE_DIR/$f" "$wr/$f" 2>/dev/null || sudo cp "$STAGE_DIR/$f" "$wr/$f"
-            owned+=("$wr/$f")
-            [ "$f" != tune-overrides.json ] || sudo rm -f "$wr/tune-overrides-pre.json" 2>/dev/null || true
-            restored="$restored $f"
-        fi
-    done
-
-    log "Restored: $restored"
-    case " $restored " in
-    *" tune-overrides.json "*)
-        warn "Tuning is CPU-specific — only reuse it between identical CPUs; on different hardware, re-tune ('sudo $0 tune')."
-        ;;
-    esac
-    log "Next: 'sudo $0 setup' to build + apply (or 'sudo $0 apply' if XMRig is already built)."
-    WORKER_ROOT="$wr" _reown_worker "${owned[@]}"
+    _restore_commit "$STAGE_DIR" "$wr"
 }
 
 _redact_config() {
