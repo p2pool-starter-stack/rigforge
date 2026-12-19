@@ -77,7 +77,7 @@ assert out["update_check"]["rigforge"] == {"running": "1.20.0", "available": Non
 assert out["update_check"]["kind"] == "appliance" and out["update_check"]["listing_seen_at"] == "2026-12-18T09:59:00Z"
 assert isinstance(out["age_seconds"], int) and out["age_seconds"] >= 0
 for bad in ("could not reach mirror.corp.internal", "dial 10.0.4.7 failed", "dial host:443 failed", "TOK-SECRET leaked", "t\u200bok", "a" * 241,
-            "bearer " + "ab" * 32, "dial fe80::1 failed", "dial 2001:db8::1 failed", "ab12:cd34:ef56:1:2:3:4:5", "dial ::1", "1.2.3:8080 refused", "pool at 10.0.1 down", "192.168.1 unreachable", "offered 2.0.5", "see /etc/x", "C:\\x", "line\nbreak", "../x"):
+            "bearer " + "ab" * 32, "dial fe80::1 failed", "dial 2001:db8::1 failed", "ab12:cd34:ef56:1:2:3:4:5", "dial ::1", "1.2.3:8080 refused", "pool at 10.0.1 down", "192.168.1 unreachable", "offered 2.0.5", "v1.123456789012345678901234567890", "v123456789012345678901234567890.1", "see /etc/x", "C:\\x", "line\nbreak", "../x"):
     assert view({"reason": bad, "update_check": {"note": bad, "rigforge": {"note": bad}}}, secrets=("tok-secret",)) == {
         "status": None, "change_id": None, "applied_at": None, "reason": None,
         "update_check": {"kind": None, "listing_seen_at": None, "os": None,
