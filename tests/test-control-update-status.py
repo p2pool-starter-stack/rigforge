@@ -74,6 +74,8 @@ assert guard["load_restart_tokens"](cfgp) == set()
 assert guard["load_master_token"](cfgp) == MASTER
 json.dump({"ACCESS_TOKEN": MASTER, "ACCESS_TOKENS": {"granted": "tok-g"}, "ACCESS_TOKENS_UPDATE": False}, open(cfgp, "w"))
 assert guard["load_update_tokens"](cfgp) == {MASTER}
+json.dump({"ACCESS_TOKEN": MASTER, "ACCESS_TOKENS": {"a": "tok-a", "b": "tok-b"}, "ACCESS_TOKENS_UPDATE": ["a", 1], "ACCESS_TOKENS_RESTART": [None, "b"]}, open(cfgp, "w"))
+assert guard["load_update_tokens"](cfgp) == {MASTER} and guard["load_restart_tokens"](cfgp) == {MASTER}
 
 view = guard["update_status_view"]
 NOTE_RF = "RigForge ships inside the OS bundle on an appliance"

@@ -109,8 +109,8 @@ def load_scoped_tokens(cfg_path, key):
     shared = {t for t in values if t and values.count(t) > 1}
     if shared:
         print("control: ACCESS_TOKEN and ACCESS_TOKENS entries %s share a value; it holds no %s grant" % (", ".join(sorted(n for n, t in named.items() if t in shared)), key), file=sys.stderr)
-    granted = cfg.get(key) if isinstance(cfg.get(key), list) else []
-    out = {master} | {named[n] for n in granted if isinstance(n, str) and n in named}
+    granted = cfg.get(key) if isinstance(cfg.get(key), list) and all(isinstance(n, str) for n in cfg[key]) else []
+    out = {master} | {named[n] for n in granted if n in named}
     return out - shared - {""}
 
 

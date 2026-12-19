@@ -853,7 +853,7 @@ How a change flows:
    `ACCESS_TOKENS` entries, or two entries, share a value, that value holds no update and no
    restart grant, the master's included, and the receiver logs the entry names (never the value)
    to the journal at start. Give every consumer its own token. A grant list that is not a JSON
-   array of names grants no named token; `setup` and `apply` refuse such a list, while every
+   array of names (one non-string element is enough) grants no named token; `setup` and `apply` refuse such a list, while every
    other command, including the miner's `msr-apply` start step, only warns so a deployed rig keeps
    mining.
 

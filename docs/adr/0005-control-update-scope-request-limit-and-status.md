@@ -12,7 +12,7 @@ The control receiver (`util/control-server.py`, `:8082`) authenticates every nam
 
 ### D1. The update scope is a list of token names
 
-A named token holds the update scope only when its name is listed in `ACCESS_TOKENS_UPDATE`, a JSON array of strings read once at receiver start; `setup` and `apply` refuse any other shape, and every other command only warns, so a deployed rig keeps mining. The master `ACCESS_TOKEN` always holds it. There is no second key and no per-route key. The receiver matches raw tokens only, so the derived read bearer is never accepted on `:8082`. Because it sees only the bearer, a value shared by the master and an entry, or by two entries, holds no update or restart grant at all, and the receiver logs the entry names at start.
+A named token holds the update scope only when its name is listed in `ACCESS_TOKENS_UPDATE`, a JSON array of strings (or `null`, the same as absent) read once at receiver start; `setup` and `apply` refuse any other shape, and every other command only warns, so a deployed rig keeps mining, while the receiver grants no named token from a list of any other shape, a list holding one non-string included. The master `ACCESS_TOKEN` always holds it. There is no second key and no per-route key. The receiver matches raw tokens only, so the derived read bearer is never accepted on `:8082`. Because it sees only the bearer, a value shared by the master and an entry, or by two entries, holds no update or restart grant at all, and the receiver logs the entry names at start.
 
 ### D2. The status code matrix
 
