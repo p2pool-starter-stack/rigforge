@@ -562,7 +562,7 @@ parse_config() {
         error "ACCESS_TOKEN has invalid characters (allowed: letters, digits, . _ - : @ +)."
     fi
 
-    for _atk in ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART; do jq -e --arg k "$_atk" '(.[$k] // []) | type == "array" and all(.[]; type == "string")' "$CONFIG_JSON" >/dev/null 2>&1 || error "$_atk in $CONFIG_JSON must be a JSON array of ACCESS_TOKENS names."; done
+    for _atk in ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART; do jq -e --arg k "$_atk" '.[$k] as $v | $v == null or ($v | type == "array" and all(.[]; type == "string"))' "$CONFIG_JSON" >/dev/null 2>&1 || error "$_atk in $CONFIG_JSON must be a JSON array of ACCESS_TOKENS names."; done
     ACCESS_TOKENS_JSON=$(jq -c '.ACCESS_TOKENS // {}' "$CONFIG_JSON" 2>/dev/null)
     jq -e 'type == "object" and all(.[]; type == "string")' <<<"$ACCESS_TOKENS_JSON" >/dev/null 2>&1 || error "ACCESS_TOKENS in $CONFIG_JSON must be a JSON object mapping names to string tokens."
     while IFS=$'\t' read -r _atn _att; do

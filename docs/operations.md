@@ -835,26 +835,34 @@ How a change flows:
 
    **Update request limit and status (#955).** Every request that carries the update scope is
    rate limited in the receiver's memory, in addition to the failed-authentication limit above:
-   20 requests per source address and 40 across all sources, each counted over a sliding 60
-   seconds. The global cap is what stops a spread of source addresses from getting around the
-   per-source one. A request over either limit gets `429` with the seconds to wait in its `error`
-   text, and is not counted again. A request is counted once its token is valid and holds the
-   update scope; a missing or wrong token is the failed-authentication limit's business, and an
-   ungranted token gets `403` first. The counters are not persisted: they start empty whenever
-   the receiver starts, including after a reboot, and hold at most 40 timestamps in all.
+   20 requests per source address, and 40 per token across all source addresses, each counted
+   over a sliding 60 seconds. The per-token cap is what stops a spread of source addresses from
+   getting around the per-source one, and it keeps one granted named token from using up the
+   master token's allowance. A request over either limit gets `429` with the seconds to wait in
+   its `error` text, and a refused request is not counted. A request is counted only once its
+   token is valid and holds the update scope and no update is in flight: a missing or wrong token
+   is the failed-authentication limit's business, an ungranted token gets `403`, and a request
+   refused with `409` costs nothing. The checks run in that order: `401`, `403`, `409`, `429`.
+   The counters are not persisted: they start empty whenever the receiver starts, including after
+   a reboot, and hold at most 40 timestamps per token plus 20 per recent source.
    `GET :8082/update/status` answers with the last update-check record the rig wrote to the
    receiver's state directory (`update-check-status.json`). Because the record is a file, it is
    served after a reboot or a receiver restart. It answers `503` with
    `{"status": "no update check recorded yet"}` until one exists, and `500` if the record is
-   unreadable. The answer is rebuilt field by field, never forwarded: `status`
+   unreadable, is not a regular file, or is not a JSON object. The answer is rebuilt field by
+   field, never forwarded: `status`
    (`started`, `applied`, `failed`, `rejected` or `throttled`), `change_id`, `applied_at`,
    a derived `age_seconds`, a `reason` for a refusal, and the `update_check` object
    (`kind`, `listing_seen_at`, `os` and `rigforge` each with `running`, `available` and `newer`,
-   and a `note`). Values that are not in the expected shape are replaced by `null`, and a `reason`
-   or `note` that contains a path separator, is longer than 240 characters, or contains a
-   configured token is dropped, so the route cannot emit a token, a filesystem path or a host
-   name whatever the root oneshot wrote. With no call, the rig makes no update-related request
-   and runs no timer: the receiver only reads a file.
+   and a `note`). A value that is not in the expected shape, or a date that does not exist, is
+   replaced by `null`. The two free-text fields, `reason` and `note`, pass only when they are at
+   most 240 characters of ASCII letters, digits, spaces and basic punctuation, contain no
+   dotted name other than a version number (so no host name or address), no `host:port`, no
+   hexadecimal string of 24 or more characters (so no token or derived bearer), and no
+   configured token in any letter case; otherwise they are `null`. The root oneshot writes fixed
+   sentences there, so the filter is a backstop: it cannot tell a single-word host name from an
+   ordinary word. With no call, the rig makes no update-related request and runs no timer: the
+   receiver only reads a file.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the

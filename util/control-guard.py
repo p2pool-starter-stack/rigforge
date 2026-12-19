@@ -1,7 +1,9 @@
+import hashlib
 import hmac
 import json
 import os
 import re
+import stat
 import sys
 import time
 from datetime import datetime, timezone
@@ -40,22 +42,18 @@ def record_failure(source, now=None):
     del _FAILS[source][:-FAIL_LIMIT]
 
 
-def request_wait(source, now=None):
+def request_wait(source, token="", now=None):
     now = time.monotonic() if now is None else now
+    keys = ("s:" + source, "t:" + hashlib.sha256(token.encode()).hexdigest()[:16])
     for k in list(_REQS):
         _REQS[k] = [t for t in _REQS[k] if t > now - REQUEST_WINDOW]
         if not _REQS[k]:
             del _REQS[k]
-    mine = _REQS.get(source, [])
-    everyone = sorted(t for v in _REQS.values() for t in v)
-    waits = []
-    if len(mine) >= REQUEST_LIMIT:
-        waits.append(mine[-REQUEST_LIMIT] + REQUEST_WINDOW - now)
-    if len(everyone) >= REQUEST_GLOBAL_LIMIT:
-        waits.append(everyone[-REQUEST_GLOBAL_LIMIT] + REQUEST_WINDOW - now)
+    waits = [_REQS[k][-limit] + REQUEST_WINDOW - now for k, limit in zip(keys, (REQUEST_LIMIT, REQUEST_GLOBAL_LIMIT)) if len(_REQS.get(k, ())) >= limit]
     if waits:
         return int(max(waits)) + 1
-    _REQS.setdefault(source, []).append(now)
+    for k in keys:
+        _REQS.setdefault(k, []).append(now)
     return 0
 
 
@@ -71,12 +69,12 @@ def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", r
         return 401, "Unauthorized", "unauthorized"
     if scope in UPDATE_SCOPES and not any(hmac.compare_digest(auth, ("Bearer " + t).encode()) for t in update_tokens):
         return 403, "Forbidden", "this token is not granted the update scope"
-    if scope in UPDATE_SCOPES:
-        wait = request_wait(source)
-        if wait:
-            return 429, "Too Many Requests", "update requests are rate limited; retry in %d seconds" % wait
     if scope == "update" and update_in_flight(state_dir):
         return 409, "Conflict", "an update is already in flight"
+    if scope in UPDATE_SCOPES:
+        wait = request_wait(source, auth.decode(errors="replace"))
+        if wait:
+            return 429, "Too Many Requests", "update requests are rate limited; retry in %d seconds" % wait
     if scope == "restart":
         if not any(hmac.compare_digest(auth, ("Bearer " + t).encode()) for t in restart_tokens):
             return 403, "Forbidden", "this token is not granted the restart scope"
@@ -202,12 +200,17 @@ UPDATE_STATUS_FILE = "update-check-status.json"
 _VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,3}")
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _HEX16 = re.compile(r"[0-9a-f]{16}")
+_PLAIN = re.compile(r"[A-Za-z0-9 ,;:()'.-]{1,240}")
+_NAMED = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+|[A-Za-z0-9-]+:[0-9]+|[0-9a-fA-F]{24,}")
+_DOTTED_NUMBER = re.compile(r"v?[0-9]+(\.[0-9]+){1,2}")
 
 
 def _text(value, secrets):
-    if not isinstance(value, str) or len(value) > 240 or "/" in value or "\\" in value:
+    if not isinstance(value, str) or not _PLAIN.fullmatch(value):
         return None
-    return None if any(s and s in value for s in secrets) else value
+    if any(not _DOTTED_NUMBER.fullmatch(m.group(0)) for m in _NAMED.finditer(value)):
+        return None
+    return None if any(t and t.lower() in value.lower() for t in secrets) else value
 
 
 def _version(value):
@@ -215,7 +218,13 @@ def _version(value):
 
 
 def _stamp(value):
-    return value if isinstance(value, str) and _STAMP.fullmatch(value) else None
+    if not isinstance(value, str) or not _STAMP.fullmatch(value):
+        return None
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+    return value
 
 
 def _release(rec):
@@ -246,15 +255,20 @@ def update_status_view(rec, secrets=(), now=None):
 
 def update_status_response(state_dir, secrets=()):
     try:
-        with open(os.path.join(state_dir, UPDATE_STATUS_FILE), "rb") as f:
-            raw = f.read(65536)
+        fd = os.open(os.path.join(state_dir, UPDATE_STATUS_FILE), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except FileNotFoundError:
         return 503, "Service Unavailable", {"status": "no update check recorded yet"}
     except OSError:
         return 500, "Internal Server Error", {"error": "the update check record could not be read"}
     try:
+        raw = os.read(fd, 65536) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+    except OSError:
+        raw = b""
+    finally:
+        os.close(fd)
+    try:
         rec = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         rec = None
     if not isinstance(rec, dict):
         return 500, "Internal Server Error", {"error": "the update check record is unreadable"}

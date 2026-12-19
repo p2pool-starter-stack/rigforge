@@ -16,15 +16,15 @@ A named token holds the update scope only when its name is listed in `ACCESS_TOK
 
 ### D2. The status code matrix
 
-For an update-scoped route: no, wrong or derived read token is `401`; a valid token without the scope is `403`; a request over a limit is `429`; a request that would start an update while one is staged or running is `409`. The checks run in that order. `GET /update/status` starts nothing, so it has no `409`.
+For an update-scoped route: no, wrong or derived read token is `401`; a valid token without the scope is `403`; a request that would start an update while one is staged or running is `409`; a request over a limit is `429`. The checks run in that order. `GET /update/status` starts nothing, so it has no `409`.
 
-### D3. Request limits, in memory, per source and global
+### D3. Request limits, in memory, per source and per token
 
-Update-scoped requests that pass the scope check are limited to 20 per source address and 40 over all sources, over a sliding 60 seconds (`REQUEST_LIMIT`, `REQUEST_GLOBAL_LIMIT`, `REQUEST_WINDOW` in `util/control-guard.py`). The global cap exists so that a spread of source addresses cannot bypass the per-source one, and it also bounds the state to 40 timestamps. A refused request is not counted. The state is process memory and starts empty on every receiver start. This sits beside the failed-authentication limit (10 per 60 seconds per source) and the per-verb cooldowns, and replaces neither.
+Update-scoped requests that pass the checks above are limited to 20 per source address and 40 per token across all source addresses, over a sliding 60 seconds (`REQUEST_LIMIT`, `REQUEST_GLOBAL_LIMIT`, `REQUEST_WINDOW` in `util/control-guard.py`). The per-token cap exists so that a spread of source addresses cannot bypass the per-source one. It is keyed on the token, not shared by all callers, so one granted named token cannot lock the master token out; the state stays bounded by 40 timestamps per configured token. A refused request, including one refused with `409`, is not counted. The state is process memory and starts empty on every receiver start. This sits beside the failed-authentication limit (10 per 60 seconds per source) and the per-verb cooldowns, and replaces neither.
 
 ### D4. `GET /update/status` serves a projection of a state file
 
-The root oneshot that performs a check (#700) writes `update-check-status.json` in the receiver's state directory. The route reads it on every call, so the answer survives a reboot and costs the rig no network request and no timer. It never forwards the file: it rebuilds a fixed set of fields, nulls any value that is not in the expected shape, and drops free text that contains a path separator, exceeds 240 characters or contains a configured token. No file, or no record yet, is `503`; an unreadable record is `500`.
+The root oneshot that performs a check (#700) writes `update-check-status.json` in the receiver's state directory. The route reads it on every call, so the answer survives a reboot and costs the rig no network request and no timer. It never forwards the file: it opens it without following a symlink or blocking on a pipe, refuses anything that is not a regular file, rebuilds a fixed set of fields, nulls any value that is not in the expected shape, and passes the two free-text fields only when they are plain text of at most 240 characters with no path, dotted name other than a version number, `host:port`, long hexadecimal string or configured token. No file, or no record yet, is `503`; an unreadable record is `500`.
 
 ### D5. No second check route
 
@@ -32,6 +32,6 @@ The root oneshot that performs a check (#700) writes `update-check-status.json` 
 
 ## Consequences
 
-- A fleet dashboard polling `GET /update/status` more than 20 times a minute from one address is refused with `429`; 5 to 10 seconds between polls fits.
+- A fleet dashboard polling `GET /update/status` more than 20 times a minute from one address, or 40 with one token, is refused with `429`; 5 to 10 seconds between polls fits.
 - A receiver restart clears the limiter, so a flapping receiver can be called more often than the limits say. The per-verb cooldowns for `restart` and the check are on disk and unaffected.
 - A control unit rendered before `control-guard.py` shipped refuses update-scoped routes with `403` until `rigforge.sh apply` re-renders it.
