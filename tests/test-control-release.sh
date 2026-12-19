@@ -55,6 +55,21 @@ crl_run() {
             [ "$mode" != applyfail ]
         }
         control_apply() { echo control_apply >>"$d/order"; }
+        od() {
+            [ "$mode" != mintfail ] || {
+                echo abc; return 0
+            }
+            command od "$@"
+        }
+        chmod() {
+            { [ "$mode" = writefail ] && case "$*" in *released-token*) true ;; *) false ;; esac; } && return 1
+            command chmod "$@"
+        }
+        _rg_config_snapshot() {
+            [ "$mode" != snapfail ] || return 1
+            mkdir -p "${1%/*}" && cat "$CONFIG_JSON" >"$1"
+        }
+        [ "$mode" != jqfail ] || printf '{bad' >"$d/config.json"
         set +e
         PATH="$STUBS:$PATH" control_release_then_apply >/dev/null 2>"$d/err"
     )
@@ -86,4 +101,8 @@ assert_eq "release: a receiver that cannot be stopped is reported failed, never 
 assert_eq "release: even then the requests staged with the old token are dropped" "$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')" "0"
 crl_run fsyncfail
 assert_eq "release: a flush failure after the config is installed keeps the new token file and still revokes" "$(crl_status .status)|$([ "$(cat "$SANDBOX/crl-run/released-token")" = "$(crl_cfg .ACCESS_TOKEN)" ] && echo match || echo drift)" "applied|match"
+for m in mintfail writefail jqfail snapfail; do
+    crl_run "$m"
+    assert_eq "release: $m fails closed - the old token stays in force and no token file is left" "$(crl_status .status)|$([ "$m" = jqfail ] || crl_cfg .ACCESS_TOKEN)|$(ls "$SANDBOX"/crl-run/released-token* 2>/dev/null | wc -l | tr -d ' ')|$(tr '\n' ' ' <"$SANDBOX/crl-run/order" 2>/dev/null)" "failed|$([ "$m" = jqfail ] || echo "$OLD_TOK")|0|control_apply "
+done
 [ "$FAIL" -eq 0 ]
