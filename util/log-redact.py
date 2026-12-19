@@ -8,40 +8,56 @@ READ_LIMIT = MAX_LINE + len(TRUNCATED)
 MAX_PASSES = 4
 DRAIN_CHUNK = 65536
 JOIN_CLASS = re.compile(rb"[A-Za-z0-9+/=._~-]")
-TAIL_RUN = re.compile(r"[A-Za-z0-9+/=._~-]+\Z")
+JOIN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=._~-"
+PARTIAL = re.compile(r"\[(?:r(?:e(?:d(?:a(?:c(?:t(?:e(?:d[\w-]*)?)?)?)?)?)?)?)?\Z")
 
 B58 = "[1-9A-HJ-NP-Za-km-z]"
 SECRET_WORD = r"(?:pass(?:word|wd|phrase)?|pwd|secret|tokens?|api[_-]?key|(?:rpc|daemon)[_-]login)"
 KEY = r"[\w-]{0,64}?" + SECRET_WORD
 QUOTED = r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'"
-ESCAPED = r'\\"(?:\\\\\\"|(?!\\").)*\\"'
-STR = r'"(?:[^"\\]|\\.)*"'
-OBJECT = r"\{(?:[^{}\"]|" + STR + r"|\{(?:[^{}\"]|" + STR + r")*\})*\}"
-ARRAY = r"\[(?:[^\[\]]|\[[^\]]*\])*\]"
-END = r"(?=[\s,;}\]]|\Z)"
+ESCAPED = r'(?P<q>\\+)"(?:(?P=q)\\\\"|(?!(?P=q)").)*(?P=q)"'
+END = r"(?=[\s,;}\])]|\Z)"
+STR = r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\''
+
+
+def _brackets(depth):
+    inner = r"[^\[\]{}\"']|" + STR
+    pattern = ""
+    for _ in range(depth):
+        body = inner + ("|" + pattern if pattern else "")
+        pattern = r"\[(?:" + body + r")*\]|\{(?:" + body + r")*\}"
+    return pattern
+
+
+BRACKETED = "(?:" + _brackets(3) + ")"
 VALUE = (
     r"("
     + ESCAPED
-    + r"|"
+    + END
+    + r"|\\+\"[^\n]*|(?:"
     + QUOTED
-    + r"|"
-    + ARRAY
+    + r")"
     + END
-    + r"|\[(?![^\n]*\])[^\n]*|"
-    + OBJECT
+    + r"|[\"'][^\n]*|"
+    + BRACKETED
     + END
-    + r"|\{[^\n]*|[\"'][^\n]*|\S+)"
+    + r"|[\[{][^\n]*|\S+)"
 )
+FLAGVAL = r"(?:\[redacted\]|(?:" + QUOTED + r")" + END + r"|" + ESCAPED + END + r"|\\*[\"'][^\n]*|\S+)"
 MARKER = "[redacted]"
 DONE = {"[redacted-token]", "[redacted-password]", '["[redacted-token]"]', '["[redacted-password]"]'}
 
 FLAG_VALUE = re.compile(
     r"(--tls-fingerprint)(?![\w-])(?:=\S+|[ \t]+[^-\s]\S*)"
-    r"|(?<![\w-])(--?" + KEY + r")(?:=|[ \t]+)(?:" + QUOTED + r"|\S+)",
+    r"|(?<![\w-])(--?" + KEY + r")(?:=|[ \t]+)" + FLAGVAL,
     re.IGNORECASE,
 )
-LIST_FLAG = re.compile(r"([\"'])(-p|--?" + KEY + r")\1(,[ \t]*|[ \t]+)([\"'])(?:[^\\]|\\.)*?\4", re.IGNORECASE)
-SHORT_PASS = re.compile(r"(?<![\w-])(-p)(?:=|[ \t]+(?!-)|(?=[^\s=\"'-]))(?:" + QUOTED + r"|\S+)")
+QUOTED_FLAG = re.compile(r"([\"'])(--?" + KEY + r")=(?:(?!\1).)*", re.IGNORECASE)
+LIST_FLAG = re.compile(
+    r"(\\*[\"'])(-p|--?" + KEY + r")\1(,[ \t]*|[ \t]+)(\\*[\"'])(?:(?:(?!\4).)*\4" + END + r"|[^\n]*)",
+    re.IGNORECASE,
+)
+SHORT_PASS = re.compile(r"(?<![\w-])(-p)(?:=|[ \t]+(?!-)|(?=[^\s=\"'\\-]))" + FLAGVAL)
 WALLET_ARG = re.compile(r"(--wallet[ =])[^-\s][^\s]*")
 MERGE_MINE = re.compile(r"(--merge-mine[ =]\S+\s+)[^-\s]\S*")
 BEARER = re.compile(r"\b(Bearer|Basic)(%20|[ \t]+)[^\s\"']+", re.IGNORECASE)
@@ -51,7 +67,7 @@ AUTH = re.compile(
 )
 COOKIE = re.compile(r"\b((?:set-)?cookie(?:\\?[\"'])?\s*[:=]\s*)[^\n]*", re.IGNORECASE)
 SECRET_KV = re.compile(
-    r"(?<![\w-])((-*)([\w-]{0,64}?)(" + SECRET_WORD + r")((?:_\w{1,32})?)(?:\\?[\"'])?\]?\s*(?:=>|[:=]|%3[Dd])\s*)" + VALUE,
+    r"(?<![\w-])((-*)([\w-]{0,64}?)(" + SECRET_WORD + r")((?:_\w{1,32})?)(?:\\*[\"'])?\]?\s*(?:=>|[:=]|%3[Dd])\s*)" + VALUE,
     re.IGNORECASE,
 )
 URL_USERINFO = re.compile(r"(://[^/\s:@\"]*:)[^/\s\"]*@")
@@ -64,9 +80,16 @@ def _flag(m):
     return (m.group(1) or m.group(2)) + " " + MARKER
 
 
-def _real_key(prefix, word, head):
+COMPOUND_PREFIX = ("rpc", "daemon", "access", "api", "auth", "pool", "wallet", "stratum", "http", "admin", "user", "db", "service", "session")
+
+
+def _real_key(prefix, word, rest, head):
+    if re.match(r"(?:_\w{1,32})?\\*[\"']", rest):
+        return True
     if prefix:
-        return prefix[-1] in "_-" or (prefix[-1].islower() or prefix[-1].isdigit()) and word[0].isupper()
+        if prefix[-1] in "_-" or prefix.lower().endswith(COMPOUND_PREFIX):
+            return True
+        return (prefix[-1].islower() or prefix[-1].isdigit()) and word[0].isupper()
     if word.lower() in ("pass", "token", "tokens") and word.isupper():
         return "=" in head
     return True
@@ -74,21 +97,24 @@ def _real_key(prefix, word, head):
 
 def _kv(m):
     head, prefix, word, value = m.group(1), m.group(3), m.group(4), m.group(6)
-    if not _real_key(prefix, word, head):
+    rest = head[len(m.group(2)) + len(prefix) + len(word) :]
+    if not _real_key(prefix, word, rest, head):
         return m.group(0)
     marker = "[redacted-token]" if re.search(r"token|api", word, re.IGNORECASE) else "[redacted-password]"
     if value in DONE:
         return m.group(0)
     if value.startswith("["):
         return head + '["' + marker + '"]'
-    if value.startswith('\\"'):
-        return head + '\\"' + marker + '\\"'
+    escaped = re.match(r'\\+"', value)
+    if escaped:
+        return head + escaped.group(0) + marker + escaped.group(0)
     if value[0] in "\"'":
         return head + value[0] + marker + value[0]
     return head + marker
 
 
 def _once(text, cut):
+    text = QUOTED_FLAG.sub(r"\1\2 [redacted]", text)
     text = FLAG_VALUE.sub(_flag, text)
     text = LIST_FLAG.sub(r"\1\2\1\3\4[redacted]\4", text)
     text = SHORT_PASS.sub(r"\1 [redacted]", text)
@@ -129,12 +155,12 @@ def redact_line(raw):
         truncated = True
         cut = not raw[MAX_LINE : MAX_LINE + 1].isspace()
         if JOIN_CLASS.match(raw[MAX_LINE : MAX_LINE + 1]):
-            kept = TAIL_RUN.sub("", kept)
+            kept = kept.rstrip(JOIN_CHARS)
     out = redact(kept, cut).encode("utf-8")
     if len(out) > MAX_LINE:
-        out = out[:MAX_LINE]
         truncated = True
-    return out.decode("utf-8", "ignore") + (TRUNCATED if truncated else "")
+        out = PARTIAL.sub("", out[:MAX_LINE].decode("utf-8", "ignore")).encode("utf-8")
+    return out.decode("utf-8") + (TRUNCATED if truncated else "")
 
 
 def read_lines(stream):

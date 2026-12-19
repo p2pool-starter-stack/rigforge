@@ -6,7 +6,11 @@ LR_OUT="$(mktemp -d "$SANDBOX/lr.XXXXXX")"
 [ -f "$LR_MOD" ] && ok "util/log-redact.py exists (#690)" || bad "util/log-redact.py is missing" ""
 [ -f "$LR_VEC" ] && ok "tests/vectors/log-redaction-vectors.json exists (#690)" || bad "log-redaction-vectors.json is missing" ""
 if ! command -v python3 >/dev/null 2>&1; then
-    echo "  skipped: python3 is not installed here, so the redactor vectors do not run (#690)"
+    if [ -n "${RIGFORGE_KCOV:-}" ]; then
+        echo "  skipped: the kcov image has no python3 and kcov measures Bash only, so the redactor vectors run in the main suite (#690)"
+    else
+        bad "python3 is required to run the redactor vectors (#690)" ""
+    fi
 elif [ -f "$LR_MOD" ] && [ -f "$LR_VEC" ]; then
     lr_rc=0
     python3 -I "$ROOT/tests/test-log-redact.py" "$LR_MOD" "$LR_VEC" "$LR_OUT" 2>"$LR_OUT/err" || lr_rc=$?
