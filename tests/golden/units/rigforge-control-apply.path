@@ -6,6 +6,7 @@ Description=RigForge control spool watcher (fires the applier when a change is s
 # once it drains the spool. The pending-*.json glob skips the receiver's dot-prefixed temp files,
 # so the applier never sees a half-written request.
 PathExistsGlob=/var/lib/rigforge-control/spool/pending-*.json
+PathExistsGlob=/var/lib/rigforge-control/spool/release-*.json
 Unit=rigforge-control-apply.service
 
 [Install]

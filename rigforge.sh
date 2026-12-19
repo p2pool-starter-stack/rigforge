@@ -161,6 +161,8 @@ source "${RIGFORGE_LIB:-$(_script_dir)}/util/randomx.sh"
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/grub-dropin.sh"
 # shellcheck source=util/control-guards.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-guards.sh"
+# shellcheck source=util/control-release.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-release.sh"
 # shellcheck source=util/feed-identity.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/feed-identity.sh"
 
@@ -5961,7 +5963,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
         _shared_host_exec "$@"
         ;;
     msr-apply) msr_apply ;;
-    control-apply) _with_control_lock control_apply ;;
+    control-apply) _with_control_lock control_release_then_apply ;;
     control-upgrade) _with_control_lock control_upgrade ;;
     control-restart) control_restart ;;
     status) svc_status ;;

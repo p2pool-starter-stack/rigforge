@@ -8840,7 +8840,7 @@ assert_eq "the sidecar records the change_id that caused it (#435, #254)" "$(J "
 assert_eq "the recorded rollback backup really exists on disk (#435)" "$([ -f "$(caast backup)" ] && echo y || echo n)" "y"
 
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-upgrade.sh"
-PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-restart.sh"
+PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-restart.sh"; PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-release.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-fetch-proxy.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-package-mode.sh"
 
@@ -8862,7 +8862,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 else
     python3 -m py_compile "$ROOT/util/control-server.py" && ok "control-server.py compiles" || bad "control-server.py does not compile" ""
     python3 "$ROOT/tests/test-control-spool-cap.py" "$ROOT/util/control-server.py" && python3 -I "$ROOT/tests/test-control-input.py" "$ROOT/util/control-server.py" && ok "control spool stays capped under concurrent staging (#478) and the receiver refuses non-ASCII digits, NaN, Infinity and deep nesting (#821)" || bad "control spool cap (#478) or receiver input validation (#821) failed" ""
-    python3 "$ROOT/tests/test-control-restart.py" "$ROOT/util/control-server.py" && ok "control restart verb: scope, single-flight, rate limit and unchanged apply (#874)" || bad "control restart verb failed (#874)" ""
+    python3 "$ROOT/tests/test-control-restart.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-release.py" "$ROOT/util/control-server.py" && ok "control restart verb: scope, single-flight, rate limit and unchanged apply (#874); control release verb: control-token-only scope, old and derived tokens refused after the re-key (#681)" || bad "control restart (#874) or release (#681) verb failed" ""
     python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && ok "control update scope, failed-auth rate limit and single-flight guard (#699)" || bad "control update groundwork failed (#699)" ""
     CSRV="$(mktemp -d "$SANDBOX/csrv.XXXXXX")"
     mkdir -p "$CSRV/state"
