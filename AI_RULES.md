@@ -30,6 +30,15 @@ and `spend-secret-key` are unsupported.
   `tests/e2e-real.sh`; merge after review of the head SHA.
 - Keep credentials, hostnames, addresses, home paths and raw bench evidence out
   of public files. `make lint-topology` is part of `make lint` and stays green.
+- Build a heavy or often-run path (the refresh tick, a server request, a poll) in a
+  compiled language, not in Bash or Python because the rest is. There is no default
+  language and no fixed budget: choose C, C++, Rust or Go per feature on measured
+  performance, memory safety, and toolchain and supply-chain cost, and record the
+  choice in an ADR. The Rust port in #669 and its gates are the existing toolchain,
+  an input to that cost and not a mandate. The existing suites run unchanged
+  against both implementations (a parity ledger lists tests that cannot reach it),
+  and the PR commits a benchmark against the current implementation. Fixes in a
+  patch release stay in the language of the code they fix.
 
 ## Verify
 
