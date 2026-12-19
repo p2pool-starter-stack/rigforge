@@ -11,7 +11,7 @@ JOIN_CLASS = re.compile(rb"[A-Za-z0-9+/=._~-]")
 TAIL_RUN = re.compile(r"[A-Za-z0-9+/=._~-]+\Z")
 
 B58 = "[1-9A-HJ-NP-Za-km-z]"
-SECRET_WORD = r"(?:pass(?:word|wd|phrase)?|pwd|secret|tokens?|api[_-]?key|(?:rpc|daemon)[_-]login|cookie)"
+SECRET_WORD = r"(?:pass(?:word|wd|phrase)?|pwd|secret|tokens?|api[_-]?key|(?:rpc|daemon)[_-]login)"
 KEY = r"[\w-]{0,64}?" + SECRET_WORD
 QUOTED = r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'"
 ESCAPED = r"\\\"(?:(?!\\\").)*\\\""
@@ -21,20 +21,21 @@ DONE = {"[redacted-token]", "[redacted-password]", '["[redacted-token]"]', '["[r
 
 FLAG_VALUE = re.compile(
     r"(--tls-fingerprint)(?![\w-])(?:=\S+|[ \t]+[^-\s]\S*)"
-    r"|(?<!\S)(--?" + KEY + r")(?:=|[ \t]+(?!--))(?:" + QUOTED + r"|\S+)",
+    r"|(?<![\w-])(--?" + KEY + r")(?:=|[ \t]+(?!--))(?:" + QUOTED + r"|\S+)",
     re.IGNORECASE,
 )
-LIST_FLAG = re.compile(r"([\"'])(-p|--?" + KEY + r")\1(,[ \t]*)([\"'])(?:[^\\]|\\.)*?\4", re.IGNORECASE)
-SHORT_PASS = re.compile(r"(?<!\S)(-p)(?:=|[ \t]+(?!-)|(?=[^\s=-]))(?:" + QUOTED + r"|\S+)")
+LIST_FLAG = re.compile(r"([\"'])(-p|--?" + KEY + r")\1(,[ \t]*|[ \t]+)([\"'])(?:[^\\]|\\.)*?\4", re.IGNORECASE)
+SHORT_PASS = re.compile(r"(?<![\w-])(-p)(?:=|[ \t]+(?!-)|(?=[^\s=\"'-]))(?:" + QUOTED + r"|\S+)")
 WALLET_ARG = re.compile(r"(--wallet[ =])[^-\s][^\s]*")
 MERGE_MINE = re.compile(r"(--merge-mine[ =]\S+\s+)[^-\s]\S*")
-BEARER = re.compile(r"\b(Bearer|Basic)(%20|[ \t]+)\S+", re.IGNORECASE)
+BEARER = re.compile(r"\b(Bearer|Basic)(%20|[ \t]+)[^\s\"']+", re.IGNORECASE)
 AUTH = re.compile(
-    r"\b(authorization(?:\\?[\"'])?\s*[:=]\s*(?:(?:Bearer|Basic|Token|Digest|ApiKey)(?:%20|[ \t]+))?)\S+",
+    r"\b(authorization(?:\\?[\"'])?\s*[:=]\s*[\"']?(?:(?:Bearer|Basic|Token|Digest|ApiKey)(?:%20|[ \t]+))?)[^\s\"',]+",
     re.IGNORECASE,
 )
+COOKIE = re.compile(r"\b((?:set-)?cookie(?:\\?[\"'])?\s*[:=]\s*)[^\n]*", re.IGNORECASE)
 SECRET_KV = re.compile(
-    r"(?<![\w-])(" + KEY + r"(?:_\w{1,32})?(?:\\?[\"'])?\]?\s*(?:=>|[:=]|%3[Dd])\s*)" + VALUE,
+    r"(?<![\w-])((-*)([\w-]{0,64}?)(" + SECRET_WORD + r")((?:_\w{1,32})?)(?:\\?[\"'])?\]?\s*(?:=>|[:=]|%3[Dd])\s*)" + VALUE,
     re.IGNORECASE,
 )
 URL_USERINFO = re.compile(r"(://[^/\s:@\"]*:)[^/\s\"]*@")
@@ -47,10 +48,19 @@ def _flag(m):
     return (m.group(1) or m.group(2)) + " " + MARKER
 
 
+def _real_key(prefix, word, head):
+    if prefix:
+        return prefix[-1] in "_-" or (prefix[-1].islower() or prefix[-1].isdigit()) and word[0].isupper()
+    if word.lower() in ("pass", "token", "tokens") and word.isupper():
+        return "=" in head
+    return True
+
+
 def _kv(m):
-    head, value = m.group(1), m.group(2)
-    token = re.search(r"token|api", head, re.IGNORECASE) is not None
-    marker = "[redacted-token]" if token else "[redacted-password]"
+    head, prefix, word, value = m.group(1), m.group(3), m.group(4), m.group(6)
+    if not _real_key(prefix, word, head):
+        return m.group(0)
+    marker = "[redacted-token]" if re.search(r"token|api", word, re.IGNORECASE) else "[redacted-password]"
     if value in DONE:
         return m.group(0)
     if value.startswith("["):
@@ -70,6 +80,7 @@ def _once(text, cut):
     text = MERGE_MINE.sub(r"\1[redacted-address]", text)
     text = BEARER.sub(r"\1\2[redacted-token]", text)
     text = AUTH.sub(r"\1[redacted-token]", text)
+    text = COOKIE.sub(r"\1[redacted-password]", text)
     text = SECRET_KV.sub(_kv, text)
     text = URL_USERINFO.sub(r"\1[redacted-password]@", text)
     if cut:
