@@ -4303,7 +4303,7 @@ _control_spool_take() {
     listing=$(ls -dtq -- "$2"-*.json 2>/dev/null) || true
     newest=${listing%%$'\n'*}
     [ -n "$newest" ] || exit 3
-    cid=${newest:${#2}+1:16}
+    cid=${newest:${#2}+1:${#newest}-${#2}-6}
     _control_drain_superseded "$2" "$cid" "$4" "$5" "${listing#"$newest"}"
     staged=$(_control_claim_staged "$newest" "$cid") || { printf '%s\n' "$cid" && exit 1; }
     printf '%s\n%s' "$cid" "$staged"
