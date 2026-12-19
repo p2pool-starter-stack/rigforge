@@ -107,3 +107,7 @@ crates/rigforge-core/src/verbs.rs	stdout_is_terminal && no_color.is_none_or(<[u8
 crates/rigforge-core/src/verbs.rs	b == 0 || matches!	b == 1 || matches!	--lib verbs::
 crates/rigforge-core/src/backup.rs	        && !raw.contains("..")	        && raw.contains("..")	--lib backup
 crates/rigforge-core/src/backup.rs	    if SYSTEM_ROOTS.contains(&trimmed) {	    if !SYSTEM_ROOTS.contains(&trimmed) {	--lib backup
+crates/rigforge-core/src/restore.rs	        .any(|line| line.first() == Some(&b'/') || line.split(|&b| b == b'/').any(|c| c == b".."))	        .any(|line| line.first() == Some(&b'/') && line.split(|&b| b == b'/').any(|c| c == b".."))	--lib restore
+crates/rigforge-core/src/restore.rs	    matches!(trimmed.first(), Some(b'y' | b'Y'))	    matches!(trimmed.first(), Some(b'y'))	--lib restore
+crates/rigforge-core/src/restore.rs	        .position(|&b| b != b' ' && b != b'\t')	        .position(|&b| b != b' ')	--lib restore
+crates/rigforge-core/src/restore.rs	                Value::Obj(members.into_iter().filter(|(k, _)| k != HOME_KEY).collect())	                Value::Obj(members.into_iter().filter(|(k, _)| k == HOME_KEY).collect())	--lib restore
