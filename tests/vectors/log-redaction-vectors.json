@@ -3,7 +3,7 @@
   "vectors": [
     {
       "name": "all three secrets on one line",
-      "input": "2026-01-02 xmrig cfg ACCESS_TOKEN=tk_9f8e7d6c5b4a pass=hunter2 user=4MoWCXos5s9eLi3pwfkgY5EzteT7bSzjyuYtB718F4twMXzxsnZtHhrayyFkPNUKWT1uc76qEgKE4Pj3Np8WeoxJdCddLLj url=pool.lan:3333",
+      "input": "2026-01-02 xmrig cfg ACCESS_TOKEN=exampletoken pass=hunter2 user=4MoWCXos5s9eLi3pwfkgY5EzteT7bSzjyuYtB718F4twMXzxsnZtHhrayyFkPNUKWT1uc76qEgKE4Pj3Np8WeoxJdCddLLj url=pool.lan:3333",
       "expected": "2026-01-02 xmrig cfg ACCESS_TOKEN=[redacted-token] pass=[redacted-password] user=[redacted-address] url=pool.lan:3333"
     },
     {
