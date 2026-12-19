@@ -32,9 +32,9 @@ cuc_run() {
             cd() {
                 if [ "$1" = /data/pithead ]; then
                     echo "$1" >>"$d/cd"
-                    builtin cd "$d"
+                    builtin cd "$d" || return
                 else
-                    builtin cd "$@"
+                    builtin cd "$@" || return
                 fi
             }
         else
