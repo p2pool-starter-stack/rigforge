@@ -80,6 +80,8 @@ thread_profile_restricted_service() {
     THREAD_PROFILE_DROPIN="$dropin"
     printf '[Service]\nAllowedCPUs=0-%d\n' "$((n - 1))" >"$dropin" || die "cannot write $dropin"
     systemctl daemon-reload || die "systemd daemon-reload failed"
+    cp "$THREAD_PROFILE_SAVED/base.json" "$THREAD_PROFILE_OVERRIDES" || die "cannot reset tuning overrides"
+    chmod 600 "$THREAD_PROFILE_OVERRIDES"
     set_cfg '.threads = ""'
     "$RIGFORGE" restart >/dev/null 2>&1 || die "cannot restart ${unit}.service with the restricted CPU set"
     restricted=$(systemctl show "${unit}.service" -p AllowedCPUs --value 2>/dev/null) || restricted=""
