@@ -1402,7 +1402,10 @@ install_control() (
         envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' \
         <"$(_lib_dir)/systemd/rigforge-control-restart.service.template" | _unit_split_env | sudo tee "$rsvc" >/dev/null || return 1
     sudo tee "$rpath" <"$(_lib_dir)/systemd/rigforge-control-restart.path.template" >/dev/null || return 1
-    _control_update_check_units || return 1
+    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" \
+        envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' \
+        <"$(_lib_dir)/systemd/rigforge-control-update-check.service.template" | _unit_split_env | sudo tee "$SYSTEMD_DIR/rigforge-control-update-check.service" >/dev/null || return 1
+    sudo tee "$SYSTEMD_DIR/rigforge-control-update-check.path" <"$(_lib_dir)/systemd/rigforge-control-update-check.path.template" >/dev/null || return 1
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
         RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" \
             envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \

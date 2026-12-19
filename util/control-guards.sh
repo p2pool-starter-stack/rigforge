@@ -129,14 +129,6 @@ control_restart() {
     fi
 }
 
-_control_update_check_units() {
-    local svc="$SYSTEMD_DIR/rigforge-control-update-check.service" path="$SYSTEMD_DIR/rigforge-control-update-check.path"
-    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" \
-        envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' \
-        <"$(_lib_dir)/systemd/rigforge-control-update-check.service.template" | _unit_split_env | sudo tee "$svc" >/dev/null || return 1
-    sudo tee "$path" <"$(_lib_dir)/systemd/rigforge-control-update-check.path.template" >/dev/null
-}
-
 _control_update_check_listing() {
     local out="$1" run offered note=""
     run=$(printf '%s\n' "$out" | sed -n 's/^rig-update: running v\([0-9][0-9.]*\), release channel offers v\([0-9][0-9.]*\) .*/\1/p' | head -n1)
