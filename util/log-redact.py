@@ -9,6 +9,7 @@ MAX_PASSES = 4
 DRAIN_CHUNK = 65536
 JOIN_CLASS = re.compile(rb"[A-Za-z0-9+/=._~-]")
 JOIN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=._~-"
+SCHEME = re.compile(r"\b(?:Bearer|Basic|Token|Digest|ApiKey)(?:%20|[ \t]+)\Z", re.IGNORECASE)
 PARTIAL = re.compile(r"\[(?:r(?:e(?:d(?:a(?:c(?:t(?:e(?:d[\w-]*)?)?)?)?)?)?)?)?\Z")
 
 B58 = "[1-9A-HJ-NP-Za-km-z]"
@@ -54,7 +55,7 @@ FLAG_VALUE = re.compile(
 )
 QUOTED_FLAG = re.compile(r"([\"'])(--?" + KEY + r")=(?:(?!\1).)*", re.IGNORECASE)
 LIST_FLAG = re.compile(
-    r"(\\*[\"'])(-p|--?" + KEY + r")\1(,[ \t]*|[ \t]+)(\\*[\"'])(?:(?:(?!\4).)*\4" + END + r"|[^\n]*)",
+    r"(?<!\\)(\\*[\"'])(-p|--?" + KEY + r")\1(,[ \t]*|[ \t]+)(\\*[\"'])(?:(?:(?!\4).)*\4" + END + r"|[^\n]*)",
     re.IGNORECASE,
 )
 SHORT_PASS = re.compile(r"(?<![\w-])(-p)(?:=|[ \t]+(?!-)|(?=[^\s=\"'\\-]))" + FLAGVAL)
@@ -67,7 +68,7 @@ AUTH = re.compile(
 )
 COOKIE = re.compile(r"\b((?:set-)?cookie(?:\\?[\"'])?\s*[:=]\s*)[^\n]*", re.IGNORECASE)
 SECRET_KV = re.compile(
-    r"(?<![\w-])((-*)([\w-]{0,64}?)(" + SECRET_WORD + r")((?:_\w{1,32})?)(?:\\*[\"'])?\]?\s*(?:=>|[:=]|%3[Dd])\s*)" + VALUE,
+    r"(?<![\w-])((-*)([\w-]{0,64}?)(" + SECRET_WORD + r")((?:s|_\w*|(?-i:[A-Z]\w*))?)(?:\[[^\]\n]{0,32}\])?(?:\\*[\"'])?\]?\s*(?:=>|[:=]|%3[Dd])\s*)" + VALUE,
     re.IGNORECASE,
 )
 URL_USERINFO = re.compile(r"(://[^/\s:@\"]*:)[^/\s\"]*@")
@@ -80,26 +81,24 @@ def _flag(m):
     return (m.group(1) or m.group(2)) + " " + MARKER
 
 
-COMPOUND_PREFIX = ("rpc", "daemon", "access", "api", "auth", "pool", "wallet", "stratum", "http", "admin", "user", "db", "service", "session")
+NOT_KEYS = {"bypass", "compass", "overpass", "underpass", "surpass", "trespass", "encompass", "impass"}
 
 
-def _real_key(prefix, word, rest, head):
-    if re.match(r"(?:_\w{1,32})?\\*[\"']", rest):
+def _real_key(prefix, word, rest, value, head):
+    if (prefix + word).lower() in NOT_KEYS:
+        return False
+    if prefix or re.match(r"\w*(?:\[[^\]]*\])?\\*[\"']", rest):
         return True
-    if prefix:
-        if prefix[-1] in "_-" or prefix.lower().endswith(COMPOUND_PREFIX):
-            return True
-        return (prefix[-1].islower() or prefix[-1].isdigit()) and word[0].isupper()
-    if word.lower() in ("pass", "token", "tokens") and word.isupper():
-        return "=" in head
+    if word.isupper() and word.lower() in ("pass", "token", "tokens"):
+        return "=" in head or value[0] in "\"'[{"
     return True
 
 
 def _kv(m):
     head, prefix, word, value = m.group(1), m.group(3), m.group(4), m.group(6)
     rest = head[len(m.group(2)) + len(prefix) + len(word) :]
-    if not _real_key(prefix, word, rest, head):
-        return m.group(0)
+    if not _real_key(prefix, word, rest, value, head):
+        return head + SECRET_KV.sub(_kv, value)
     marker = "[redacted-token]" if re.search(r"token|api", word, re.IGNORECASE) else "[redacted-password]"
     if value in DONE:
         return m.group(0)
@@ -159,7 +158,7 @@ def redact_line(raw):
     out = redact(kept, cut).encode("utf-8")
     if len(out) > MAX_LINE:
         truncated = True
-        out = PARTIAL.sub("", out[:MAX_LINE].decode("utf-8", "ignore")).encode("utf-8")
+        out = SCHEME.sub("", PARTIAL.sub("", out[:MAX_LINE].decode("utf-8", "ignore"))).encode("utf-8")
     return out.decode("utf-8") + (TRUNCATED if truncated else "")
 
 

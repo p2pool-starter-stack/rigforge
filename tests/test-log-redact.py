@@ -5,6 +5,7 @@ m = runpy.run_path(mod)
 doc = json.load(open(vec, encoding="utf-8"))
 vectors = doc["vectors"]
 rows = []
+MIN_VECTORS = 69
 REQUIRED = (
     "all three secrets on one line",
     "adjacent address pair",
@@ -41,6 +42,8 @@ def check(label, fn):
 
 emit(bool(doc.get("note")), "vector file carries its shared-file note")
 names = {v.get("name") for v in vectors if isinstance(v, dict)}
+emit(len(vectors) >= MIN_VECTORS, "no vector was removed: at least %d are present" % MIN_VECTORS)
+emit(len(names) == len(vectors), "vector names are unique")
 for name in REQUIRED:
     emit(name in names, "required vector present: " + name)
 for i, v in enumerate(vectors):
