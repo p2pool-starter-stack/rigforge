@@ -23,11 +23,22 @@ refresh_profile_start() {
     REFRESH_PROFILE_STAGING=""
     systemctl daemon-reload
 }
+refresh_window_inactive_diagnostics() {
+    systemctl show xmrig.service -p ActiveState -p SubState -p Result -p NRestarts -p ExecMainStatus \
+        -p ActiveEnterTimestamp -p InactiveEnterTimestamp 2>/dev/null | sed 's/^/refresh-window: xmrig /' || true
+    journalctl -u xmrig.service --since -10min --no-pager -o cat 2>/dev/null |
+        grep -E '^(Stopping|Stopped|Starting|Started) |Main process exited|Failed with result|Scheduled restart|Deactivated' |
+        tail -n 8 | sed 's/^/refresh-window: systemd /' || true
+    journalctl -u rigforge-watchdog.service --since -10min --no-pager -o cat 2>/dev/null |
+        grep -oE 'watchdog: [A-Za-z0-9 ._()/:°=+,—-]+' | tail -n 8 | sed 's/^/refresh-window: /' || true
+    return 0
+}
 refresh_profile_state() {
     printf 'refresh-window: state at_ns=%s\n' "$(date +%s%N)"
     local active=0
     systemctl is-active --quiet xmrig && active=1
     printf 'refresh-window: xmrig_active=%s\n' "$active"
+    [ "$active" = 1 ] || refresh_window_inactive_diagnostics
     [ "$active" = 1 ] || [ "${1:-}" = allow-inactive ] || return 1
     systemctl show rigforge-api-refresh.timer rigforge-api-refresh.service \
         -p ActiveState -p SubState -p Result -p LastTriggerUSec -p NextElapseUSecRealtime \

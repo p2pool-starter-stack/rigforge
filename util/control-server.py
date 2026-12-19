@@ -23,10 +23,8 @@ try:
 except OSError:
     print("control-server: control-guard.py was not supplied by this unit; no update scope or failed-auth limit until rigforge.sh apply re-renders it", file=sys.stderr)
     load_update_tokens = load_restart_tokens = lambda _: set()
-    authorize = lambda h, s, t, u, sc=None, sd="", rt=(): (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc in ("update", "restart") else None
-# The keys the control path may change. Operationally-mutable only — identity, trust, filesystem
-# paths, and the control path's own auth are NOT here (remote mutation of those is escalation).
-# Kept in lockstep with control_apply()'s CONTROL_WRITABLE_KEYS in rigforge.sh (a drift test guards it).
+    load_master_token = lambda _: ""
+    authorize = lambda h, s, t, u, sc=None, sd="", rt=(), m="": (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc in ("update", "update-status", "restart", "release") else None
 WRITABLE = {"pools", "DONATION", "autotune", "watchdog", "watchdog_interval_min", "max_temp_c"}
 
 # #257: the control path is a TUNING channel, not a safety-removal one. The REMOTE path may not strip
@@ -38,7 +36,7 @@ WATCHDOG_OFF = {"disabled", "false", "off", "none", ""}
 TEMP_MIN, TEMP_MAX = 40, 110
 
 
-CFG_PATH = ""
+CFG_PATH = MASTER_TOKEN = ""
 
 
 def tor_effective(cfg_path):
@@ -134,7 +132,7 @@ def stage_change(spool, body_bytes, prefix="pending", cid=None):
     with open(os.path.join(spool, ".queue.lock"), "a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         names = os.listdir(spool)
-        if sum(n.startswith(".tmp-") or (n.endswith(".json") and n.startswith(("pending-", "upgrade-", "restart-"))) for n in names) >= MAX_PENDING:
+        if sum(n.startswith(".tmp-") or (n.endswith(".json") and n.startswith(("pending-", "upgrade-", "restart-", "release-"))) for n in names) >= MAX_PENDING:
             raise SpoolFull("control queue is full")
         tmp = os.path.join(spool, ".tmp-" + cid)
         final = os.path.join(spool, prefix + "-" + cid + ".json")
@@ -256,15 +254,17 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
     def _authed(self, scope=None):
-        verdict = authorize(self.headers.get("Authorization"), self.client_address[0], TOKENS, UPDATE_TOKENS, scope, STATE_DIR, RESTART_TOKENS)
+        verdict = authorize(self.headers.get("Authorization"), self.client_address[0], TOKENS, UPDATE_TOKENS, scope, STATE_DIR, RESTART_TOKENS, MASTER_TOKEN)
         if verdict:
             self._send(verdict[0], verdict[1], {"error": verdict[2]})
         return not verdict
 
     def do_GET(self):
-        if not self._authed():
-            return
         parts = self.path.split("?", 1)
+        if not self._authed("update-status" if parts[0] == "/update/status" else None):
+            return
+        if parts[0] == "/update/status":
+            return self._send(*update_status_response(STATE_DIR, TOKENS))
         if parts[0] != "/status":
             return self._send(404, "Not Found", {"error": "not found"})
         cid = urllib.parse.parse_qs(parts[1]).get("change_id", [""])[0] if len(parts) == 2 else ""
@@ -317,10 +317,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if not self._authed("restart" if path == "/restart" else None):
+        if not self._authed({"/restart": "restart", "/release": "release"}.get(path)):
             return
         if path == "/restart":
             return self._send(*restart_response(STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "restart"})))
+        if path == "/release":
+            return self._send(*release_response(STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "release"})))
         if path == "/apply":
             return self._handle_apply()
         if path == "/upgrade":
@@ -402,7 +404,7 @@ if __name__ == "__main__":
     bind, port, STATE_DIR, cfg = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     CFG_PATH = cfg
     TOKENS = load_tokens(cfg)
-    UPDATE_TOKENS, RESTART_TOKENS = load_update_tokens(cfg), load_restart_tokens(cfg)
+    UPDATE_TOKENS, RESTART_TOKENS, MASTER_TOKEN = load_update_tokens(cfg), load_restart_tokens(cfg), load_master_token(cfg)
     UPGRADE_ENABLED = load_upgrade_enabled(cfg)
     os.makedirs(os.path.join(STATE_DIR, "spool"), exist_ok=True)
     Handler.timeout = 10
