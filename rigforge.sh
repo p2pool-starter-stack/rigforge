@@ -562,8 +562,7 @@ parse_config() {
         error "ACCESS_TOKEN has invalid characters (allowed: letters, digits, . _ - : @ +)."
     fi
 
-    # ACCESS_TOKENS (#516): an OPTIONAL name -> token map, one per consuming Pithead stack, so no stack
-    # needs another stack's ACCESS_TOKEN. Every entry authenticates :8081/:8082 like it does; only xmrig's :8080 stays master-only.
+    for _atk in ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART; do jq -e --arg k "$_atk" '(.[$k] // []) | type == "array" and all(.[]; type == "string")' "$CONFIG_JSON" >/dev/null 2>&1 || error "$_atk in $CONFIG_JSON must be a JSON array of ACCESS_TOKENS names."; done
     ACCESS_TOKENS_JSON=$(jq -c '.ACCESS_TOKENS // {}' "$CONFIG_JSON" 2>/dev/null)
     jq -e 'type == "object" and all(.[]; type == "string")' <<<"$ACCESS_TOKENS_JSON" >/dev/null 2>&1 || error "ACCESS_TOKENS in $CONFIG_JSON must be a JSON object mapping names to string tokens."
     while IFS=$'\t' read -r _atn _att; do

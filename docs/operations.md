@@ -822,15 +822,39 @@ How a change flows:
    **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
    within 60 seconds, every request from that address gets `429` until its oldest failure ages out
    of the window, and each failure is logged to the journal with the source address (never the
-   token). Update-scoped routes, when they arrive, accept only `ACCESS_TOKEN` and the
-   `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`: a wrong or derived read token gets `401`,
-   an ungranted named token `403`, and a request while an update is staged or running `409`. No
-   update route is exposed yet, and `/upgrade` keeps its current any-configured-token access. At most
+   token). Update-scoped routes (`GET /update/status` today; `POST /update-check` joins them with
+   #700) accept only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`:
+   a missing, wrong or derived read token gets `401`, an ungranted named token `403`, and a request
+   that would start an update while one is staged or running `409`. `/upgrade` keeps its current
+   any-configured-token access. At most
    1024 source addresses are tracked; further ones share one bucket, so once it fills, ten failures
    there return `429` to every new source for the window, valid token included. A control unit
    rendered before this guard existed does not supply `control-guard.py`: the receiver then logs that
    to the journal, keeps the previous token check, refuses update-scoped calls and applies no limit,
    until `rigforge.sh apply` re-renders the unit.
+
+   **Update request limit and status (#955).** Every request that carries the update scope is
+   rate limited in the receiver's memory, in addition to the failed-authentication limit above:
+   20 requests per source address and 40 across all sources, each counted over a sliding 60
+   seconds. The global cap is what stops a spread of source addresses from getting around the
+   per-source one. A request over either limit gets `429` with the seconds to wait in its `error`
+   text, and is not counted again. A request is counted once its token is valid and holds the
+   update scope; a missing or wrong token is the failed-authentication limit's business, and an
+   ungranted token gets `403` first. The counters are not persisted: they start empty whenever
+   the receiver starts, including after a reboot, and hold at most 40 timestamps in all.
+   `GET :8082/update/status` answers with the last update-check record the rig wrote to the
+   receiver's state directory (`update-check-status.json`). Because the record is a file, it is
+   served after a reboot or a receiver restart. It answers `503` with
+   `{"status": "no update check recorded yet"}` until one exists, and `500` if the record is
+   unreadable. The answer is rebuilt field by field, never forwarded: `status`
+   (`started`, `applied`, `failed`, `rejected` or `throttled`), `change_id`, `applied_at`,
+   a derived `age_seconds`, a `reason` for a refusal, and the `update_check` object
+   (`kind`, `listing_seen_at`, `os` and `rigforge` each with `running`, `available` and `newer`,
+   and a `note`). Values that are not in the expected shape are replaced by `null`, and a `reason`
+   or `note` that contains a path separator, is longer than 240 characters, or contains a
+   configured token is dropped, so the route cannot emit a token, a filesystem path or a host
+   name whatever the root oneshot wrote. With no call, the rig makes no update-related request
+   and runs no timer: the receiver only reads a file.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the

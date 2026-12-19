@@ -23,7 +23,7 @@ try:
 except OSError:
     print("control-server: control-guard.py was not supplied by this unit; no update scope or failed-auth limit until rigforge.sh apply re-renders it", file=sys.stderr)
     load_update_tokens = load_restart_tokens = lambda _: set()
-    authorize = lambda h, s, t, u, sc=None, sd="", rt=(): (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc in ("update", "restart") else None
+    authorize = lambda h, s, t, u, sc=None, sd="", rt=(): (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc in ("update", "update-status", "restart") else None
 # The keys the control path may change. Operationally-mutable only — identity, trust, filesystem
 # paths, and the control path's own auth are NOT here (remote mutation of those is escalation).
 # Kept in lockstep with control_apply()'s CONTROL_WRITABLE_KEYS in rigforge.sh (a drift test guards it).
@@ -262,9 +262,11 @@ class Handler(BaseHTTPRequestHandler):
         return not verdict
 
     def do_GET(self):
-        if not self._authed():
-            return
         parts = self.path.split("?", 1)
+        if not self._authed("update-status" if parts[0] == "/update/status" else None):
+            return
+        if parts[0] == "/update/status":
+            return self._send(*update_status_response(STATE_DIR, TOKENS))
         if parts[0] != "/status":
             return self._send(404, "Not Found", {"error": "not found"})
         cid = urllib.parse.parse_qs(parts[1]).get("change_id", [""])[0] if len(parts) == 2 else ""

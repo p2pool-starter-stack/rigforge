@@ -1,8 +1,10 @@
 import hmac
 import json
 import os
+import re
 import sys
 import time
+from datetime import datetime, timezone
 
 FAIL_LIMIT = 10
 FAIL_WINDOW = 60
@@ -12,6 +14,11 @@ UPDATE_TOKENS = set()
 RESTART_TOKENS = set()
 RESTART_MIN_INTERVAL = 60
 RESTART_STARTED_TTL = 600
+REQUEST_LIMIT = 20
+REQUEST_GLOBAL_LIMIT = 40
+REQUEST_WINDOW = 60
+UPDATE_SCOPES = ("update", "update-status")
+_REQS = {}
 
 
 def _key(source):
@@ -33,6 +40,25 @@ def record_failure(source, now=None):
     del _FAILS[source][:-FAIL_LIMIT]
 
 
+def request_wait(source, now=None):
+    now = time.monotonic() if now is None else now
+    for k in list(_REQS):
+        _REQS[k] = [t for t in _REQS[k] if t > now - REQUEST_WINDOW]
+        if not _REQS[k]:
+            del _REQS[k]
+    mine = _REQS.get(source, [])
+    everyone = sorted(t for v in _REQS.values() for t in v)
+    waits = []
+    if len(mine) >= REQUEST_LIMIT:
+        waits.append(mine[-REQUEST_LIMIT] + REQUEST_WINDOW - now)
+    if len(everyone) >= REQUEST_GLOBAL_LIMIT:
+        waits.append(everyone[-REQUEST_GLOBAL_LIMIT] + REQUEST_WINDOW - now)
+    if waits:
+        return int(max(waits)) + 1
+    _REQS.setdefault(source, []).append(now)
+    return 0
+
+
 def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", restart_tokens=()):
     if not tokens:
         return 403, "Forbidden", "control requires ACCESS_TOKEN"
@@ -43,8 +69,12 @@ def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", r
         record_failure(source)
         print("control auth failed from %s" % source, file=sys.stderr)
         return 401, "Unauthorized", "unauthorized"
-    if scope == "update" and not any(hmac.compare_digest(auth, ("Bearer " + t).encode()) for t in update_tokens):
+    if scope in UPDATE_SCOPES and not any(hmac.compare_digest(auth, ("Bearer " + t).encode()) for t in update_tokens):
         return 403, "Forbidden", "this token is not granted the update scope"
+    if scope in UPDATE_SCOPES:
+        wait = request_wait(source)
+        if wait:
+            return 429, "Too Many Requests", "update requests are rate limited; retry in %d seconds" % wait
     if scope == "update" and update_in_flight(state_dir):
         return 409, "Conflict", "an update is already in flight"
     if scope == "restart":
@@ -166,3 +196,66 @@ def restart_response(state_dir, stage, mark=None):
     if warning:
         out.update(warning=warning, note="request is staged; do not retry now; poll GET /status?change_id=%s; if it remains unknown or pending, inspect the rig before resubmitting" % cid)
     return 202, "Accepted", out
+
+
+UPDATE_STATUS_FILE = "update-check-status.json"
+_VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,3}")
+_STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_HEX16 = re.compile(r"[0-9a-f]{16}")
+
+
+def _text(value, secrets):
+    if not isinstance(value, str) or len(value) > 240 or "/" in value or "\\" in value:
+        return None
+    return None if any(s and s in value for s in secrets) else value
+
+
+def _version(value):
+    return value if isinstance(value, str) and _VERSION.fullmatch(value) else None
+
+
+def _stamp(value):
+    return value if isinstance(value, str) and _STAMP.fullmatch(value) else None
+
+
+def _release(rec):
+    rec = rec if isinstance(rec, dict) else {}
+    return {"running": _version(rec.get("running")), "available": _version(rec.get("available")), "newer": rec.get("newer") if isinstance(rec.get("newer"), bool) else None}
+
+
+def update_status_view(rec, secrets=(), now=None):
+    out = {"status": rec.get("status") if rec.get("status") in ("started", "applied", "failed", "rejected", "throttled") else None,
+           "change_id": rec.get("change_id") if isinstance(rec.get("change_id"), str) and _HEX16.fullmatch(rec["change_id"]) else None,
+           "applied_at": _stamp(rec.get("applied_at")), "reason": _text(rec.get("reason"), secrets)}
+    when = out["applied_at"]
+    if when:
+        then = datetime.strptime(when, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        out["age_seconds"] = max(0, int(((now or datetime.now(timezone.utc)) - then).total_seconds()))
+    check = rec.get("update_check")
+    if isinstance(check, dict):
+        os_rec = check.get("os")
+        rf = _release(check.get("rigforge"))
+        if isinstance(check.get("rigforge"), dict):
+            rf["note"] = _text(check["rigforge"].get("note"), secrets)
+        out["update_check"] = {"kind": check.get("kind") if check.get("kind") in ("appliance", "standalone") else None,
+                               "listing_seen_at": _stamp(check.get("listing_seen_at")),
+                               "os": _release(os_rec) if isinstance(os_rec, dict) else None,
+                               "rigforge": rf, "note": _text(check.get("note"), secrets)}
+    return out
+
+
+def update_status_response(state_dir, secrets=()):
+    try:
+        with open(os.path.join(state_dir, UPDATE_STATUS_FILE), "rb") as f:
+            raw = f.read(65536)
+    except FileNotFoundError:
+        return 503, "Service Unavailable", {"status": "no update check recorded yet"}
+    except OSError:
+        return 500, "Internal Server Error", {"error": "the update check record could not be read"}
+    try:
+        rec = json.loads(raw)
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict):
+        return 500, "Internal Server Error", {"error": "the update check record is unreadable"}
+    return 200, "OK", update_status_view(rec, secrets)
