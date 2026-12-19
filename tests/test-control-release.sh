@@ -1,4 +1,26 @@
-# shellcheck shell=bash disable=SC1090,SC2034,SC2329
+#!/usr/bin/env bash
+# shellcheck disable=SC1090,SC2034,SC2329
+set -uo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+SCRIPT="$ROOT/rigforge.sh"
+PASS=0
+FAIL=0
+ok() {
+    PASS=$((PASS + 1))
+    printf '  ok %s\n' "$1"
+}
+bad() {
+    FAIL=$((FAIL + 1))
+    printf '  FAIL %s\n      %s\n' "$1" "$2"
+}
+assert_eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected [$3], got [$2]"; fi; }
+SANDBOX=$(mktemp -d)
+trap 'rm -rf "$SANDBOX"' EXIT
+STUBS="$SANDBOX/stubs"
+mkdir -p "$STUBS"
+printf '#!/bin/sh\ncase "$*" in *"%%u:%%g:%%a:%%h"*) echo 0:0:600:1 ;; *"%%u:%%g:%%a"*) echo 0:0:700 ;; *) /usr/bin/stat "$@" ;; esac\n' >"$STUBS/stat"
+chmod +x "$STUBS/stat"
+export RIGFORGE_CONTROL_LOCK="$SANDBOX/control.lock"
 echo "== unit: control_release — a staged release re-keys config.json, revokes the old token and stops the receiver (#681) =="
 OLD_TOK=$(printf 'o%.0s' $(seq 32))
 crl_run() {
@@ -64,3 +86,4 @@ assert_eq "release: a receiver that cannot be stopped is reported failed, never 
 assert_eq "release: even then the requests staged with the old token are dropped" "$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')" "0"
 crl_run fsyncfail
 assert_eq "release: a flush failure after the config is installed keeps the new token file and still revokes" "$(crl_status .status)|$([ "$(cat "$SANDBOX/crl-run/released-token")" = "$(crl_cfg .ACCESS_TOKEN)" ] && echo match || echo drift)" "applied|match"
+[ "$FAIL" -eq 0 ]
