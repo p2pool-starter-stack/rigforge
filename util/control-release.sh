@@ -19,7 +19,8 @@ _control_release_write_token() {
 _control_release_install() {
     local token="$1" cand="$CONFIG_JSON.release.$$" backup="$2"
     (umask 077 && T="$token" jq '.ACCESS_TOKEN = env.T | .api_allow_from = "" | .control = "disabled" | .control_upgrade = "disabled"' "$CONFIG_JSON" >"$cand") 2>/dev/null || {
-        rm -f "$cand"; return 1
+        rm -f "$cand"
+        return 1
     }
     if ! (CONFIG_JSON="$cand" && parse_config) >/dev/null 2>&1; then
         rm -f "$cand"
