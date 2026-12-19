@@ -165,6 +165,14 @@ _tune_config "$PWD/candidate.json" 1 false $PROFILE_CT false 2 false false false
         self.assertEqual(count(c["cpu"]["rx"]), 1)
         self.assertIn("not a usable CPU list", self.output)
 
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_probe_result_is_limited_to_the_service_cpu_count(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 2:
+            self.skipTest("needs at least two CPUs")
+        c = self.generate(10, service_cpus=",".join(map(str, allowed[:2])))
+        self.assertEqual(count(c["cpu"]["rx"]), 2)
+
     def test_cap_below_auto(self):
         self.assertEqual(count(self.generate(1)["cpu"]["rx"]), 1)
 

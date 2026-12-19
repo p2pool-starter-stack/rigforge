@@ -74,7 +74,7 @@ _rx_service_cpus() {
 }
 
 _rx_probe_auto() {
-    local bin sinkdir sink pid deadline arr="" oldtrap cpus pin=()
+    local bin sinkdir sink pid deadline arr="" oldtrap cpus commas pin=()
     bin="$WORKER_ROOT/xmrig/build/xmrig"
     case "$PWD" in "$WORKER_ROOT/xmrig/build" | "$WORKER_ROOT/xmrig.new/build") [ -f "$PWD/xmrig" ] && [ -x "$PWD/xmrig" ] && bin="$PWD/xmrig" ;; esac
     { [ "${OS_TYPE:-}" = Linux ] && [ -x "$bin" ] && command -v jq >/dev/null 2>&1; } || return 2
@@ -107,7 +107,12 @@ _rx_probe_auto() {
     _rx_probe_reap "$pid" "$sinkdir"
     trap - INT TERM HUP
     [ -z "$oldtrap" ] || eval "$oldtrap"
-    [ -n "$arr" ] && printf '%s' "$arr"
+    [ -n "$arr" ] || return 1
+    if [ -n "$cpus" ]; then
+        commas=${cpus//[^,]/}
+        arr=$(jq -c --argjson n "$((${#commas} + 1))" '.[:$n]' <<<"$arr") || return 1
+    fi
+    printf '%s' "$arr"
 }
 
 _rx_ensure_auto() {
