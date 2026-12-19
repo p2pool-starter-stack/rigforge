@@ -8708,6 +8708,7 @@ assert_contains "superseded record names the change that replaced it" "$(jq -r .
 assert_eq "superseded record carries the dropped change's keys" "$(jq -r '.changed_keys | join(",")' "$CA/state/changes/1111111111111111.json" 2>/dev/null)" "max_temp_c"
 assert_eq "superseded change's pending marker is cleared" "$([ -f "$CA/state/pending/1111111111111111.json" ] && echo y || echo n)" "n"
 assert_eq "superseded change's spool entry is drained" "$(ls "$CA"/state/spool/pending-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
+assert_eq "newest change still lands as the final status after a supersession" "$(cst status)" "applied"
 # #344: a terminal write clears the receiver's own pending/<cid>.json (stage_pending() in
 # control-server.py) now that the real outcome has landed. Needs a genuine 16-hex cid — every ca_run
 # case above uses "abc123", too short to ever hit the change_id index's hex-16 guard at all.
