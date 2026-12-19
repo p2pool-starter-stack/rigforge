@@ -141,7 +141,7 @@ section	unit: doctor kernel-lockdown detection (#333)	run.sh	unit: doctor kernel
 section	unit: CPU ISA preflight — AES-NI / AVX2 surfaced (#338)	run.sh	unit: CPU ISA preflight — AES-NI / AVX2 surfaced (#338)	17	-
 section	unit: doctor control receiver health (#278)	run.sh	unit: doctor control receiver health (#278)	11	-
 section	unit: doctor pool connection (#343)	run.sh	unit: doctor pool connection (#343)	14	-
-sourced	tests/onion-proxy.sh	run.sh	unit: doctor pool connection (#343)	61	-
+sourced	tests/onion-proxy.sh	run.sh	unit: doctor pool connection (#343)	79	-
 section	unit: EPYC NPS detection (#201)	run.sh	unit: EPYC NPS detection (#201)	12	-
 section	unit: guided BIOS flow (#80)	run.sh	unit: guided BIOS flow (#80)	57	-
 section	unit: doctor service-inactive branch (#audit)	run.sh	unit: doctor service-inactive branch (#audit)	3	-
@@ -234,7 +234,7 @@ sourced	tests/test-control-upgrade.sh	run.sh	unit: control_apply orchestration +
 sourced	tests/test-control-restart.sh	run.sh	unit: control_apply orchestration + rollback (#236)	32	-
 sourced	tests/test-fetch-proxy.sh	run.sh	unit: control_apply orchestration + rollback (#236)	101	-
 sourced	tests/test-package-mode.sh	run.sh	unit: control_apply orchestration + rollback (#236)	30	-
-sourced	tests/test-log-redact.sh	run.sh	unit: control_apply orchestration + rollback (#236)	61	-
+sourced	tests/test-log-redact.sh	run.sh	unit: control_apply orchestration + rollback (#236)	79	-
 section	unit: e2e-real git calls survive a nested sudo (#401)	run.sh	unit: e2e-real git calls survive a nested sudo (#401)	3	-
 section	unit: control writable-keys drift guard — bash vs python (#236)	run.sh	unit: control writable-keys drift guard — bash vs python (#236)	1	-
 section	black-box: the control server (#236)	run.sh	black-box: the control server (#236)	75	-
