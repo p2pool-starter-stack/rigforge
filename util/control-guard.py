@@ -1,6 +1,6 @@
-import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import stat
@@ -18,6 +18,7 @@ RESTART_MIN_INTERVAL = 60
 RESTART_STARTED_TTL = 600
 REQUEST_LIMIT = 20
 REQUEST_GLOBAL_LIMIT = 40
+REQUEST_NAMED_LIMIT = 30
 REQUEST_WINDOW = 60
 UPDATE_SCOPES = ("update", "update-status")
 _REQS = {}
@@ -42,23 +43,22 @@ def record_failure(source, now=None):
     del _FAILS[source][:-FAIL_LIMIT]
 
 
-def request_wait(source, token="", now=None):
+def request_wait(source, master=False, now=None):
     now = time.monotonic() if now is None else now
-    tid = hashlib.sha256(token.encode()).hexdigest()[:16]
-    keys = ("s:%s:%s" % (tid, source), "t:" + tid)
     for k in list(_REQS):
         _REQS[k] = [t for t in _REQS[k] if t > now - REQUEST_WINDOW]
         if not _REQS[k]:
             del _REQS[k]
-    waits = [_REQS[k][-limit] + REQUEST_WINDOW - now for k, limit in zip(keys, (REQUEST_LIMIT, REQUEST_GLOBAL_LIMIT)) if len(_REQS.get(k, ())) >= limit]
+    keys = [("s:" + source, REQUEST_LIMIT), ("g", REQUEST_GLOBAL_LIMIT)] + ([] if master else [("n", REQUEST_NAMED_LIMIT)])
+    waits = [_REQS[k][-limit] + REQUEST_WINDOW - now for k, limit in keys if len(_REQS.get(k, ())) >= limit]
     if waits:
         return int(max(waits)) + 1
-    for k in keys:
+    for k, _ in keys:
         _REQS.setdefault(k, []).append(now)
     return 0
 
 
-def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", restart_tokens=()):
+def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", restart_tokens=(), master=""):
     if not tokens:
         return 403, "Forbidden", "control requires ACCESS_TOKEN"
     if rate_limited(source):
@@ -73,7 +73,7 @@ def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", r
     if scope == "update" and update_in_flight(state_dir):
         return 409, "Conflict", "an update is already in flight"
     if scope in UPDATE_SCOPES:
-        wait = request_wait(source, auth.decode(errors="replace"))
+        wait = request_wait(source, bool(master) and hmac.compare_digest(auth, ("Bearer " + master).encode()))
         if wait:
             return 429, "Too Many Requests", "update requests are rate limited; retry in %d seconds" % wait
     if scope == "restart":
@@ -85,18 +85,33 @@ def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", r
     return None
 
 
-def load_scoped_tokens(cfg_path, key):
+def _token_config(cfg_path):
     try:
         with open(cfg_path) as f:
             cfg = json.load(f)
     except Exception:
-        return set()
+        return None, "", {}
+    cfg = cfg if isinstance(cfg, dict) else {}
     named = cfg.get("ACCESS_TOKENS") if isinstance(cfg.get("ACCESS_TOKENS"), dict) else {}
+    master = cfg.get("ACCESS_TOKEN") if isinstance(cfg.get("ACCESS_TOKEN"), str) else ""
+    return cfg, master.strip(), {n: t.strip() for n, t in named.items() if isinstance(t, str) and t.strip()}
+
+
+def load_master_token(cfg_path):
+    return _token_config(cfg_path)[1]
+
+
+def load_scoped_tokens(cfg_path, key):
+    cfg, master, named = _token_config(cfg_path)
+    if cfg is None:
+        return set()
+    values = [master] + list(named.values())
+    shared = {t for t in values if t and values.count(t) > 1}
+    if shared:
+        print("control: ACCESS_TOKEN and ACCESS_TOKENS entries %s share a value; it holds no %s grant" % (", ".join(sorted(n for n, t in named.items() if t in shared)), key), file=sys.stderr)
     granted = cfg.get(key) if isinstance(cfg.get(key), list) else []
-    out = {(cfg.get("ACCESS_TOKEN") or "").strip()}
-    out.update(named[n].strip() for n in granted if isinstance(n, str) and isinstance(named.get(n), str))
-    out.discard("")
-    return out
+    out = {master} | {named[n] for n in granted if isinstance(n, str) and n in named}
+    return out - shared - {""}
 
 
 def load_update_tokens(cfg_path):
@@ -201,17 +216,35 @@ UPDATE_STATUS_FILE = "update-check-status.json"
 _VERSION = re.compile(r"[0-9]{1,6}(\.[0-9]{1,6}){0,3}")
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _HEX16 = re.compile(r"[0-9a-f]{16}")
-_PLAIN = re.compile(r"[A-Za-z0-9 ,;:()'.-]{1,240}")
-_NAMED = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+|[0-9a-fA-F]{24,}|:[0-9A-Fa-f]")
-_DOTTED_NUMBER = re.compile(r"v[0-9]{1,6}(\.[0-9]{1,6}){1,2}")
+_REASONS = re.compile("|".join([
+    re.escape("this appliance image carries no pithead updater; nothing was checked"),
+    re.escape("the image updater refused the check (exit ") + "[0-9]{1,3}" + re.escape("); its reason is in this rig's journal (journalctl -u rigforge-control-update-check); nothing was changed"),
+    re.escape("the image updater did not finish within ") + "[0-9]{1,5}" + re.escape(" seconds; nothing was changed"),
+    re.escape("the image updater's answer could not be read; nothing was changed"),
+    re.escape("the RigForge release listing could not be read") + "(" + re.escape(" through tor_socks5 (no direct fallback)") + ")?" + re.escape("; nothing was changed"),
+    re.escape("refused: the update check request expired after waiting more than 600 seconds; nothing was requested"),
+    re.escape("throttled: ") + "(" + re.escape("too soon since the last update check") + "|" + re.escape("the update check cooldown state is unavailable") + ")" + re.escape("; nothing was requested"),
+    re.escape("the update check ended before recording an outcome (aborted or killed); nothing was changed"),
+    re.escape("could not secure staged update check (processing directory, move, or symlink)"),
+]))
+_NOTES = ("the release channel may have replayed an older listing", "the release channel may be stale or frozen", "standalone install: update with the git upgrade path")
+_RIGFORGE_NOTES = ("RigForge ships inside the OS bundle on an appliance",)
 
 
-def _text(value, secrets):
-    if not isinstance(value, str) or not _PLAIN.fullmatch(value):
+def _known(value, allowed):
+    return value if isinstance(value, str) and value in allowed else None
+
+
+def _reason(value):
+    return value if isinstance(value, str) and _REASONS.fullmatch(value) else None
+
+
+def _scrub(value, secrets):
+    if isinstance(value, dict):
+        return {k: _scrub(v, secrets) for k, v in value.items()}
+    if isinstance(value, str) and any(t and t.lower() in value.lower() for t in secrets):
         return None
-    if any(not _DOTTED_NUMBER.fullmatch(m.group(0)) for m in _NAMED.finditer(value)):
-        return None
-    return None if any(t and t.lower() in value.lower() for t in secrets) else value
+    return value
 
 
 def _version(value):
@@ -236,7 +269,7 @@ def _release(rec):
 def update_status_view(rec, secrets=(), now=None):
     out = {"status": rec.get("status") if rec.get("status") in ("started", "applied", "failed", "rejected", "throttled") else None,
            "change_id": rec.get("change_id") if isinstance(rec.get("change_id"), str) and _HEX16.fullmatch(rec["change_id"]) else None,
-           "applied_at": _stamp(rec.get("applied_at")), "reason": _text(rec.get("reason"), secrets)}
+           "applied_at": _stamp(rec.get("applied_at")), "reason": _reason(rec.get("reason"))}
     when = out["applied_at"]
     if when:
         then = datetime.strptime(when, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
@@ -246,12 +279,16 @@ def update_status_view(rec, secrets=(), now=None):
         os_rec = check.get("os")
         rf = _release(check.get("rigforge"))
         if isinstance(check.get("rigforge"), dict):
-            rf["note"] = _text(check["rigforge"].get("note"), secrets)
+            rf["note"] = _known(check["rigforge"].get("note"), _RIGFORGE_NOTES)
         out["update_check"] = {"kind": check.get("kind") if check.get("kind") in ("appliance", "standalone") else None,
                                "listing_seen_at": _stamp(check.get("listing_seen_at")),
                                "os": _release(os_rec) if isinstance(os_rec, dict) else None,
-                               "rigforge": rf, "note": _text(check.get("note"), secrets)}
-    return out
+                               "rigforge": rf, "note": _known(check.get("note"), _NOTES)}
+    return _scrub(out, secrets)
+
+
+def _refuse(text):
+    raise ValueError("non-finite number %s" % text)
 
 
 def update_status_response(state_dir, secrets=()):
@@ -262,13 +299,13 @@ def update_status_response(state_dir, secrets=()):
     except OSError:
         return 500, "Internal Server Error", {"error": "the update check record could not be read"}
     try:
-        raw = os.read(fd, 65536) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+        raw = os.read(fd, 65537) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
     except OSError:
         raw = b""
     finally:
         os.close(fd)
     try:
-        rec = json.loads(raw)
+        rec = json.loads(raw, parse_constant=_refuse, parse_float=lambda t: float(t) if math.isfinite(float(t)) else _refuse(t)) if len(raw) <= 65536 else None
     except (ValueError, RecursionError):
         rec = None
     if not isinstance(rec, dict):

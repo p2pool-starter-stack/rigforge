@@ -835,34 +835,44 @@ How a change flows:
 
    **Update request limit and status (#955).** Every request that carries the update scope is
    rate limited in the receiver's memory, in addition to the failed-authentication limit above:
-   20 requests per source address for each token, and 40 per token across all source addresses, each counted
-   over a sliding 60 seconds. The per-token cap is what stops a spread of source addresses from
-   getting around the per-source one, and it keeps one granted named token from using up the
-   master token's allowance. A request over either limit gets `429` with the seconds to wait in
-   its `error` text, and a refused request is not counted. A request is counted only once its
-   token is valid and holds the update scope, and, for a route that starts an update, no update is in flight: a missing or wrong token
-   is the failed-authentication limit's business, an ungranted token gets `403`, and a request
-   refused with `409` costs nothing. Status polls have no `409`. After the failed-authentication limit, the checks run in that order: `401`, `403`, `409`, `429`.
-   The counters are not persisted: they start empty whenever the receiver starts, including after
-   a reboot, and hold at most 80 timestamps per configured token.
+   20 requests per source address, whatever token it uses, and 40 across the whole receiver, each
+   counted over a sliding 60 seconds. The receiver-wide cap stops a spread of source addresses
+   from getting around the per-source one. Named tokens together may use at most 30 of those 40,
+   so the master `ACCESS_TOKEN` always has at least 10 requests a minute left from an address
+   that is not itself over its limit. A request over a limit gets `429` with the seconds to wait
+   in its `error` text. A request is counted once its token is valid, holds the update scope and,
+   for a route that starts an update, finds no update in flight. It is counted before the route
+   does its work, so a poll answered `200`, `503` or `500` all count, and a client that polls
+   before the first record exists can still reach `429`. Requests answered `401`, `403`, `409` or
+   `429` are not counted: a missing or wrong token is the failed-authentication limit's business.
+   After that limit, the checks run in this order: `401`, `403`, `409`, `429`. Status polls have
+   no `409`. The counters are not persisted: they start empty whenever the receiver starts,
+   including after a reboot, and hold at most 110 timestamps.
+
+   A grant names a token, but the receiver sees only the bearer value. When `ACCESS_TOKEN` and
+   `ACCESS_TOKENS` entries, or two entries, share a value, that value holds no update and no
+   restart grant, the master's included, and the receiver logs the entry names (never the value)
+   to the journal at start. Give every consumer its own token. A grant list that is not a JSON
+   array of names grants no named token; `setup` and `apply` refuse such a list, while every
+   other command, including the miner's `msr-apply` start step, only warns so a deployed rig keeps
+   mining.
+
    `GET :8082/update/status` answers with the last update-check record the rig wrote to the
    receiver's state directory (`update-check-status.json`). Because the record is a file, it is
    served after a reboot or a receiver restart. It answers `503` with
-   `{"status": "no update check recorded yet"}` until one exists, and `500` if the record is
-   unreadable, is not a regular file, or is not a JSON object. The answer is rebuilt field by
-   field, never forwarded: `status`
-   (`started`, `applied`, `failed`, `rejected` or `throttled`), `change_id`, `applied_at`,
-   a derived `age_seconds`, a `reason` for a refusal, and the `update_check` object
-   (`kind`, `listing_seen_at`, `os` and `rigforge` each with `running`, `available` and `newer`,
-   and a `note`). A value that is not in the expected shape, or a date that does not exist, is
-   replaced by `null`. The two free-text fields, `reason` and `note`, pass only when they are at
-   most 240 characters of ASCII letters, digits, spaces and basic punctuation, contain no
-   dotted name other than a `v`-prefixed version such as `v1.20.0`, and no `:` followed directly by a digit or hex letter (so no host name, address or port), no
-   hexadecimal string of 24 or more characters (so no token or derived bearer), and no
-   configured token in any letter case; otherwise they are `null`. The root oneshot writes fixed
-   sentences there, so the filter is a backstop: it cannot tell a single-word host name from an
-   ordinary word. With no call, the rig makes no update-related request and runs no timer: the
-   receiver only reads a file.
+   `{"status": "no update check recorded yet"}` until one exists, and `500` if the record cannot
+   be opened, is not a regular file, is larger than 64 KiB, is not strict JSON (`NaN` or an
+   out-of-range number included), or is not a JSON object. The answer is rebuilt field by field,
+   never forwarded: `status` (`started`, `applied`, `failed`, `rejected` or `throttled`),
+   `change_id`, `applied_at`, a derived `age_seconds`, a `reason` for a refusal, and the
+   `update_check` object (`kind`, `listing_seen_at`, `os` and `rigforge` each with `running`,
+   `available` and `newer`, and a `note`). A value that is not in the expected shape, or a date
+   that does not exist, is `null`. `reason` and the two `note` fields are served only when they
+   are one of the fixed sentences the update-check oneshot (#700) writes, with only its exit code
+   and timeout seconds varying; any other text is `null`. Finally, any string in the answer that
+   contains a configured token, in any letter case, is `null`, so a token never comes back even
+   when it looks like a change id or a version. With no call, the rig makes no update-related
+   request and runs no timer: the receiver only reads a file.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the

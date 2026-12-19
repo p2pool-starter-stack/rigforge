@@ -562,8 +562,8 @@ parse_config() {
         error "ACCESS_TOKEN has invalid characters (allowed: letters, digits, . _ - : @ +)."
     fi
 
-    for _atk in ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART; do jq -e --arg k "$_atk" '.[$k] as $v | $v == null or ($v | type == "array" and all(.[]; type == "string"))' "$CONFIG_JSON" >/dev/null 2>&1 || error "$_atk in $CONFIG_JSON must be a JSON array of ACCESS_TOKENS names."; done
-    ACCESS_TOKENS_JSON=$(jq -c '.ACCESS_TOKENS // {}' "$CONFIG_JSON" 2>/dev/null)
+    IFS=' ' read -r _atbad ACCESS_TOKENS_JSON < <(jq -rc '"\([.ACCESS_TOKENS_UPDATE, .ACCESS_TOKENS_RESTART] | to_entries | map(select(.value != null and (.value | type != "array" or any(.[]; type != "string"))) | ["ACCESS_TOKENS_UPDATE", "ACCESS_TOKENS_RESTART"][.key]) | join(",") | if . == "" then "-" else . end) \(.ACCESS_TOKENS // {} | tojson)"' "$CONFIG_JSON" 2>/dev/null)
+    [ "${_atbad:--}" = - ] || if [ "${RIGFORGE_CONFIG_WRITE:-0}" = 1 ]; then error "$_atbad in $CONFIG_JSON must be a JSON array of ACCESS_TOKENS names."; else warn "$_atbad in $CONFIG_JSON is not a JSON array of ACCESS_TOKENS names, so no named token holds that grant; fix it and run apply."; fi
     jq -e 'type == "object" and all(.[]; type == "string")' <<<"$ACCESS_TOKENS_JSON" >/dev/null 2>&1 || error "ACCESS_TOKENS in $CONFIG_JSON must be a JSON object mapping names to string tokens."
     while IFS=$'\t' read -r _atn _att; do
         [[ "$_att" =~ ^[A-Za-z0-9._:@+-]+$ ]] || error "ACCESS_TOKENS.\"$_atn\" has invalid characters (allowed: letters, digits, . _ - : @ +)."
@@ -5899,7 +5899,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
     case "${1:-setup}" in
     setup)
         if [ $# -gt 0 ]; then shift; fi
-        main "$@"
+        RIGFORGE_CONFIG_WRITE=1 main "$@"
         ;;
     upgrade)
         shift
@@ -5943,7 +5943,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
     disable) svc_disable ;;
     apply)
         shift
-        apply "$@"
+        RIGFORGE_CONFIG_WRITE=1 apply "$@"
         ;;
     bench)
         shift
