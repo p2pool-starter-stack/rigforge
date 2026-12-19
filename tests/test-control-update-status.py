@@ -77,13 +77,13 @@ assert out["update_check"]["rigforge"] == {"running": "1.20.0", "available": Non
 assert out["update_check"]["kind"] == "appliance" and out["update_check"]["listing_seen_at"] == "2026-12-18T09:59:00Z"
 assert isinstance(out["age_seconds"], int) and out["age_seconds"] >= 0
 for bad in ("could not reach mirror.corp.internal", "dial 10.0.4.7 failed", "dial host:443 failed", "TOK-SECRET leaked", "t\u200bok", "a" * 241,
-            "bearer " + "ab" * 32, "dial fe80::1 failed", "dial 2001:db8::1 failed", "ab12:cd34:ef56:1:2:3:4:5", "dial ::1", "see /etc/x", "C:\\x", "line\nbreak", "../x"):
+            "bearer " + "ab" * 32, "dial fe80::1 failed", "dial 2001:db8::1 failed", "ab12:cd34:ef56:1:2:3:4:5", "dial ::1", "1.2.3:8080 refused", "pool at 10.0.1 down", "192.168.1 unreachable", "offered 2.0.5", "see /etc/x", "C:\\x", "line\nbreak", "../x"):
     assert view({"reason": bad, "update_check": {"note": bad, "rigforge": {"note": bad}}}, secrets=("tok-secret",)) == {
         "status": None, "change_id": None, "applied_at": None, "reason": None,
         "update_check": {"kind": None, "listing_seen_at": None, "os": None,
                          "rigforge": {"running": None, "available": None, "newer": None, "note": None}, "note": None}}, bad
 for good in ("the image updater refused the check (exit 1); its reason is in this rig's journal (journalctl -u rigforge-control-update-check); nothing was changed",
-             "running v1.20.0, offered v1.21.0", "the release channel may be stale or frozen"):
+             "running v1.20.0, offered v1.21.0", "failed: nothing was changed (exit 1)", "the release channel may be stale or frozen"):
     assert view({"reason": good})["reason"] == good, good
 for stamp in ("2026-99-99T99:99:99Z", "2026-02-30T00:00:00Z"):
     assert view({"applied_at": stamp})["applied_at"] is None
@@ -93,6 +93,7 @@ junk = view({"status": "bogus", "change_id": "../../x", "applied_at": "yesterday
 assert junk["status"] is None and junk["change_id"] is None and junk["applied_at"] is None and junk["reason"] is None
 assert "age_seconds" not in junk
 assert junk["update_check"]["kind"] is None and junk["update_check"]["os"] == {"running": None, "available": None, "newer": None}
+assert view({"update_check": {"rigforge": {"running": "1" * 200}}})["update_check"]["rigforge"]["running"] is None
 fixed = view({"status": "failed", "reason": "the release channel could not be reached; nothing was changed"})
 assert fixed["reason"] == "the release channel could not be reached; nothing was changed" and "update_check" not in fixed
 
