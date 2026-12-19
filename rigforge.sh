@@ -5931,7 +5931,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
         _shared_host_exec "$@"
         ;;
     msr-apply) msr_apply ;;
-    control-apply) _with_control_lock control_apply ;;
+    control-apply) _with_control_lock control_release_then_apply ;;
     control-upgrade) _with_control_lock control_upgrade ;;
     control-restart) control_restart ;;
     status) svc_status ;;

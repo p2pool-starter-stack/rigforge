@@ -76,6 +76,10 @@ def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", r
         wait = request_wait(source, bool(master) and hmac.compare_digest(auth, ("Bearer " + master).encode()))
         if wait:
             return 429, "Too Many Requests", "update requests are rate limited; retry in %d seconds" % wait
+    if scope == "release" and not (master and hmac.compare_digest(auth, ("Bearer " + master).encode())):
+        return 403, "Forbidden", "release requires the control token (ACCESS_TOKEN)"
+    if scope == "release" and release_in_flight(state_dir):
+        return 409, "Conflict", RELEASE_BUSY
     if scope == "restart":
         if not any(hmac.compare_digest(auth, ("Bearer " + t).encode()) for t in restart_tokens):
             return 403, "Forbidden", "this token is not granted the restart scope"
@@ -123,9 +127,22 @@ def load_restart_tokens(cfg_path):
 
 
 RESTART_BUSY = "a restart is already in flight"
+RELEASE_BUSY = "a release is in flight"
 UPGRADE_BUSY = "an upgrade is in flight"
 APPLY_BUSY = "an apply is in flight"
 ACTIVE_TTL = 600
+
+
+def release_in_flight(state_dir):
+    try:
+        if any(n.startswith("release-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
+            return True
+    except OSError:
+        pass
+    try:
+        return time.time() - os.stat(os.path.join(state_dir, "active-release")).st_mtime < ACTIVE_TTL
+    except OSError:
+        return False
 
 
 def restart_blocker(state_dir):
@@ -133,10 +150,10 @@ def restart_blocker(state_dir):
         names = os.listdir(os.path.join(state_dir, "spool"))
     except OSError:
         names = []
-    for prefix, reason in (("restart-", RESTART_BUSY), ("upgrade-", UPGRADE_BUSY), ("pending-", APPLY_BUSY)):
+    for prefix, reason in (("release-", RELEASE_BUSY), ("restart-", RESTART_BUSY), ("upgrade-", UPGRADE_BUSY), ("pending-", APPLY_BUSY)):
         if any(n.startswith(prefix) and n.endswith(".json") for n in names):
             return reason
-    for verb, reason in (("restart", RESTART_BUSY), ("upgrade", UPGRADE_BUSY), ("apply", APPLY_BUSY)):
+    for verb, reason in (("release", RELEASE_BUSY), ("restart", RESTART_BUSY), ("upgrade", UPGRADE_BUSY), ("apply", APPLY_BUSY)):
         try:
             if time.time() - os.stat(os.path.join(state_dir, "active-" + verb)).st_mtime < ACTIVE_TTL:
                 return reason
@@ -193,9 +210,13 @@ def restart_response(state_dir, stage, mark=None):
     except OSError as e:
         print("control restart bookkeeping failed: %s" % e, file=sys.stderr)
         return 500, "Internal Server Error", {"error": "could not record the restart before staging it; nothing was staged"}
+    return stage_response(state_dir, stage, "restart", b'{"restart":true}', cid)
+
+
+def stage_response(state_dir, stage, verb, body, cid):
     warning = None
     try:
-        stage(os.path.join(state_dir, "spool"), b'{"restart":true}', prefix="restart", cid=cid)
+        stage(os.path.join(state_dir, "spool"), body, prefix=verb, cid=cid)
     except OSError as e:
         warning = str(e)
         if getattr(e, "cid", None) != cid:
@@ -205,11 +226,21 @@ def restart_response(state_dir, stage, mark=None):
                 pass
             if str(e) == "control queue is full":
                 return 503, "Service Unavailable", {"error": "control queue is full; retry after pending work is processed"}
-            return 500, "Internal Server Error", {"error": "could not stage restart: %s" % e}
+            return 500, "Internal Server Error", {"error": "could not stage %s: %s" % (verb, e)}
     out = {"status": "accepted", "change_id": cid, "note": "queued; poll GET /status?change_id=%s" % cid}
     if warning:
         out.update(warning=warning, note="request is staged; do not retry now; poll GET /status?change_id=%s; if it remains unknown or pending, inspect the rig before resubmitting" % cid)
     return 202, "Accepted", out
+
+
+def release_response(state_dir, stage, mark):
+    cid = os.urandom(8).hex()
+    try:
+        mark(cid)
+    except OSError as e:
+        print("control release bookkeeping failed: %s" % e, file=sys.stderr)
+        return 500, "Internal Server Error", {"error": "could not record the release before staging it; nothing was staged"}
+    return stage_response(state_dir, stage, "release", b'{"release":true}', cid)
 
 
 UPDATE_STATUS_FILE = "update-check-status.json"

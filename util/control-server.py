@@ -24,7 +24,7 @@ except OSError:
     print("control-server: control-guard.py was not supplied by this unit; no update scope or failed-auth limit until rigforge.sh apply re-renders it", file=sys.stderr)
     load_update_tokens = load_restart_tokens = lambda _: set()
     load_master_token = lambda _: ""
-    authorize = lambda h, s, t, u, sc=None, sd="", rt=(), m="": (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc in ("update", "update-status", "restart") else None
+    authorize = lambda h, s, t, u, sc=None, sd="", rt=(), m="": (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc in ("update", "update-status", "restart", "release") else None
 WRITABLE = {"pools", "DONATION", "autotune", "watchdog", "watchdog_interval_min", "max_temp_c"}
 
 # #257: the control path is a TUNING channel, not a safety-removal one. The REMOTE path may not strip
@@ -132,7 +132,7 @@ def stage_change(spool, body_bytes, prefix="pending", cid=None):
     with open(os.path.join(spool, ".queue.lock"), "a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         names = os.listdir(spool)
-        if sum(n.startswith(".tmp-") or (n.endswith(".json") and n.startswith(("pending-", "upgrade-", "restart-"))) for n in names) >= MAX_PENDING:
+        if sum(n.startswith(".tmp-") or (n.endswith(".json") and n.startswith(("pending-", "upgrade-", "restart-", "release-"))) for n in names) >= MAX_PENDING:
             raise SpoolFull("control queue is full")
         tmp = os.path.join(spool, ".tmp-" + cid)
         final = os.path.join(spool, prefix + "-" + cid + ".json")
@@ -317,10 +317,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if not self._authed("restart" if path == "/restart" else None):
+        if not self._authed({"/restart": "restart", "/release": "release"}.get(path)):
             return
         if path == "/restart":
             return self._send(*restart_response(STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "restart"})))
+        if path == "/release":
+            return self._send(*release_response(STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "release"})))
         if path == "/apply":
             return self._handle_apply()
         if path == "/upgrade":
