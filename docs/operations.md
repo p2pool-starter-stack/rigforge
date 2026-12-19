@@ -860,14 +860,15 @@ How a change flows:
      "note": null}}
    ```
 
-   On an **appliance** the oneshot runs the image's `pithead rig-update check`, which starts the
+   On an **appliance** the oneshot runs the image's `./pithead rig-update check` from `/data/pithead`
+   (the directory that holds the image's `pithead` script and its `machine-role`), which starts the
    image's on-demand Tor client, reads the release channel, and stops Tor again; nothing is
    downloaded or installed. `os.available` is the release the channel offers (`newer` is false
    when it equals the running version), `rigforge.available` is `null` because RigForge travels
    inside the OS bundle, and `note` carries the channel's own warning when its listing looks stale
    or replayed (one of two fixed sentences, never the updater's own wording). `listing_seen_at` is
    the UTC time the rig read that listing. An image without the updater, a refused or unreachable
-   channel (run `pithead rig-update check` on the rig for the reason), or an updater that has not
+   channel (the updater's own lines are in `journalctl -u rigforge-control-update-check`), or an updater that has not
    answered within 240 seconds ends as `failed`. On a **standalone** install, with no image updater, the oneshot reads
    the latest RigForge release from the GitHub API, through `tor_socks5` when that is set (and then
    with no direct fallback; the answer is `failed` if the proxy cannot reach it) or directly when it

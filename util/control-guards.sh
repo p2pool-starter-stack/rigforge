@@ -147,13 +147,17 @@ _control_update_check_run() {
     UPDATE_CHECK_FAIL=""
     UPDATE_CHECK_JSON=""
     if [ "${RIGFORGE_APPLIANCE:-0}" = 1 ]; then
-        command -v "${RIGFORGE_PITHEAD:-pithead}" >/dev/null 2>&1 || {
+        out=$(
+            cd "${RIGFORGE_PITHEAD_DIR:-/data/pithead}" 2>/dev/null && [ -f ./pithead ] && [ -x ./pithead ] || exit 127
+            timeout "${CONTROL_UPDATE_CHECK_TIMEOUT:-240}" ./pithead rig-update check 2>&1
+        ) || rc=$?
+        if [ "$rc" -eq 127 ] && [ -z "$out" ]; then
             UPDATE_CHECK_FAIL="this appliance image carries no pithead updater; nothing was checked"
             return 1
-        }
-        out=$(timeout "${CONTROL_UPDATE_CHECK_TIMEOUT:-240}" "${RIGFORGE_PITHEAD:-pithead}" rig-update check 2>&1) || rc=$?
+        fi
+        printf '%s\n' "$out" | while IFS= read -r line; do printf 'control-update-check: %s\n' "$line" >&2; done
         if [ "$rc" -ne 0 ]; then
-            UPDATE_CHECK_FAIL="the image updater refused the check (exit $rc); its reason is in 'pithead rig-update check' on the rig and in the rig's journal; nothing was changed"
+            UPDATE_CHECK_FAIL="the image updater refused the check (exit $rc); its reason is in this rig's journal (journalctl -u rigforge-control-update-check); nothing was changed"
             [ "$rc" -ne 124 ] || UPDATE_CHECK_FAIL="the image updater did not finish within ${CONTROL_UPDATE_CHECK_TIMEOUT:-240} seconds; nothing was changed"
             return 1
         fi

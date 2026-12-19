@@ -13,7 +13,7 @@ cuc_run() {
         touch -d "@$(($(date +%s) - ${CUC_AGE:-0}))" "$d/state/spool/update-check-${CUC_CID:-abc123def4567890}.json"
     fi
     case "$mode" in
-    offer) printf '#!/bin/sh\necho "x" >>"%s/ran"\necho "rig-update: running v2.0.3, release channel offers v2.0.5 (1234 bytes) — nothing installed."\n' "$d" >"$d/pithead" ;;
+    offer) printf '#!/bin/sh\necho "$0|$(pwd)" >>"%s/ran"\necho "rig-update: running v2.0.3, release channel offers v2.0.5 (1234 bytes) — nothing installed."\n' "$d" >"$d/pithead" ;;
     same) printf '#!/bin/sh\necho "rig-update: running v2.0.5, release channel offers v2.0.5 (1234 bytes) — nothing installed."\necho "rig-update: this rig already runs v2.0.5."\necho "rig-update: the release channel has not advanced since /secret/path — it may be stale or frozen."\n' >"$d/pithead" ;;
     replay) printf '#!/bin/sh\necho "rig-update: running v2.0.3, release channel offers v2.0.4 (1 bytes) — nothing installed."\necho "rig-update: the release channel offered v2.0.4 after its last listing showed v2.0.5 — treat this as a possible replayed listing."\n' >"$d/pithead" ;;
     refuse) printf '#!/bin/sh\necho "rig-update: the update channel could not be reached (curl exit 7) — nothing was changed." >&2\nexit 1\n' >"$d/pithead" ;;
@@ -27,7 +27,19 @@ cuc_run() {
         SCRIPT_DIR="$d"
         CONFIG_JSON="$d/config.json"
         RIGFORGE_APPLIANCE="$appliance"
-        RIGFORGE_PITHEAD="${CUC_PITHEAD:-$d/pithead}"
+        if [ "${CUC_DEFAULT_DIR:-}" = 1 ]; then
+            unset RIGFORGE_PITHEAD_DIR
+            cd() {
+                if [ "$1" = /data/pithead ]; then
+                    echo "$1" >>"$d/cd"
+                    builtin cd "$d"
+                else
+                    builtin cd "$@"
+                fi
+            }
+        else
+            RIGFORGE_PITHEAD_DIR="${CUC_PITHEAD_DIR:-$d}"
+        fi
         CONTROL_UPDATE_CHECK_TIMEOUT=1
         RIGFORGE_CONTROL_STATE="$d/state"
         RIGFORGE_CONTROL_PROCESSING="$SANDBOX/cuc-proc"
@@ -55,7 +67,9 @@ assert_eq "update-check: an appliance check records applied with the verb and no
 assert_eq "update-check: the appliance answer names the running and available OS versions and that it is newer" "$(uj "$s" '.update_check | "\(.kind)|\(.os.running)|\(.os.available)|\(.os.newer)"')" "appliance|2.0.3|2.0.5|true"
 assert_eq "update-check: the appliance answer carries the RigForge version and no separate RigForge offer" "$(uj "$s" '.update_check.rigforge | "\(.running)|\(.available)"')" "1.20.0|null"
 assert_contains "update-check: the answer carries the time the listing was last seen" "$(uj "$s" '.update_check.listing_seen_at')" "T"
-assert_eq "update-check: the image updater ran exactly once" "$(wc -l <"$SANDBOX/cuc-run/ran" | tr -d ' ')" "1"
+assert_eq "update-check: the image updater ran exactly once, as ./pithead from its own directory" "$(cat "$SANDBOX/cuc-run/ran")" "./pithead|$SANDBOX/cuc-run"
+s="$(CUC_DEFAULT_DIR=1 cuc_run 1 offer free)"
+assert_eq "update-check: with no override the updater is the image's /data/pithead/pithead, run from /data/pithead" "$(cat "$SANDBOX/cuc-run/cd" 2>/dev/null)|$(cat "$SANDBOX/cuc-run/ran" 2>/dev/null)|$(uj "$s" .status)" "/data/pithead|./pithead|$SANDBOX/cuc-run|applied"
 assert_eq "update-check: the staged request is consumed and the in-flight marker is gone" "$(ls "$SANDBOX/cuc-run/state/spool" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/cuc-run/state/active-update-check" ] && echo left || echo gone)" "0|gone"
 assert_eq "update-check: the active marker covers the claim-to-started handoff" "$(cat "$SANDBOX/cuc-run/handoff" 2>/dev/null)" "active"
 s="$(cuc_run 1 same free)"
@@ -69,13 +83,13 @@ s="$(cuc_run 1 garble free)"
 assert_eq "update-check: an updater answer that cannot be read is failed, not applied" "$(uj "$s" .status)" "failed"
 s="$(cuc_run 1 slow free)"
 assert_contains "update-check: an updater that outlives the bound is cut off and recorded" "$s" "did not finish within 1 seconds"
-s="$(CUC_PITHEAD="$SANDBOX/cuc-run/no-such" cuc_run 1 offer free)"
+s="$(CUC_PITHEAD_DIR="$SANDBOX/cuc-run/no-such" cuc_run 1 offer free)"
 assert_contains "update-check: an appliance without the updater says so" "$s" "carries no pithead updater"
 s="$(cuc_run 0 gh free)"
 assert_eq "update-check: a standalone check reports RigForge only, no OS, and says to use the git upgrade" "$(uj "$s" '.status + "|" + .update_check.kind + "|" + (.update_check.os | tostring) + "|" + .update_check.rigforge.running + "|" + .update_check.rigforge.available + "|" + (.update_check.rigforge.newer | tostring)')" "applied|standalone|null|1.20.0|1.21.0|true"
 assert_eq "update-check: a standalone check never runs the image updater" "$([ -e "$SANDBOX/cuc-run/ran" ] && echo ran || echo idle)" "idle"
 assert_contains "update-check: a standalone check asks the release API" "$(cat "$SANDBOX/cuc-run/fetch")" "api.github.com/repos/p2pool-starter-stack/rigforge/releases/latest"
-assert_contains "update-check: without tor_socks5 a standalone check goes direct" "$(cat "$SANDBOX/cuc-run/fetch")" "via="
+assert_eq "update-check: without tor_socks5 a standalone check goes direct" "$(grep -cx 'via=' "$SANDBOX/cuc-run/fetch")" "1"
 assert_eq "update-check: a standalone check on the latest release is not newer" "$(uj "$(cuc_run 0 ghsame free)" '.update_check.rigforge.newer')" "false"
 s="$(CUC_CFG=',"tor_socks5":"127.0.0.1:9050"' cuc_run 0 gh free)"
 assert_contains "update-check: a standalone check uses tor_socks5 when it is set" "$(cat "$SANDBOX/cuc-run/fetch")" "via=127.0.0.1:9050"
