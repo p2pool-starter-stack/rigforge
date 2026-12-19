@@ -12,6 +12,7 @@ set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RIGFORGE="$HERE/rigforge.sh"
 CFG="$HERE/config.json"
+source "$HERE/tests/e2e-wait.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-control.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-tokens.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-allowlist.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-xmrig.sh" # phase_control (#509), phase_access_tokens (#516), phase_api_allowlist (#617)
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-control-replay.sh" && source "$HERE/tests/e2e-summary-diagnostics.sh" && source "$HERE/tests/e2e-doctor-json.sh" && source "$HERE/tests/e2e-worker-proof.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-hammer.sh" && source "$HERE/tests/e2e-thread-profile.sh"
 # bench-ci-fixture: pithead-control control-replay-thermal control-replay-pools
@@ -34,10 +35,6 @@ die() {
     exit 2
 }
 
-# #183: the shared-rig lock, duplicated verbatim in tests/e2e-real.sh — same helper, same path, the
-# cross-project contract (tests/run.sh guards the two copies against drift). FD 9 is inherited by
-# children; do not close it. Its own EXIT trap is later REPLACED by snapshot_config's (traps replace,
-# not stack), so _cleanup also removes the holder sidecar.
 rig_lock() { # rig_lock <project> <suite> [shared]
     local mode=-x
     [ "${3:-}" = shared ] && mode=-s
@@ -65,15 +62,10 @@ rig_lock() { # rig_lock <project> <suite> [shared]
             echo "rig busy ($(cat "$hf" 2>/dev/null || echo unknown)) — waiting..." >&2
             flock $mode 9
         else
-            echo "miner-0 busy: $(cat "$hf" 2>/dev/null || echo unknown). Retry with RIG_LOCK_WAIT=1 to queue." >&2
+            echo "rig busy ($(cat "$hf" 2>/dev/null || echo unknown)). Retry with RIG_LOCK_WAIT=1 to queue." >&2
             exit 75 # EX_TEMPFAIL — callers can tell "busy, retry later" from a real failure
         fi
     fi
-    # DISPLAY-ONLY and strictly best-effort. The flock is already HELD on FD 9 above; a holder
-    # marker we can't write (a root-owned RIG_LOCK_HOLDER + a non-root runner) must NEVER abort
-    # under set -e and drop the lock — that would leave the box UNRESERVED, the exact bug (#249).
-    # Plain write, then passwordless sudo, then swallow. Portable UTC stamp — the GNU-only
-    # `date -Iseconds` errors on BSD/macOS. (#244)
     local _line
     _line="$(printf '%s %s pid=%s started=%s' "$1" "$2" "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
     { printf '%s\n' "$_line" >"$hf" || printf '%s\n' "$_line" | sudo -n tee "$hf" >/dev/null; } 2>/dev/null || true
@@ -122,7 +114,7 @@ _cleanup() {
         cleanup_ok=0
     }
     [ "$cleanup_ok" != 1 ] || rm -f "$SAVED_CFG" || cleanup_ok=0
-    [ "${REPLAY_RUNNER_LOCK:-0}" = 1 ] || rm -f "${RIG_LOCK_HOLDER:-${RIG_LOCK_FILE:-/var/lock/rig-e2e.lock}.holder}" || true
+    [ "${REPLAY_LOCK:-0}" = 1 ] || rm -f "${RIG_LOCK_HOLDER:-${RIG_LOCK_FILE:-/var/lock/rig-e2e.lock}.holder}" || true
     [ "${E2E_PROOF_ACTIVE:-0}" != 1 ] || proof_cleanup "$cleanup_ok"
     [ "$cleanup_ok" = 1 ]
 }
@@ -219,8 +211,8 @@ phase_connect() {
 
 phase_worker_api() {
     phase "worker-api — the :8080 contract (open read-only by default; Bearer when ACCESS_TOKEN set)"
-    set_cfg '.control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = ""' # #514: the rig may arrive with control (+ control_upgrade) and its token already on from pithead's own tests; leaving control_upgrade enabled while control clears trips control_upgrade's OWN fail-closed guard
-    sleep 3                                                                              # give the restarted miner a beat to bind
+    set_cfg '.control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = ""'
+    wait_for 30 1 _http_answers http://127.0.0.1:8080/2/summary || true
     local body code
     body=$(curl -fsS --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
     if [ -n "$body" ] && printf '%s' "$body" | jq -e '.hashrate' >/dev/null 2>&1; then
@@ -240,9 +232,8 @@ phase_worker_api() {
     else
         bad "restricted NOT enforced: PUT /1/config answered $code"
     fi
-    # Custom-token pairing (worker half of pithead#171): unauthed read fails, matching Bearer works.
     set_cfg '.ACCESS_TOKEN = "tok-114"'
-    sleep 3 # give the restarted miner a beat to bind
+    wait_for 30 1 _http_answers http://127.0.0.1:8080/2/summary || true
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
     if [ "$code" = 401 ]; then
         ok "custom token: unauthed read -> 401"
@@ -284,35 +275,41 @@ phase_api_impact() {
         bad "no live hashrate to baseline against"
         return 0
     fi
-    sample_mean() { # <n> <interval_s> -> mean of n live-hashrate samples
-        local n=$1 iv=$2 v vals=""
+    sample_mean() {
+        local label=$1 n=$2 iv=$3 v vals=""
         for _ in $(seq 1 "$n"); do
             v=$(live_hashrate)
             [ -n "$v" ] && vals="$vals $v"
             sleep "$iv"
         done
-        # shellcheck disable=SC2086 # word-splitting the sample list is the point
+        printf '    samples %s:%s\n' "$label" "$vals" >&2
+        # shellcheck disable=SC2086
         printf '%s\n' $vals | awk '{s += $1; n++} END {if (n > 0) printf "%.1f", s / n}'
     }
-    local base loaded tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}"
-    base=$(sample_mean 6 5)
+    local base loaded tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}" pairs="${E2E_API_IMPACT_PAIRS:-3}" i pair_list=() median
     local htok hauth=()
     htok=$(jq -r '.ACCESS_TOKEN // empty' "$CFG" 2>/dev/null || true)
     [ -n "$htok" ] && hauth=(-H "Authorization: Bearer $htok")
-    for _ in 1 2 3 4; do
-        hammer_start curl -fsS --max-time 300 "${hauth[@]}" "http://127.0.0.1:8081/2/summary?[1-10000]"
+    for i in $(seq 1 "$pairs"); do
+        base=$(sample_mean "pair $i base" 3 5)
+        for _ in 1 2 3 4; do
+            hammer_start curl -fsS --max-time 300 "${hauth[@]}" "http://127.0.0.1:8081/2/summary?[1-10000]"
+        done
+        sleep 10
+        loaded=$(sample_mean "pair $i loaded" 3 5)
+        hammer_stop
+        if [ -z "$base" ] || [ -z "$loaded" ]; then
+            bad "could not sample hashrate around load window $i (base='$base' loaded='$loaded')"
+            return 0
+        fi
+        printf '    pair %s: %s -> %s H/s\n' "$i" "$base" "$loaded"
+        pair_list+=("$base:$loaded")
+        sleep 10
     done
-    sleep 5
-    loaded=$(sample_mean 6 5)
-    hammer_stop
-    if [ -z "$base" ] || [ -z "$loaded" ]; then
-        bad "could not sample hashrate around the load window (base='$base' loaded='$loaded')"
-        return 0
-    fi
-    if awk -v b="$base" -v l="$loaded" -v t="$tol" 'BEGIN{exit !(l >= b * (1 - t / 100))}'; then
-        ok "hashrate under API hammering within ${tol}% of baseline (${base} -> ${loaded} H/s)"
+    if median=$(api_impact_median_pct "$tol" "${pair_list[@]}"); then
+        ok "hashrate under API hammering within ${tol}% of baseline (median of ${pairs} interleaved pairs: ${median}% of baseline; ${pair_list[*]})"
     else
-        bad "sister API load shaved hashrate beyond ${tol}%: ${base} -> ${loaded} H/s"
+        bad "sister API load shaved hashrate beyond ${tol}%: median of ${pairs} interleaved pairs is ${median}% of baseline (${pair_list[*]})"
     fi
     # Responsiveness is the OTHER half of the perf contract: the guard that stops the API shaving
     # hashrate must not starve it either (a v1.2.0 handler took ~51s on a loaded 96-core EPYC).
@@ -355,7 +352,7 @@ phase_network() {
         bad "no established xmrig connections found to inspect"
     fi
     set_cfg '.control = "enabled" | .ACCESS_TOKEN = "tok-507" | .api_allow_from = "127.0.0.1/32"'
-    sleep 3
+    wait_for 30 1 _port_listening 8081 || true
     ss -Htln 2>/dev/null | grep -q ':8081 ' && ok ":8081 listening from control alone, api never set (#507)" || bad ":8081 not listening though control implies api (#507)"
     set_cfg '.api = "enabled"'
     sleep 3
@@ -526,8 +523,6 @@ summary() {
 
 proof_preflight "${1:-all}"
 require_preflight "$@"
-# Validate the phase against its own `phase_<name>` function: a typo dies with the rig untouched.
-# #183: the lock follows, before snapshot_config (whose _cleanup runs `apply`) and the first API touch.
 [ "${1:-all}" = all ] || declare -F "phase_${1//-/_}" >/dev/null || die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|selftest|all)"
 replay_lock "${1:-all}"
 

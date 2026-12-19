@@ -62,7 +62,7 @@ stress() {
     [ "$OS_TYPE" = Linux ] || error "stress runs XMRig against Linux hardware and is only supported on Linux."
     if _tune_should_elevate; then
         log "stress needs root — re-running with sudo..."
-        exec sudo "$0" stress "$@"
+        _exec_sudo_self stress "$@"
     fi
 
     local minutes=30 seconds deadline now temp peak="" peak_label rc=0 reason=""
@@ -104,7 +104,7 @@ stress() {
     safe_cfg="$_STRESS_TMP/config.json"
     out="$_STRESS_TMP/stdout"
     logf="$_STRESS_TMP/xmrig.log"
-    jq 'del(.http, .pools, ."log-file", .benchmark, .bench, ."bench-algo", ."bench-size", .seed, .hash, .submit, .verify, .stress) | .background = false | ."print-time" = 10 | .autosave = false | .watch = false | ."pause-on-active" = false | ."pause-on-battery" = false' "$cfg" >"$safe_cfg" || error "Could not prepare the offline stress config."
+    _bench_safe_config "$cfg" "$safe_cfg" 10 || error "Could not prepare the offline stress config."
 
     if systemctl is-active --quiet rigforge-autotune.timer 2>/dev/null; then
         _STRESS_AUTOTUNE_TIMER_ACTIVE=1
