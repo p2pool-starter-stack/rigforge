@@ -5,7 +5,9 @@ LR_VEC="$ROOT/tests/vectors/log-redaction-vectors.json"
 LR_OUT="$(mktemp -d "$SANDBOX/lr.XXXXXX")"
 [ -f "$LR_MOD" ] && ok "util/log-redact.py exists (#690)" || bad "util/log-redact.py is missing" ""
 [ -f "$LR_VEC" ] && ok "tests/vectors/log-redaction-vectors.json exists (#690)" || bad "log-redaction-vectors.json is missing" ""
-if [ -f "$LR_MOD" ] && [ -f "$LR_VEC" ]; then
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "  skipped: python3 is not installed here, so the redactor vectors do not run (#690)"
+elif [ -f "$LR_MOD" ] && [ -f "$LR_VEC" ]; then
     python3 -I "$ROOT/tests/test-log-redact.py" "$LR_MOD" "$LR_VEC" "$LR_OUT" 2>"$LR_OUT/err" || true
     if [ -s "$LR_OUT/results" ]; then
         while IFS=$'\t' read -r lr_v lr_label; do
