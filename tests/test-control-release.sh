@@ -56,13 +56,16 @@ crl_run() {
         }
         control_apply() { echo control_apply >>"$d/order"; }
         od() {
-            [ "$mode" != mintfail ] || {
-                echo abc; return 0
-            }
+            if [ "$mode" = mintfail ]; then
+                echo abc
+                return 0
+            fi
             command od "$@"
         }
         chmod() {
-            { [ "$mode" = writefail ] && case "$*" in *released-token*) true ;; *) false ;; esac; } && return 1
+            if [ "$mode" = writefail ]; then
+                case "$*" in *released-token*) return 1 ;; esac
+            fi
             command chmod "$@"
         }
         _rg_config_snapshot() {
