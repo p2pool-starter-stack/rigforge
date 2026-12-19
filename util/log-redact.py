@@ -4,30 +4,37 @@ import sys
 
 MAX_LINE = 4096
 TRUNCATED = "[truncated]"
-READ_LIMIT = MAX_LINE * 4
+READ_LIMIT = MAX_LINE + len(TRUNCATED)
 MAX_PASSES = 4
 DRAIN_CHUNK = 65536
 JOIN_CLASS = re.compile(rb"[A-Za-z0-9+/=._~-]")
 TAIL_RUN = re.compile(r"[A-Za-z0-9+/=._~-]+\Z")
 
 B58 = "[1-9A-HJ-NP-Za-km-z]"
-SECRET_WORD = r"(?:pass(?:word|wd|phrase)?|pwd|secret|tokens?|api[_-]?key)"
+SECRET_WORD = r"(?:pass(?:word|wd|phrase)?|pwd|secret|tokens?|api[_-]?key|(?:rpc|daemon)[_-]login|cookie)"
+KEY = r"[\w-]{0,64}?" + SECRET_WORD
 QUOTED = r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'"
-VALUE = r"(" + QUOTED + r"|\[(?:[^\[\]]|\[[^\]]*\])*\]|\[[^\n]*|\{[^}]*\}|[\"'][^\n]*|[^\s\",}]+)"
+ESCAPED = r"\\\"(?:(?!\\\").)*\\\""
+VALUE = r"(" + ESCAPED + r"|" + QUOTED + r"|\[(?:[^\[\]]|\[[^\]]*\])*\]|\[[^\n]*|\{[^}]*\}|[\"'][^\n]*|\S+)"
 MARKER = "[redacted]"
 DONE = {"[redacted-token]", "[redacted-password]", '["[redacted-token]"]', '["[redacted-password]"]'}
 
 FLAG_VALUE = re.compile(
-    r"(--rpc-login|--tls-fingerprint)(?![\w-])(?:=\S+|[ \t]+[^-\s]\S*)"
-    r"|(?<!\S)(--?[\w-]*?" + SECRET_WORD + r")(?:=|[ \t]+(?!--))(?:" + QUOTED + r"|\S+)",
+    r"(--tls-fingerprint)(?![\w-])(?:=\S+|[ \t]+[^-\s]\S*)"
+    r"|(?<!\S)(--?" + KEY + r")(?:=|[ \t]+(?!--))(?:" + QUOTED + r"|\S+)",
     re.IGNORECASE,
 )
-SHORT_PASS = re.compile(r"(?<!\S)(-p)(?:[ \t]+(?!-)|(?=[^\s=-]))(?:" + QUOTED + r"|\S+)")
+LIST_FLAG = re.compile(r"([\"'])(-p|--?" + KEY + r")\1(,[ \t]*)([\"'])(?:[^\\]|\\.)*?\4", re.IGNORECASE)
+SHORT_PASS = re.compile(r"(?<!\S)(-p)(?:=|[ \t]+(?!-)|(?=[^\s=-]))(?:" + QUOTED + r"|\S+)")
 WALLET_ARG = re.compile(r"(--wallet[ =])[^-\s][^\s]*")
 MERGE_MINE = re.compile(r"(--merge-mine[ =]\S+\s+)[^-\s]\S*")
-BEARER = re.compile(r"\b(Bearer|Basic)([ \t]+)\S+", re.IGNORECASE)
+BEARER = re.compile(r"\b(Bearer|Basic)(%20|[ \t]+)\S+", re.IGNORECASE)
+AUTH = re.compile(
+    r"\b(authorization(?:\\?[\"'])?\s*[:=]\s*(?:(?:Bearer|Basic|Token|Digest|ApiKey)(?:%20|[ \t]+))?)\S+",
+    re.IGNORECASE,
+)
 SECRET_KV = re.compile(
-    r"(?<![\w-])([\w-]*?" + SECRET_WORD + r"(?:_\w+)?[\"']?\s*(?:=>|[:=]|%3[Dd])\s*)" + VALUE,
+    r"(?<![\w-])(" + KEY + r"(?:_\w{1,32})?(?:\\?[\"'])?\]?\s*(?:=>|[:=]|%3[Dd])\s*)" + VALUE,
     re.IGNORECASE,
 )
 URL_USERINFO = re.compile(r"(://[^/\s:@\"]*:)[^/\s\"]*@")
@@ -48,6 +55,8 @@ def _kv(m):
         return m.group(0)
     if value.startswith("["):
         return head + '["' + marker + '"]'
+    if value.startswith('\\"'):
+        return head + '\\"' + marker + '\\"'
     if value[0] in "\"'":
         return head + value[0] + marker + value[0]
     return head + marker
@@ -55,10 +64,12 @@ def _kv(m):
 
 def _once(text, cut):
     text = FLAG_VALUE.sub(_flag, text)
+    text = LIST_FLAG.sub(r"\1\2\1\3\4[redacted]\4", text)
     text = SHORT_PASS.sub(r"\1 [redacted]", text)
     text = WALLET_ARG.sub(r"\1[redacted-address]", text)
     text = MERGE_MINE.sub(r"\1[redacted-address]", text)
     text = BEARER.sub(r"\1\2[redacted-token]", text)
+    text = AUTH.sub(r"\1[redacted-token]", text)
     text = SECRET_KV.sub(_kv, text)
     text = URL_USERINFO.sub(r"\1[redacted-password]@", text)
     if cut:
@@ -79,15 +90,23 @@ def redact(text, cut=False):
 
 
 def redact_line(raw):
-    marked = TRUNCATED.encode()
-    if raw.endswith(marked) and len(raw) <= READ_LIMIT:
-        return redact(raw[: -len(marked)].decode("utf-8", "replace")) + TRUNCATED
-    if len(raw) <= MAX_LINE:
-        return redact(raw.decode("utf-8", "replace"))
+    marker = TRUNCATED.encode()
+    cut = False
+    if raw.endswith(marker) and len(raw) <= READ_LIMIT:
+        raw = raw[: -len(marker)]
+        truncated = True
+    else:
+        truncated = False
     kept = raw[:MAX_LINE].decode("utf-8", "replace")
-    if JOIN_CLASS.match(raw[MAX_LINE : MAX_LINE + 1]):
-        kept = TAIL_RUN.sub("", kept)
-    return redact(kept, cut=True) + TRUNCATED
+    if len(raw) > MAX_LINE:
+        truncated = cut = True
+        if JOIN_CLASS.match(raw[MAX_LINE : MAX_LINE + 1]):
+            kept = TAIL_RUN.sub("", kept)
+    out = redact(kept, cut).encode("utf-8")
+    if len(out) > MAX_LINE:
+        out = out[:MAX_LINE]
+        truncated = True
+    return out.decode("utf-8", "ignore") + (TRUNCATED if truncated else "")
 
 
 def read_lines(stream):
