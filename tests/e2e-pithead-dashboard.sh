@@ -65,7 +65,7 @@ phase_dashboard() {
     [ -n "${PITHEAD_URL:-}" ] || die "dashboard phase needs PITHEAD_URL to point the miner at the stack"
     DASH_META_FILE=$(mktemp) && DASH_BODY_FILE=$(mktemp) || die "dashboard phase: cannot create diagnostics files"
     export DASH_META_FILE DASH_BODY_FILE
-    set_cfg ".pools[0].url = \"$PITHEAD_URL\""
+    printf '%s' "$PITHEAD_URL" | set_cfg '.pools[0].url = $url' soft --rawfile url /dev/stdin || die "dashboard phase: cannot point the miner at the stack"
     local me state waited=0 on_to="${E2E_DASH_ONLINE_TIMEOUT:-120}" to="${E2E_DROPOFF_TIMEOUT:-600}"
     me=$(hostname)
     while :; do

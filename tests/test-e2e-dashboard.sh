@@ -21,7 +21,7 @@ pd_run() {
         source "$DASH_SRC"
         eval "dash_curl() { $1; }"
         phase() { :; }
-        set_cfg() { printf 'SETCFG %s\n' "$1"; }
+        set_cfg() { printf 'SETCFG %s %s\n' "$1" "$(cat "${@: -1}")"; }
         CLOCK=0
         skip() { printf 'SKIP %s\n' "$1"; }
         ok() { printf 'OK %s\n' "$1"; }
@@ -49,7 +49,7 @@ out="$(pd_run 'if [ ! -f "'"$DDIR"'/valid-then-malformed" ]; then touch "'"$DDIR
 assert_contains "malformed member blocks exact-target offline (#466)" "$out" "BAD worker did not become offline"
 assert_absent "malformed transition never proves offline (#466)" "$out" "OK stopped worker became offline"
 out="$(pd_run 'printf "{\"workers\":[]}"')"
-assert_contains "miner is pointed at PITHEAD_URL before the dashboard is read (#760)" "$out" 'SETCFG .pools[0].url = "stack-host:3333"'
+assert_contains "miner is pointed at PITHEAD_URL before the dashboard is read (#760)" "$out" 'SETCFG .pools[0].url = $url stack-host:3333'
 assert_contains "an absent worker fails after the bounded online wait (#760)" "$out" "BAD worker"
 assert_contains "the online wait is bounded at 120 s by default (#760)" "$out" "within 120s"
 DASH_BODY='if [ "$CLOCK" -lt 30 ]; then printf "{\"workers\":[]}"; elif [ "$CLOCK" -lt 320 ]; then printf "{\"workers\":[{\"name\":\"%s\",\"status\":\"online\"}]}" "$(hostname)"; else printf "{\"workers\":[{\"name\":\"%s\",\"status\":\"offline\"}]}" "$(hostname)"; fi'

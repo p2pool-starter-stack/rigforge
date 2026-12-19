@@ -20,7 +20,7 @@ api_allowlist_probe() {
         local port=$1 token=$2 allow_hook=${3:-:}
         local ns="rfapi-$$" host_if="rfah-$$" peer_if="rfan-$$" host_cidr ns_cidr allowed_ip subnet
         local ns_created=0 link_created=0 before after code ns_rc hash third base tries probe_rc
-        local auth=(-H "Authorization: Bearer $token") hash_wait=${E2E_ALLOWLIST_HASH_WAIT:-90} hash_step=${E2E_ALLOWLIST_HASH_INTERVAL:-3} waited=0
+        local auth=(-H "Authorization: Bearer $token") hash_wait=${E2E_ALLOWLIST_HASH_WAIT:-90} hash_step=${E2E_ALLOWLIST_HASH_INTERVAL:-3}
         probe_fail() {
             printf 'api allowlist probe: %s\n' "$2" >&2
             exit "$1"
@@ -89,13 +89,17 @@ raise SystemExit(1)
         ip -n "$ns" link set "$peer_if" up || probe_fail 2 "namespace link up failed"
         ip -n "$ns" route add default via "${host_cidr%/*}" || probe_fail 2 "namespace default route failed"
         "$allow_hook" "$allowed_ip" || probe_fail 2 "allow hook failed for $allowed_ip"
-        while [ "$waited" -lt "$hash_wait" ]; do
-            hash=$(live_hashrate)
-            [ -z "$hash" ] || ! jq -en --argjson hash "$hash" '$hash | type == "number" and . > 0' >/dev/null 2>&1 || break
-            sleep "$hash_step"
-            waited=$((waited + hash_step))
-        done
-        [ "$waited" -lt "$hash_wait" ] || probe_fail 2 "no live hashrate within ${hash_wait}s of the last config apply (last read: '${hash:-empty}')"
+        wait_hashrate() {
+            local deadline=$1 elapsed=0
+            while [ "$elapsed" -lt "$deadline" ]; do
+                hash=$(live_hashrate)
+                [ -z "$hash" ] || ! jq -en --argjson hash "$hash" '$hash | type == "number" and . > 0' >/dev/null 2>&1 || return 0
+                sleep "$hash_step"
+                elapsed=$((elapsed + hash_step))
+            done
+            return 1
+        }
+        wait_hashrate "$hash_wait" || probe_fail 2 "no live hashrate within ${hash_wait}s of the last config apply (last read: '${hash:-empty}')"
         before=$(api_allowlist_drop_packets "$port") || probe_fail 2 "cannot read the API drop counter before the probe"
         code=$(ip netns exec "$ns" curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 --interface "$allowed_ip" "${auth[@]}" "http://${host_cidr%/*}:$port/2/summary") || probe_fail 1 "allowed source request failed"
         [ "$code" = 200 ] || probe_fail 1 "allowed source got HTTP $code, want 200"
@@ -109,6 +113,7 @@ raise SystemExit(1)
         [ "$after" -gt "$before" ] || probe_fail 1 "drop counter did not move (before $before, after $after)"
         code=$(ip netns exec "$ns" curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 --interface "$allowed_ip" "${auth[@]}" "http://${host_cidr%/*}:$port/2/summary") || probe_fail 1 "allowed source request failed after the refusal"
         [ "$code" = 200 ] || probe_fail 1 "allowed source got HTTP $code after the refusal, want 200"
+        wait_hashrate "$hash_wait" || probe_fail 1 "miner stopped hashing during the probe (last read: '${hash:-empty}')"
     )
 }
 
