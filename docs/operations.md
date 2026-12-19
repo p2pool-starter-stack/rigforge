@@ -846,7 +846,7 @@ How a change flows:
    it, so the unprivileged receiver never touches the network. A request the oneshot reaches
    more than ten minutes after it was accepted is `rejected` and makes no request. The check is
    read-only, so it takes no control lock and never blocks an apply, upgrade or restart, and it
-   keeps its own status file instead of the shared `GET /status` record. Poll
+   keeps its own status file instead of the shared `GET /status` record. Its outcome still counts toward the 20 per-change records the rig keeps, so poll promptly. Poll
    `GET :8082/status?change_id=<id>`: `pending`, then `applied` with an `update_check` object, or
    `failed` with a fixed `reason` that carries no token, path or text from the updater. The record
    has `verb: "update-check"` and empty `changed_keys`.
