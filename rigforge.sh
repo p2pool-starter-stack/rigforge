@@ -163,8 +163,6 @@ source "${RIGFORGE_LIB:-$(_script_dir)}/util/randomx.sh"
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/grub-dropin.sh"
 # shellcheck source=util/control-guards.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-guards.sh"
-# shellcheck source=util/control-release.sh
-source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-release.sh"
 # shellcheck source=util/feed-identity.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/feed-identity.sh"
 

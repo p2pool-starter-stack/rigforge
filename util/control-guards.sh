@@ -128,3 +128,6 @@ control_restart() {
         warn "control-restart: $cid — the miner did not come back live."
     fi
 }
+
+# shellcheck source=util/control-release.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-release.sh"
