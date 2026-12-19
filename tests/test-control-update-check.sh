@@ -57,7 +57,7 @@ cuc_run() {
             [ ! -e "$d/state/active-update-check" ] || echo active >>"$d/handoff"
         }
         set +e
-        PATH="$STUBS:$PATH" control_update_check >/dev/null 2>&1
+        PATH="$STUBS:$PATH" control_update_check >/dev/null 2>"$d/stderr"
     )
     cat "$d/state/update-check-status.json" 2>/dev/null
 }
@@ -79,6 +79,7 @@ assert_eq "update-check: a replayed channel listing is flagged with a fixed sent
 s="$(cuc_run 1 refuse free)"
 assert_eq "update-check: a refused or unreachable channel records failed with a fixed reason and none of the updater's text" "$(uj "$s" '.status + "|" + (.reason | startswith("the image updater refused the check (exit 1)") | tostring) + "|" + (.update_check | tostring)')" "failed|true|null"
 assert_absent "update-check: the updater's own wording never reaches the record" "$s" "curl exit"
+assert_contains "update-check: the updater's own lines go to the oneshot's journal, prefixed" "$(cat "$SANDBOX/cuc-run/stderr")" "control-update-check: rig-update: the update channel could not be reached (curl exit 7)"
 s="$(cuc_run 1 garble free)"
 assert_eq "update-check: an updater answer that cannot be read is failed, not applied" "$(uj "$s" .status)" "failed"
 s="$(cuc_run 1 slow free)"
