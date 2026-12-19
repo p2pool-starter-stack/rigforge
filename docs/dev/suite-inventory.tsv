@@ -234,6 +234,7 @@ sourced	tests/test-control-upgrade.sh	run.sh	unit: control_apply orchestration +
 sourced	tests/test-control-restart.sh	run.sh	unit: control_apply orchestration + rollback (#236)	32	-
 sourced	tests/test-fetch-proxy.sh	run.sh	unit: control_apply orchestration + rollback (#236)	101	-
 sourced	tests/test-package-mode.sh	run.sh	unit: control_apply orchestration + rollback (#236)	30	-
+sourced	tests/test-log-redact.sh	run.sh	unit: control_apply orchestration + rollback (#236)	61	-
 section	unit: e2e-real git calls survive a nested sudo (#401)	run.sh	unit: e2e-real git calls survive a nested sudo (#401)	3	-
 section	unit: control writable-keys drift guard — bash vs python (#236)	run.sh	unit: control writable-keys drift guard — bash vs python (#236)	1	-
 section	black-box: the control server (#236)	run.sh	black-box: the control server (#236)	75	-
