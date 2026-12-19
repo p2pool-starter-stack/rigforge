@@ -80,6 +80,7 @@ def load_restart_tokens(cfg_path):
 
 RESTART_BUSY = "a restart is already in flight"
 UPGRADE_BUSY = "an upgrade is in flight"
+UPDATE_CHECK_BUSY = "an update check is already in flight"
 APPLY_BUSY = "an apply is in flight"
 ACTIVE_TTL = 600
 
@@ -109,10 +110,10 @@ def restart_blocker(state_dir):
     return None
 
 
-def restart_rate_limited(state_dir, now=None):
+def restart_rate_limited(state_dir, now=None, prefix="restart"):
     now = time.time() if now is None else now
     try:
-        with open(os.path.join(state_dir, "restart-last")) as f:
+        with open(os.path.join(state_dir, prefix + "-last")) as f:
             last = float(f.read().strip())
     except (OSError, ValueError):
         return 0
@@ -135,11 +136,44 @@ def update_in_flight(state_dir):
 
 
 def restart_response(state_dir, stage, mark=None):
-    wait = restart_rate_limited(state_dir)
+    return staged_response("restart", "restart", b'{"restart":true}', state_dir, stage, mark)
+
+
+def update_check_response(state_dir, stage, mark=None):
+    return staged_response("update check", "update-check", b'{"update_check":true}', state_dir, stage, mark)
+
+
+def update_check_blocker(state_dir):
+    try:
+        if any(n.startswith("update-check-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
+            return UPDATE_CHECK_BUSY
+        if time.time() - os.stat(os.path.join(state_dir, "active-update-check")).st_mtime < ACTIVE_TTL:
+            return UPDATE_CHECK_BUSY
+    except OSError:
+        pass
+    return None
+
+
+def update_check_handle(handler, state_dir, stage, mark):
+    if handler.headers.get("Content-Length", "0") != "0":
+        body = handler._read_json_body()
+        if body is None:
+            return
+        if body != {}:
+            return handler._send(400, "Bad Request", {"error": "body must be empty or {}"})
+    busy = update_check_blocker(state_dir)
+    if busy:
+        return handler._send(409, "Conflict", {"error": busy})
+    code, reason, out = update_check_response(state_dir, stage, mark)
+    handler._send(code, reason, out)
+
+
+def staged_response(label, prefix, payload, state_dir, stage, mark=None):
+    wait = restart_rate_limited(state_dir, prefix=prefix)
     if wait:
-        return 429, "Too Many Requests", {"error": "restart rate limited; retry in %d seconds" % wait, "retry_after": wait}
+        return 429, "Too Many Requests", {"error": "%s rate limited; retry in %d seconds" % (label, wait), "retry_after": wait}
     cid = os.urandom(8).hex()
-    last = os.path.join(state_dir, "restart-last")
+    last = os.path.join(state_dir, prefix + "-last")
     try:
         with open(last + ".tmp", "w") as f:
             f.write(repr(time.time()))
@@ -147,11 +181,11 @@ def restart_response(state_dir, stage, mark=None):
         if mark:
             mark(cid)
     except OSError as e:
-        print("control restart bookkeeping failed: %s" % e, file=sys.stderr)
-        return 500, "Internal Server Error", {"error": "could not record the restart before staging it; nothing was staged"}
+        print("control %s bookkeeping failed: %s" % (label, e), file=sys.stderr)
+        return 500, "Internal Server Error", {"error": "could not record the %s before staging it; nothing was staged" % label}
     warning = None
     try:
-        stage(os.path.join(state_dir, "spool"), b'{"restart":true}', prefix="restart", cid=cid)
+        stage(os.path.join(state_dir, "spool"), payload, prefix=prefix, cid=cid)
     except OSError as e:
         warning = str(e)
         if getattr(e, "cid", None) != cid:
@@ -161,7 +195,7 @@ def restart_response(state_dir, stage, mark=None):
                 pass
             if str(e) == "control queue is full":
                 return 503, "Service Unavailable", {"error": "control queue is full; retry after pending work is processed"}
-            return 500, "Internal Server Error", {"error": "could not stage restart: %s" % e}
+            return 500, "Internal Server Error", {"error": "could not stage %s: %s" % (label, e)}
     out = {"status": "accepted", "change_id": cid, "note": "queued; poll GET /status?change_id=%s" % cid}
     if warning:
         out.update(warning=warning, note="request is staged; do not retry now; poll GET /status?change_id=%s; if it remains unknown or pending, inspect the rig before resubmitting" % cid)

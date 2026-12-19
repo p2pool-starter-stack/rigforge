@@ -317,8 +317,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if not self._authed("restart" if path == "/restart" else None):
+        if not self._authed({"/restart": "restart", "/update-check": "update"}.get(path)):
             return
+        if path == "/update-check":
+            return update_check_handle(self, STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "update-check"}))
         if path == "/restart":
             return self._send(*restart_response(STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "restart"})))
         if path == "/apply":

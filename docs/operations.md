@@ -822,15 +822,62 @@ How a change flows:
    **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
    within 60 seconds, every request from that address gets `429` until its oldest failure ages out
    of the window, and each failure is logged to the journal with the source address (never the
-   token). Update-scoped routes, when they arrive, accept only `ACCESS_TOKEN` and the
-   `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`: a wrong or derived read token gets `401`,
-   an ungranted named token `403`, and a request while an update is staged or running `409`. No
-   update route is exposed yet, and `/upgrade` keeps its current any-configured-token access. At most
+   token). Update-scoped routes (today only `POST /update-check`) accept only `ACCESS_TOKEN` and the
+   `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`: a wrong, missing or derived read token gets `401`,
+   an ungranted named token `403`, and a request while an update is staged or running `409`.
+   `/upgrade` keeps its current any-configured-token access. At most
    1024 source addresses are tracked; further ones share one bucket, so once it fills, ten failures
    there return `429` to every new source for the window, valid token included. A control unit
    rendered before this guard existed does not supply `control-guard.py`: the receiver then logs that
    to the journal, keeps the previous token check, refuses update-scoped calls and applies no limit,
    until `rigforge.sh apply` re-renders the unit.
+
+   **Update check (#700).** `POST :8082/update-check` asks the rig which updates are available.
+   The body is empty or `{}`; any other body is `400`, and no URL, host or tag is ever accepted.
+   Only `ACCESS_TOKEN` and the names in `ACCESS_TOKENS_UPDATE` may call it (`401` for a missing,
+   wrong or derived read token, `403` for an ungranted named token). It is refused with `409`
+   while a check is staged or running, or while a control run (an upgrade, say) reports `started`,
+   and with `429` plus `retry_after` inside 60 seconds of the last check. The root oneshot keeps
+   its own root-owned 60-second stamp and records `throttled` for a request that reaches it
+   sooner, whatever the receiver admitted, so a compromised receiver cannot make the rig dial out
+   in a loop. Like restart, it is staged (`update-check-*.json`, the same durable queue) and
+   returns `202` with a `change_id`; the root oneshot `rigforge-control-update-check.service`
+   (fired by `rigforge-control-update-check.path`, installed whenever `control` is enabled) runs
+   it, so the unprivileged receiver never touches the network. A request the oneshot reaches
+   more than ten minutes after it was accepted is `rejected` and makes no request. The check is
+   read-only, so it takes no control lock and never blocks an apply, upgrade or restart, and it
+   keeps its own status file instead of the shared `GET /status` record. Its outcome still counts toward the 20 per-change records the rig keeps, so poll promptly. Poll
+   `GET :8082/status?change_id=<id>`: `pending`, then `applied` with an `update_check` object, or
+   `failed` with a fixed `reason` that carries no token, path or text from the updater. The record
+   has `verb: "update-check"` and empty `changed_keys`.
+
+   ```json
+   {"status": "applied", "verb": "update-check", "update_check": {
+     "kind": "appliance", "listing_seen_at": "2026-12-18T10:00:00Z",
+     "os": {"running": "2.0.3", "available": "2.0.5", "newer": true},
+     "rigforge": {"running": "1.20.0", "available": null,
+                  "note": "RigForge ships inside the OS bundle on an appliance"},
+     "note": null}}
+   ```
+
+   On an **appliance** the oneshot runs the image's `./pithead rig-update check` from `/data/pithead`
+   (the directory that holds the image's `pithead` script and its `machine-role`), which starts the
+   image's on-demand Tor client, reads the release channel, and stops Tor again; nothing is
+   downloaded or installed. `os.available` is the release the channel offers (`newer` is false
+   when it equals the running version), `rigforge.available` is `null` because RigForge travels
+   inside the OS bundle, and `note` carries the channel's own warning when its listing looks stale
+   or replayed (one of two fixed sentences, never the updater's own wording). `listing_seen_at` is
+   the UTC time the rig read that listing. An image without the updater, a refused or unreachable
+   channel (the updater's own lines are in `journalctl -u rigforge-control-update-check`), or an updater that has not
+   answered within 240 seconds ends as `failed`. On a **standalone** install, with no image updater, the oneshot reads
+   the latest RigForge release from the GitHub API, through `tor_socks5` when that is set (and then
+   with no direct fallback; the answer is `failed` if the proxy cannot reach it) or directly when it
+   is not. `kind` is `standalone`, `os` is `null`, and `rigforge.available` is the latest tag; the
+   rig is then updated with the git `upgrade` path, not by this route.
+   The rig makes no update-related request and runs no timer unless this route is called.
+   A control unit rendered before this change does not supply the route's handler and answers
+   `403`; a checkout updated by hand needs `rigforge.sh apply` to install the units, and the
+   update-check units remove themselves under a release that does not ship the verb.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the
