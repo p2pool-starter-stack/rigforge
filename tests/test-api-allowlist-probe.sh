@@ -118,7 +118,7 @@ run_case host-refused 1
 run_case stopped-miner 2
 run_case malformed-hashrate 2
 run_case cleanup-failed 2
-run_case hook-failed 2
+run_case hook-failed 1
 
 check grep -q 'allowed source got HTTP 403' "$TASK_TMP/host-refused.out"
 check grep -q 'second source was not refused' "$TASK_TMP/admitted.out"
@@ -133,6 +133,20 @@ check grep -Eq '^netns exec rfapi-[0-9]+ curl .*-w %\{http_code\} .*--interface 
 check grep -Eq '^169\.254\.' "$TASK_TMP/success.hook"
 check grep -Fq -- "--interface $(cat "$TASK_TMP/success.hook") " "$TASK_TMP/success.ip"
 check grep -Fq -- "address add $(cat "$TASK_TMP/success.hook")/" "$TASK_TMP/success.ip"
+
+ok() { printf 'OK %s\n' "$1"; }
+bad() { printf 'BAD %s\n' "$1"; }
+die() { printf 'DIE %s\n' "$1"; }
+row_case() {
+    local rc=$1
+    phase_api_allowlist() { return "$rc"; }
+    phase_api_allowlist_row
+}
+check test "$(row_case 0)" = "OK API allowlist rejects a second source while mining"
+check test "$(row_case 1)" = "BAD API allowlist live probe failed"
+check test "$(row_case 2 | cut -c1-40)" = "DIE API allowlist probe could not run (e"
+check test "$(row_case 130 | cut -c1-3)" = DIE
+check grep -q phase_api_allowlist_row < <(sed -n '/^phase_network()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")
 
 (
     hash -r

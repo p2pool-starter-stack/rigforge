@@ -355,13 +355,7 @@ phase_network() {
     ss -Htln 2>/dev/null | grep -q ':8081 ' && ok ":8081 listening from control alone, api never set (#507)" || bad ":8081 not listening though control implies api (#507)"
     set_cfg '.api = "enabled"'
     sleep 3
-    local allow_rc=0
-    phase_api_allowlist || allow_rc=$?
-    case "$allow_rc" in
-    0) ok "API allowlist rejects a second source while mining" ;;
-    1) bad "API allowlist live probe failed" ;;
-    *) die "API allowlist probe could not run (environment error, see the probe message above)" ;;
-    esac
+    phase_api_allowlist_row
     if ss -Htln 2>/dev/null | grep -q ':8081 '; then
         ok ":8081 listening while api enabled"
     else

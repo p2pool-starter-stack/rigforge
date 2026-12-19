@@ -88,7 +88,7 @@ raise SystemExit(1)
         ip -n "$ns" link set lo up || probe_fail 2 "namespace loopback up failed"
         ip -n "$ns" link set "$peer_if" up || probe_fail 2 "namespace link up failed"
         ip -n "$ns" route add default via "${host_cidr%/*}" || probe_fail 2 "namespace default route failed"
-        "$allow_hook" "$allowed_ip" || probe_fail 2 "allow hook failed for $allowed_ip"
+        "$allow_hook" "$allowed_ip" || probe_fail 1 "allow hook failed for $allowed_ip"
         wait_hashrate() {
             local deadline=$1 elapsed=0
             while [ "$elapsed" -lt "$deadline" ]; do
@@ -100,7 +100,7 @@ raise SystemExit(1)
             return 1
         }
         wait_hashrate "$hash_wait" || probe_fail 2 "no live hashrate within ${hash_wait}s of the last config apply (last read: '${hash:-empty}')"
-        before=$(api_allowlist_drop_packets "$port") || probe_fail 2 "cannot read the API drop counter before the probe"
+        before=$(api_allowlist_drop_packets "$port") || probe_fail 1 "cannot read the API drop counter before the probe"
         code=$(ip netns exec "$ns" curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 --interface "$allowed_ip" "${auth[@]}" "http://${host_cidr%/*}:$port/2/summary") || probe_fail 1 "allowed source request failed"
         [ "$code" = 200 ] || probe_fail 1 "allowed source got HTTP $code, want 200"
         if ip netns exec "$ns" curl --noproxy '*' -sS -o /dev/null --connect-timeout 2 --max-time 5 --interface "${ns_cidr%/*}" "${auth[@]}" "http://${host_cidr%/*}:$port/2/summary" 2>/dev/null; then
@@ -109,11 +109,11 @@ raise SystemExit(1)
             ns_rc=$?
         fi
         case "$ns_rc" in 7 | 28) ;; *) probe_fail 1 "second source was not refused (curl exit $ns_rc)" ;; esac
-        after=$(api_allowlist_drop_packets "$port") || probe_fail 2 "cannot read the API drop counter after the probe"
+        after=$(api_allowlist_drop_packets "$port") || probe_fail 1 "cannot read the API drop counter after the probe"
         [ "$after" -gt "$before" ] || probe_fail 1 "drop counter did not move (before $before, after $after)"
         code=$(ip netns exec "$ns" curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 --interface "$allowed_ip" "${auth[@]}" "http://${host_cidr%/*}:$port/2/summary") || probe_fail 1 "allowed source request failed after the refusal"
         [ "$code" = 200 ] || probe_fail 1 "allowed source got HTTP $code after the refusal, want 200"
-        wait_hashrate "$hash_wait" || probe_fail 1 "miner stopped hashing during the probe (last read: '${hash:-empty}')"
+        wait_hashrate 1 || probe_fail 1 "miner stopped hashing during the probe (last read: '${hash:-empty}')"
     )
 }
 
@@ -130,4 +130,14 @@ phase_api_allowlist() {
     token=$(jq -r '.ACCESS_TOKEN // empty' "$CFG")
     [ -n "$api_port" ] || { printf 'api allowlist probe: no API port in the generated config\n' >&2 && return 2; }
     api_allowlist_probe "$api_port" "$token" api_allowlist_apply_source
+}
+
+phase_api_allowlist_row() {
+    local allow_rc=0
+    phase_api_allowlist || allow_rc=$?
+    case "$allow_rc" in
+    0) ok "API allowlist rejects a second source while mining" ;;
+    1) bad "API allowlist live probe failed" ;;
+    *) die "API allowlist probe could not run (environment error, see the probe message above)" ;;
+    esac
 }
