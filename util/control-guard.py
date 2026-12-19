@@ -261,7 +261,7 @@ def update_request(state_dir, stage, body, cfg_path, running):
     if not isinstance(body, dict) or not set(body) <= {"tag", "coordinator_version"}:
         return 400, "Bad Request", {"error": 'body must be a JSON object carrying only the optional "tag" and "coordinator_version" fields'}
     tag = body.get("tag")
-    if "tag" in body and (not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)):
+    if "tag" in body and (not isinstance(tag, str) or not tag.startswith("v") or _semver(tag) is None):
         return 400, "Bad Request", {"error": "tag must be a release tag of the form vX.Y.Z"}
     coord = _semver(body.get("coordinator_version")) if "coordinator_version" in body else None
     if "coordinator_version" in body and coord is None:

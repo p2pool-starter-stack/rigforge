@@ -89,6 +89,8 @@ with tempfile.TemporaryDirectory() as d:
                            ({"tag": "https://example.invalid/v1.20.0"}, 400),
                            ({"tag": "../v1.20.0"}, 400),
                            ({"tag": "v1.20"}, 400),
+                           ({"tag": "v1.0.1234567"}, 400),
+                           ({"tag": "v1.20.0", "coordinator_version": "1.0.1234567"}, 400),
                            ({"tag": 120}, 400),
                            ({"coordinator_version": "1.20"}, 400),
                            ({"coordinator_version": "https://example.invalid"}, 400),

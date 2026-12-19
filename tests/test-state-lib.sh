@@ -25,10 +25,11 @@ bundle() {
 }
 
 normalize() {
-    local f n
+    local f n ver
+    ver=$(tr -d '\n' <"$ROOT/VERSION")
     for f in "$1"/*.*; do
         n=$(basename "$f")
-        sed -e "s#$2#@LIB@#g" -e "s#$3#@OUT@#g" -e "s#$BIN#@BIN@#g" "$f" >"$1/$n.norm"
+        sed -e "s#RIGFORGE_VERSION=$ver#RIGFORGE_VERSION=@VERSION@#" -e "s#$2#@LIB@#g" -e "s#$3#@OUT@#g" -e "s#$BIN#@BIN@#g" "$f" >"$1/$n.norm"
     done
 }
 
