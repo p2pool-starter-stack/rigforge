@@ -213,3 +213,35 @@ fn a_read_only_config_member_restores_like_bash() {
     assert_eq!(seen[0], seen[1]);
     assert!(seen[0].1.0.contains("\"label\": \"restored\""));
 }
+
+#[test]
+fn a_restore_through_the_installed_rigforge_link_matches_bash() {
+    let mut seen = Vec::new();
+    for impl_name in ["bash", "rust"] {
+        let (t, tmp) = setup(&format!("link-{impl_name}"));
+        let link = t.join("links").join("rigforge");
+        fs::create_dir_all(link.parent().expect("links")).expect("links dir");
+        std::os::unix::fs::symlink(t.join("rigforge.sh"), &link).expect("link");
+        let archive = pack(&t, &plain(BACKUP_CONFIG), &[]);
+        let out = Command::new(&link)
+            .args(["restore", "-y"])
+            .arg(&archive)
+            .current_dir(&t)
+            .env_remove("RIGFORGE_LIB")
+            .env_remove("RIGFORGE_HOME")
+            .env_remove("RIGFORGE_STATE")
+            .env("NO_COLOR", "1")
+            .env("TMPDIR", &tmp)
+            .env("RIGFORGE_TEST_OVERRIDES", "1")
+            .env("RIGFORGE_IMPL", impl_name)
+            .env("RIGFORGE_BIN", env!("CARGO_BIN_EXE_rigforge-rs"))
+            .stdin(Stdio::null())
+            .output()
+            .expect("link runs");
+        assert_eq!(out.status.code(), Some(0), "{impl_name}: {out:?}");
+        assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+        seen.push((normalised(&out, &t), disk(&t)));
+    }
+    assert_eq!(seen[0], seen[1]);
+    assert!(seen[0].1.0.contains("\"label\": \"restored\""));
+}

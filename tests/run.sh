@@ -7011,7 +7011,7 @@ if [ -z "$sbt_stage" ]; then
     bad "support-bundle leak-test setup (#353)" "mktemp was never logged — the wrapper stub isn't wired correctly"
 else
     assert_rc "support-bundle with a failing tar exits nonzero (sanity: the abort really happened)" "$sbt_rc" "1"
-    assert_eq "support-bundle's EXIT trap removed the staging tempdir after the abort (#353)" "$([ -d "$sbt_stage" ] && echo leaked || echo clean)" "clean"
+    assert_eq "support-bundle removed every mktemp path (staging dir and partial archive) after the abort (#353)" "$(while IFS= read -r p; do if [ -e "$p" ] || [ -L "$p" ]; then echo "leaked: $p"; fi; done <"$SBT/mktemp.log")" ""
 fi
 
 echo "== unit: VERSION is SemVer (#3) =="

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod backup;
+pub mod bundle;
 pub mod echo;
 pub mod emit;
 pub mod error;
