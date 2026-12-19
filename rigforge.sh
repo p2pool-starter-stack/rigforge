@@ -4300,7 +4300,7 @@ _with_control_lock() {
 }
 _control_spool_take() {
     cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$3/${1##*/}" ] || exit 4
-    listing=$(ls -tq -- "$2"-*.json 2>/dev/null) || true
+    listing=$(ls -dtq -- "$2"-*.json 2>/dev/null) || true
     newest=${listing%%$'\n'*}
     [ -n "$newest" ] || exit 3
     cid=${newest:${#2}+1:16}

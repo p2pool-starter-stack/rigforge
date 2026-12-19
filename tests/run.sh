@@ -8737,9 +8737,9 @@ rm -rf "$CA"
 mkdir -p "$CA/state/spool" && printf '%s\n' "$CFG_236" >"$CA/config.json"
 printf '%s' '{"max_temp_c":80}' >"$CA/state/spool/pending-1111111111111111.json"
 printf '%s' '{"DONATION":8}' >"$CA/state/spool/$(printf 'pending-zz\npending-3333333333333333.json')"
-touch -t 202001010000 "$CA/state/spool/"pending-zz*
+mkdir "$CA/state/spool/pending-5555555555555555.json" && : >"$CA/state/spool/pending-5555555555555555.json/pending-1111111111111111.json" && touch -t 202001010000 "$CA"/state/spool/pending-zz* "$CA/state/spool/pending-5555555555555555.json"
 CA_APPLY_OK=1 ca_exec
-assert_eq "a spool name with a newline cannot forge a superseded record for another id" "$([ -f "$CA/state/changes/3333333333333333.json" ] && echo y || echo n)" "n"
+assert_eq "a spool name with a newline or a directory cannot forge a record nor supersede the claimed change" "$([ -f "$CA/state/changes/3333333333333333.json" ] && echo y || echo n)|$(jq -r .status "$CA/state/changes/1111111111111111.json")" "n|applied"
 # #344: a terminal write clears the receiver's own pending/<cid>.json (stage_pending() in
 # control-server.py) now that the real outcome has landed. Needs a genuine 16-hex cid — every ca_run
 # case above uses "abc123", too short to ever hit the change_id index's hex-16 guard at all.
