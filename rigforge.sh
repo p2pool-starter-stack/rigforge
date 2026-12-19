@@ -4305,7 +4305,7 @@ _control_spool_take() {
     cid=${newest%.json}
     cid=${cid#"$2"-}
     staged=$(_control_claim_staged "$newest" "$cid") || exit 1
-    for f in "$2"-*.json; do { [ -e "$f" ] || [ -L "$f" ]; } && _control_status "$4" superseded "$(printf '%s' "${f%.json}" | sed 's/.*-//')" "$(if [ -L "$f" ] || [ "$2" != pending ]; then printf '%s' "$5"; else jq -r 'keys | join(",")' "$f" 2>/dev/null || printf '?'; fi)" "superseded by $cid" "" && rm -f -- "$f"; done
+    for f in "$2"-*.json; do { [ -e "$f" ] || [ -L "$f" ]; } && _control_status "$4" superseded "$(printf '%s' "${f%.json}" | sed 's/.*-//')" "$5" "superseded by $cid" "" && rm -f -- "$f"; done
     printf '%s\n%s' "$cid" "$staged"
 }
 _control_spool_claim() {
