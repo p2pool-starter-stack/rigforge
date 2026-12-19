@@ -954,7 +954,8 @@ How a change flows:
    On an appliance (stick) rig, the setup page and console belong to the appliance image, not to
    RigForge. Showing the token there, and adopting it into the stick's own rig configuration so a
    reboot does not restore the old token, is tracked in p2pool-starter-stack/pithead#4854.
-   After that the old token and every read bearer derived from it get `401` on `:8081` and `:8082`,
+   After that the old token and every read bearer derived from it get `401` on `:8081`; `:8082` is closed
+   until the rig is re-paired, and refuses the old token with `401` once control is enabled again,
    and xmrig's own `:8080` refuses the old token (`401` or `403`, depending on the xmrig version); the miner keeps mining against its configured pool. Named `ACCESS_TOKENS`
    entries are not touched and keep working on the read API, so remove a leaked named token by editing
    `config.json` and running `rigforge.sh apply`. The outcome is recorded as `verb: "release"` in the

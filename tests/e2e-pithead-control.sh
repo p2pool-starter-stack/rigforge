@@ -94,9 +94,6 @@ phase_control() {
         ok "applied max_temp_c reaches a new direct sister-API summary within ${waited}s (#540)" ||
         bad "max_temp_c feed stale after 90s (status=${st:-unknown}, temp=${feed_temp:-missing}, generated_at=${feed_stamp:-missing})"
     control_release_leg "$tok" "$port" "$api_port"
-    # No token blanking here: _cleanup's EXIT trap restores DONATION, the token and the control
-    # state from the snapshot, and blanking ACCESS_TOKEN while control is enabled is #514's own
-    # fail-closed abort (rigforge.sh refuses that apply) — the bug this phase must not re-enact.
 }
 
 tor_donation_refusal() (
