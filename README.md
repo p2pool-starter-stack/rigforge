@@ -66,7 +66,8 @@ you like to your stack's single endpoint.
   tarball for bug reports; `completion` prints bash/zsh tab-completion.
 - Running a [Pithead](https://github.com/p2pool-starter-stack/pithead) fleet? An opt-in,
   token-authenticated control port lets the dashboard apply config changes remotely (and, behind a
-  second opt-in, trigger a RigForge upgrade) while `config.json` stays authoritative. See
+  second opt-in, trigger a RigForge upgrade) while `config.json` stays authoritative; a token with
+  the update scope can also read the last update check from `GET /update/status`. See
   [Pithead Integration](docs/pithead-integration.md).
 - `uninstall` removes the service and reverts every system change it made.
 
