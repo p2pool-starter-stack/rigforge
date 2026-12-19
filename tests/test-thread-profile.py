@@ -32,7 +32,7 @@ p.write_text(json.dumps(c))
 """
 
 
-AFFINITY_FAKE = """#!/usr/bin/env python3
+AFFINITY_FAKE = FAKE.split("\n", 1)[0] + """
 import json, os, sys
 from pathlib import Path
 p = Path(sys.argv[sys.argv.index("--config") + 1])
@@ -144,6 +144,26 @@ _tune_config "$PWD/candidate.json" 1 false $PROFILE_CT false 2 false false false
         lo, hi = allowed[0], allowed[3]
         c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus={"EffectiveCPUs": "%d-%d" % (lo, hi), "CPUAffinity": "%d-%d" % (lo + 1, hi)})
         self.assertEqual(count(c["cpu"]["rx"]), 3)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_disjoint_cpu_lists_leave_the_probe_unpinned(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        a = ",".join(map(str, allowed[:2]))
+        b = ",".join(map(str, allowed[2:4]))
+        c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus={"EffectiveCPUs": a, "CPUAffinity": b})
+        self.assertEqual(count(c["cpu"]["rx"]), len(allowed))
+        self.assertIn("No CPU is in every list", self.output)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_unusable_cpu_list_is_ignored_with_a_warning(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus={"EffectiveCPUs": "0-x", "CPUAffinity": str(allowed[0])})
+        self.assertEqual(count(c["cpu"]["rx"]), 1)
+        self.assertIn("not a usable CPU list", self.output)
 
     def test_cap_below_auto(self):
         self.assertEqual(count(self.generate(1)["cpu"]["rx"]), 1)
@@ -293,7 +313,7 @@ thread_profile_check() { printf '%s=%s\\n' "$1" "$(tr -d '\\n ' <"$THREAD_PROFIL
 RIGFORGE="$PROFILE_ROOT/rigforge-stub"
 THREAD_PROFILE_SAVED="$PROFILE_ROOT/saved"
 THREAD_PROFILE_OVERRIDES="$PROFILE_ROOT/tune-overrides.json"
-thread_profile_restricted_service xmrig "$PROFILE_ROOT/system"
+thread_profile_restricted_service xmrig "$PROFILE_ROOT/system" 8
 """
             result = subprocess.run(["bash", "-c", command], env=env, capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -302,6 +322,23 @@ thread_profile_restricted_service xmrig "$PROFILE_ROOT/system"
                 lines,
                 ["restricted service auto-selection={}", "cap above auto-selection (restricted service)={}"],
             )
+
+    def test_restricted_rows_skip_when_auto_selection_is_not_above_the_restricted_set(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = dict(os.environ, PROFILE_ROOT=d, PROFILE_HELPER=str(ROOT / "tests/e2e-thread-profile.sh"))
+            command = """
+source "$PROFILE_HELPER"
+nproc() { echo 8; }
+systemctl() { echo "systemctl $*" >>"$PROFILE_ROOT/calls"; }
+skip() { echo "skip: $*"; }
+die() { echo "die: $*" >&2; exit 9; }
+thread_profile_restricted_service xmrig "$PROFILE_ROOT/system" 4
+"""
+            result = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("skip: restricted service cap: auto-selection (4)", result.stdout)
+            self.assertFalse((Path(d) / "calls").exists())
+            self.assertFalse((Path(d) / "system").exists())
 
     def test_restriction_restore_retries_after_failed_reload(self):
         with tempfile.TemporaryDirectory() as d:

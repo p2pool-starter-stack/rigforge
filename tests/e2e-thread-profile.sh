@@ -64,7 +64,7 @@ thread_profile_check() {
 }
 
 thread_profile_restricted_service() {
-    local unit="$1" systemd_dir="$2" total n dropin restricted effective
+    local unit="$1" systemd_dir="$2" auto="$3" total n dropin restricted effective
     total=$(nproc 2>/dev/null) || {
         skip "restricted service cap: nproc is unavailable on this host"
         return 0
@@ -72,6 +72,10 @@ thread_profile_restricted_service() {
     n=$((total / 2))
     if [ "$n" -lt 2 ]; then
         skip "restricted service cap: host has $total CPU(s), restricting needs at least 4"
+        return 0
+    fi
+    if [ "$auto" -le "$n" ]; then
+        skip "restricted service cap: auto-selection ($auto) is not above the restricted set ($n)"
         return 0
     fi
     dropin="$systemd_dir/${unit}.service.d/e2e-thread-profile.conf"
@@ -144,5 +148,5 @@ phase_thread_profile() {
     chmod 600 "$THREAD_PROFILE_OVERRIDES"
     set_cfg ".threads = $high"
     thread_profile_check "tuned count below auto-selection" 1
-    thread_profile_restricted_service "$unit" "$systemd_dir"
+    thread_profile_restricted_service "$unit" "$systemd_dir" "$auto"
 }

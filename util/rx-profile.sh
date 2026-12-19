@@ -40,7 +40,7 @@ _rx_expand_cpus() {
 }
 
 _rx_service_cpus() {
-    local prop v cpu cur keep have=""
+    local prop v cpu cur keep have="" seen=0
     command -v systemctl >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1 || return 0
     for prop in EffectiveCPUs AllowedCPUs CPUAffinity; do
         v=$(systemctl show "${SERVICE_NAME:-xmrig}.service" -p "$prop" --value 2>/dev/null) || continue
@@ -50,11 +50,12 @@ _rx_service_cpus() {
         v=${v%,}
         [ -n "$v" ] || continue
         if ! [[ $v =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || ! taskset -c "$v" true 2>/dev/null; then
-            warn "Ignoring $prop='$v' reported for ${SERVICE_NAME:-xmrig}.service: not a usable CPU list; the thread probe stays unpinned."
+            warn "Ignoring $prop='$v' reported for ${SERVICE_NAME:-xmrig}.service: not a usable CPU list, so it is not used to pin the thread probe."
             continue
         fi
         cur=$(_rx_expand_cpus "$v")
-        if [ -z "$have" ]; then
+        seen=$((seen + 1))
+        if [ "$seen" -eq 1 ]; then
             have=$cur
             continue
         fi
@@ -65,7 +66,11 @@ _rx_service_cpus() {
         have=$keep
     done
     have=${have#,}
-    printf '%s' "${have%,}"
+    have=${have%,}
+    if [ -z "$have" ] && [ "$seen" -gt 1 ]; then
+        warn "No CPU is in every list systemd reports for ${SERVICE_NAME:-xmrig}.service; the thread probe stays unpinned."
+    fi
+    printf '%s' "$have"
 }
 
 _rx_probe_auto() {
