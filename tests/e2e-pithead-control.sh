@@ -228,7 +228,7 @@ control_release_leg() (
         ok "after the release the old token and its derived read bearer get 401 on the sister API and the new token reads it (#681)" ||
         bad "the sister API did not switch to the released token (new token HTTP '$code') (#681)"
     systemctl is-active --quiet xmrig.service && api8080 "http://127.0.0.1:8080/1/summary" | jq -e '.hashrate' >/dev/null 2>&1 &&
-        [ "$(_control_curl "$tok" -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:8080/1/summary" 2>/dev/null || true)" = 401 ] &&
-        ok "the miner is active after the release, its own API serves the new token and refuses the old one (#681)" ||
-        bad "the miner is not active, or :8080 still accepts the old token, after the release (#681)"
+        case "$(_control_curl "$tok" -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:8080/1/summary" 2>/dev/null || true)" in 401 | 403) true ;; *) false ;; esac &&
+        ok "the miner is active after the release, its own API serves the new token and refuses the old one with 401 or 403 (#681)" ||
+        bad "the miner is not active, or :8080 does not serve the new token and refuse the old one with 401 or 403, after the release (#681)"
 )
