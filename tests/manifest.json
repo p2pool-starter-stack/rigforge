@@ -230,6 +230,18 @@
       "needs": []
     },
     {
+      "name": "host-egress-audit",
+      "file": "tests/test-host-egress-audit.sh",
+      "phases": [],
+      "timeout_seconds": 60,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "homebrew-formula",
       "file": "tests/test-homebrew-formula.sh",
       "phases": [],
