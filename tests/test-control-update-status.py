@@ -23,7 +23,7 @@ for i in range(PER):
     assert wait("a", "T1", now=100.0 + i / 100) == 0
 assert wait("a", "T1", now=101.0) > 0
 assert wait("b", "T1", now=101.0) == 0
-assert wait("a", "T2", now=101.0) > 0
+assert wait("a", "T2", now=101.0) == 0
 assert wait("a", "T1", now=100.0 + WINDOW + 0.5) == 0
 reset()
 for i in range(PER):
@@ -77,7 +77,7 @@ assert out["update_check"]["rigforge"] == {"running": "1.20.0", "available": Non
 assert out["update_check"]["kind"] == "appliance" and out["update_check"]["listing_seen_at"] == "2026-12-18T09:59:00Z"
 assert isinstance(out["age_seconds"], int) and out["age_seconds"] >= 0
 for bad in ("could not reach mirror.corp.internal", "dial 10.0.4.7 failed", "dial host:443 failed", "TOK-SECRET leaked", "t\u200bok", "a" * 241,
-            "bearer " + "ab" * 32, "see /etc/x", "C:\\x", "line\nbreak", "../x"):
+            "bearer " + "ab" * 32, "dial fe80::1 failed", "dial 2001:db8::1 failed", "ab12:cd34:ef56:1:2:3:4:5", "dial ::1", "see /etc/x", "C:\\x", "line\nbreak", "../x"):
     assert view({"reason": bad, "update_check": {"note": bad, "rigforge": {"note": bad}}}, secrets=("tok-secret",)) == {
         "status": None, "change_id": None, "applied_at": None, "reason": None,
         "update_check": {"kind": None, "listing_seen_at": None, "os": None,
@@ -193,6 +193,8 @@ with tempfile.TemporaryDirectory() as d:
         codes = [call(base, "/update/status", MASTER)[0] for _ in range(PER + 5)]
         assert codes == [200] * (PER - 1) + [429] * 6, codes
         code, body = call(base, "/update/status", "tok-g")
+        assert code == 200
+        code, body = call(base, "/update/status", MASTER)
         assert code == 429 and "retry in" in json.loads(body)["error"]
         assert call(base, "/update/status", "tok-p")[0] == 403
         assert call(base, "/update/status", "wrong")[0] == 401

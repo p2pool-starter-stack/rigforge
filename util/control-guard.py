@@ -44,7 +44,8 @@ def record_failure(source, now=None):
 
 def request_wait(source, token="", now=None):
     now = time.monotonic() if now is None else now
-    keys = ("s:" + source, "t:" + hashlib.sha256(token.encode()).hexdigest()[:16])
+    tid = hashlib.sha256(token.encode()).hexdigest()[:16]
+    keys = ("s:%s:%s" % (tid, source), "t:" + tid)
     for k in list(_REQS):
         _REQS[k] = [t for t in _REQS[k] if t > now - REQUEST_WINDOW]
         if not _REQS[k]:
@@ -201,7 +202,7 @@ _VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,3}")
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _HEX16 = re.compile(r"[0-9a-f]{16}")
 _PLAIN = re.compile(r"[A-Za-z0-9 ,;:()'.-]{1,240}")
-_NAMED = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+|[A-Za-z0-9-]+:[0-9]+|[0-9a-fA-F]{24,}")
+_NAMED = re.compile(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+|[A-Za-z0-9-]+:[0-9]+|[0-9a-fA-F]{24,}|(?<![A-Za-z0-9])[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,}")
 _DOTTED_NUMBER = re.compile(r"v?[0-9]+(\.[0-9]+){1,2}")
 
 

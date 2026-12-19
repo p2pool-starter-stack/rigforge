@@ -835,7 +835,7 @@ How a change flows:
 
    **Update request limit and status (#955).** Every request that carries the update scope is
    rate limited in the receiver's memory, in addition to the failed-authentication limit above:
-   20 requests per source address, and 40 per token across all source addresses, each counted
+   20 requests per source address for each token, and 40 per token across all source addresses, each counted
    over a sliding 60 seconds. The per-token cap is what stops a spread of source addresses from
    getting around the per-source one, and it keeps one granted named token from using up the
    master token's allowance. A request over either limit gets `429` with the seconds to wait in
@@ -844,7 +844,7 @@ How a change flows:
    is the failed-authentication limit's business, an ungranted token gets `403`, and a request
    refused with `409` costs nothing. The checks run in that order: `401`, `403`, `409`, `429`.
    The counters are not persisted: they start empty whenever the receiver starts, including after
-   a reboot, and hold at most 40 timestamps per token plus 20 per recent source.
+   a reboot, and hold at most 60 timestamps per configured token.
    `GET :8082/update/status` answers with the last update-check record the rig wrote to the
    receiver's state directory (`update-check-status.json`). Because the record is a file, it is
    served after a reboot or a receiver restart. It answers `503` with
@@ -857,7 +857,7 @@ How a change flows:
    and a `note`). A value that is not in the expected shape, or a date that does not exist, is
    replaced by `null`. The two free-text fields, `reason` and `note`, pass only when they are at
    most 240 characters of ASCII letters, digits, spaces and basic punctuation, contain no
-   dotted name other than a version number (so no host name or address), no `host:port`, no
+   dotted name other than a version number and no colon-separated address (so no host name or address), no `host:port`, no
    hexadecimal string of 24 or more characters (so no token or derived bearer), and no
    configured token in any letter case; otherwise they are `null`. The root oneshot writes fixed
    sentences there, so the filter is a backstop: it cannot tell a single-word host name from an
