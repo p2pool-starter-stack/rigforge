@@ -1642,6 +1642,7 @@
       "tests/test-suite-parallel.sh",
       "tests/test-suite-profile.sh",
       "tests/test-thread-placement.sh",
+      "tests/test-thread-profile-e2e.py",
       "tests/test-thread-profile.py",
       "tests/test-token-error-text.sh",
       "tests/test-tool-pin-watch.sh",
