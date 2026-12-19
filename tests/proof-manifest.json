@@ -1607,6 +1607,7 @@
       "tests/test-impl-dispatch.sh",
       "tests/test-jq-config-input.sh",
       "tests/test-l3-units.sh",
+      "tests/test-log-redact.sh",
       "tests/test-osv-file-issue.sh",
       "tests/test-package-mode.sh",
       "tests/test-package-upgrade.sh",
