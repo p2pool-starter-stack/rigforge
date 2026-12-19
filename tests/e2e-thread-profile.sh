@@ -63,8 +63,26 @@ thread_profile_check() {
     fi
 }
 
+thread_profile_affinity_check() {
+    local label="$1" lo="$2" hi="$3" token data out
+    token=$(jq -r '.ACCESS_TOKEN // empty' "$CFG") || return 1
+    data=$(_control_curl "$token" -fsS --max-time 5 http://127.0.0.1:8080/2/backends 2>/dev/null) || {
+        bad "$label: cannot read the running thread affinities"
+        return 1
+    }
+    out=$(printf '%s' "$data" | jq -r --argjson lo "$lo" --argjson hi "$hi" '[.[] | select(.type == "cpu" and .algo == "rx/0") | .threads[] | .affinity | select(type == "number" and . >= 0 and (. < $lo or . > $hi))] | map(tostring) | join(",")') || {
+        bad "$label: cannot parse the running thread affinities"
+        return 1
+    }
+    if [ -z "$out" ]; then
+        ok "$label: every pinned thread is inside CPUs $lo-$hi"
+    else
+        bad "$label: threads are pinned outside CPUs $lo-$hi: $out"
+    fi
+}
+
 thread_profile_restricted_service() {
-    local unit="$1" systemd_dir="$2" auto="$3" total n dropin restricted effective
+    local unit="$1" systemd_dir="$2" auto="$3" total n lo hi dropin restricted effective
     total=$(nproc 2>/dev/null) || {
         skip "restricted service cap: nproc is unavailable on this host"
         return 0
@@ -78,11 +96,13 @@ thread_profile_restricted_service() {
         skip "restricted service cap: auto-selection ($auto) is not above the restricted set ($n)"
         return 0
     fi
+    hi=$((total - 1))
+    lo=$((total - n))
     dropin="$systemd_dir/${unit}.service.d/e2e-thread-profile.conf"
     [ ! -e "$dropin" ] || die "thread-profile refuses an existing $dropin"
     mkdir -p "${dropin%/*}" || die "cannot create ${dropin%/*}"
     THREAD_PROFILE_DROPIN="$dropin"
-    printf '[Service]\nAllowedCPUs=0-%d\n' "$((n - 1))" >"$dropin" || die "cannot write $dropin"
+    printf '[Service]\nAllowedCPUs=%d-%d\n' "$lo" "$hi" >"$dropin" || die "cannot write $dropin"
     systemctl daemon-reload || die "systemd daemon-reload failed"
     cp "$THREAD_PROFILE_SAVED/base.json" "$THREAD_PROFILE_OVERRIDES" || die "cannot reset tuning overrides"
     chmod 600 "$THREAD_PROFILE_OVERRIDES"
@@ -96,8 +116,10 @@ thread_profile_restricted_service() {
         return 0
     fi
     thread_profile_check "restricted service auto-selection" "$n"
+    thread_profile_affinity_check "restricted service auto-selection" "$lo" "$hi"
     set_cfg ".threads = $((n + 2))"
     thread_profile_check "cap above auto-selection (restricted service)" "$n"
+    thread_profile_affinity_check "cap above auto-selection (restricted service)" "$lo" "$hi"
     thread_profile_restrict_off
 }
 

@@ -109,6 +109,7 @@ set_cfg() { :; }
 die() { echo "die: $*" >&2; exit 9; }
 skip() { echo "skip: $*" >&2; }
 thread_profile_check() { printf '%s=%s\\n' "$1" "$(tr -d '\\n ' <"$THREAD_PROFILE_OVERRIDES")" >>"$PROFILE_ROOT/seen"; }
+thread_profile_affinity_check() { printf 'affinity %s %s-%s\\n' "$1" "$2" "$3" >>"$PROFILE_ROOT/seen"; }
 RIGFORGE="$PROFILE_ROOT/rigforge-stub"
 THREAD_PROFILE_SAVED="$PROFILE_ROOT/saved"
 THREAD_PROFILE_OVERRIDES="$PROFILE_ROOT/tune-overrides.json"
@@ -119,7 +120,12 @@ thread_profile_restricted_service xmrig "$PROFILE_ROOT/system" 8
             lines = seen.read_text().splitlines()
             self.assertEqual(
                 lines,
-                ["restricted service auto-selection={}", "cap above auto-selection (restricted service)={}"],
+                [
+                    "restricted service auto-selection={}",
+                    "affinity restricted service auto-selection 4-7",
+                    "cap above auto-selection (restricted service)={}",
+                    "affinity cap above auto-selection (restricted service) 4-7",
+                ],
             )
 
     def test_restricted_rows_skip_when_auto_selection_is_not_above_the_restricted_set(self):

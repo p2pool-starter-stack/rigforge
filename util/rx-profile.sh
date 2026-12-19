@@ -110,7 +110,11 @@ _rx_probe_auto() {
     [ -n "$arr" ] || return 1
     if [ -n "$cpus" ]; then
         commas=${cpus//[^,]/}
-        arr=$(jq -c --argjson n "$((${#commas} + 1))" '.[:$n]' <<<"$arr") || return 1
+        arr=$(jq -c --argjson n "$((${#commas} + 1))" --argjson set "[$cpus]" '
+            def aff: if type == "array" then (.[1] // -1) else . end;
+            def unpin: if type == "array" then [.[0], -1] else -1 end;
+            (map(select(aff as $a | $set | index($a) != null))) as $in
+            | ($in + (map(select(aff as $a | $set | index($a) == null) | unpin))) | .[:$n]' <<<"$arr") || return 1
     fi
     printf '%s' "$arr"
 }

@@ -37,7 +37,7 @@ import json, os, sys
 from pathlib import Path
 p = Path(sys.argv[sys.argv.index("--config") + 1])
 c = json.loads(p.read_text())
-c["cpu"]["rx"] = list(range(len(os.sched_getaffinity(0))))
+c["cpu"]["rx"] = sorted(os.sched_getaffinity(0))
 p.write_text(json.dumps(c))
 """
 
@@ -172,6 +172,67 @@ _tune_config "$PWD/candidate.json" 1 false $PROFILE_CT false 2 false false false
             self.skipTest("needs at least two CPUs")
         c = self.generate(10, service_cpus=",".join(map(str, allowed[:2])))
         self.assertEqual(count(c["cpu"]["rx"]), 2)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_rendered_affinities_stay_inside_a_service_set_not_starting_at_zero(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        upper = allowed[len(allowed) // 2:]
+        script = FAKE.split("\n", 1)[0] + """
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[sys.argv.index("--config") + 1])
+c = json.loads(p.read_text())
+c["cpu"]["rx"] = %r
+p.write_text(json.dumps(c))
+""" % allowed
+        for cap in (len(upper), len(allowed) + 2):
+            c = self.generate(cap, script=script, service_cpus=",".join(map(str, upper)))
+            rx = c["cpu"]["rx"]
+            self.assertEqual(count(rx), len(upper))
+            self.assertIsInstance(rx, list)
+            self.assertTrue(all(a in upper for a in rx), rx)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_partial_overlap_keeps_the_count_and_unpins_outside_entries(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        upper = allowed[len(allowed) // 2:]
+        outside = [a for a in allowed if a not in upper]
+        probe = outside[:1] + upper[:1] + [[1, outside[-1]], [1, upper[-1]]]
+        script = FAKE.split("\n", 1)[0] + """
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[sys.argv.index("--config") + 1])
+c = json.loads(p.read_text())
+c["cpu"]["rx"] = %r
+p.write_text(json.dumps(c))
+""" % probe
+        c = self.generate(len(allowed) + 2, script=script, service_cpus=",".join(map(str, upper)))
+        rx = c["cpu"]["rx"]
+        self.assertEqual(len(rx), min(len(upper), 4))
+        self.assertEqual(rx[:2], [upper[0], [1, upper[-1]]])
+        for e in rx:
+            a = e[1] if isinstance(e, list) else e
+            self.assertTrue(a == -1 or a in upper, rx)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_probe_entries_outside_the_service_set_are_unpinned(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 2:
+            self.skipTest("needs at least two CPUs")
+        script = FAKE.split("\n", 1)[0] + """
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[sys.argv.index("--config") + 1])
+c = json.loads(p.read_text())
+c["cpu"]["rx"] = %r
+p.write_text(json.dumps(c))
+""" % [max(allowed) + 100, max(allowed) + 101, max(allowed) + 102]
+        c = self.generate(len(allowed) + 2, script=script, service_cpus=str(allowed[-1]))
+        self.assertEqual(c["cpu"]["rx"], [-1])
 
     def test_cap_below_auto(self):
         self.assertEqual(count(self.generate(1)["cpu"]["rx"]), 1)

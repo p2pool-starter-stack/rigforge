@@ -2,7 +2,7 @@
 # kind: section = a run.sh '== ... ==' header; sourced = a suite sourced into run.sh; chained = a suite run as a subprocess by run.sh; make = a suite run by 'make test-suite' after run.sh.
 # stream passes: tick lines run.sh printed for the unit in one run (sections and sourced suites partition them; a sourced suite keeps the ticks of its own assertions only). standalone passes: a chained or make suite's own count when run alone; '-' = it needs run.sh's fixtures or failed on the generating host. See docs/dev/suite-profile.md.
 section	(preamble)	run.sh	(preamble)	58	-
-chained	tests/test-thread-profile.py	run.sh	(preamble)	-	23
+chained	tests/test-thread-profile.py	run.sh	(preamble)	-	26
 chained	tests/test-thread-profile-e2e.py	run.sh	(preamble)	-	8
 chained	tests/test-suite-liveness.sh	run.sh	(preamble)	-	12
 chained	tests/test-xmrig-overlay.sh	run.sh	(preamble)	-	81
