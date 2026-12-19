@@ -2434,7 +2434,7 @@ assert_eq "apply with api disabled removes the refresh timer (#99)" "$([ -f "$AR
 # install_control's disabled branch only tears down units that already exist (confirmed by reading
 # install_control, rigforge.sh:1194-1220 — same idempotent shape as install_api's disabled branch).
 echo "== black-box: apply reconciles the writable control path to config (#236) =="
-cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ARC/systemd/"
+cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ROOT/systemd/rigforge-control-update-check.service.template" "$ROOT/systemd/rigforge-control-update-check.path.template" "$ARC/systemd/"
 arc_control() { # <enabled|disabled>
     (
         source "$SCRIPT"
@@ -3272,7 +3272,7 @@ assert_rc "unknown setup arg errors (#146)" "${setup_arg_rc:-0}" "1"
 # -v/-h flag spellings are deliberately excluded by the ^[a-z]+$ filter.
 echo "== black-box: completion script + verb-list drift guard (#145) =="
 comp_out="$(bash "$SCRIPT" completion bash)"
-dispatch_verbs="$(sed -n '/_RIGFORGE_SOURCED" = "0" \]; then/,/^fi$/p' "$SCRIPT" | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n' | grep -E '^[a-z][a-z-]*$' | grep -vE '^(api-refresh|msr-apply|control-apply|control-upgrade|control-restart|package-upgrade|shared-host-check|shared-host-run)$' | sort -u | tr '\n' ' ')"
+dispatch_verbs="$(sed -n '/_RIGFORGE_SOURCED" = "0" \]; then/,/^fi$/p' "$SCRIPT" | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n' | grep -E '^[a-z][a-z-]*$' | grep -vE '^(api-refresh|msr-apply|control-apply|control-upgrade|control-restart|control-update-check|package-upgrade|shared-host-check|shared-host-run)$' | sort -u | tr '\n' ' ')"
 completed_verbs="$(printf '%s\n' "$comp_out" | sed -n 's/^_rigforge_verbs="\(.*\)"$/\1/p' | tr ' ' '\n' | sort | tr '\n' ' ')"
 assert_eq "completion verbs match the dispatch case exactly (#145)" "$completed_verbs" "$dispatch_verbs"
 pkg_idle="$(RIGFORGE_PKG_STATE="$SANDBOX" bash "$SCRIPT" package-upgrade 2>&1)"
@@ -7560,7 +7560,7 @@ assert_absent "control_upgrade is a known key (no unknown-key warning) (#308)" "
 echo "== black-box: install_control units enable/disable (#236) =="
 CPS="$(mktemp -d "$SANDBOX/cps.XXXXXX")"
 mkdir -p "$CPS/systemd"
-cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-upgrade.service.template" "$ROOT/systemd/rigforge-control-upgrade.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$CPS/systemd/"
+cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-upgrade.service.template" "$ROOT/systemd/rigforge-control-upgrade.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ROOT/systemd/rigforge-control-update-check.service.template" "$ROOT/systemd/rigforge-control-update-check.path.template" "$CPS/systemd/"
 cp -R "$ROOT/util" "$CPS/" 2>/dev/null || true
 run_control_install() { # <disabled|enabled> [port]
     (
@@ -8862,7 +8862,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 else
     python3 -m py_compile "$ROOT/util/control-server.py" && ok "control-server.py compiles" || bad "control-server.py does not compile" ""
     python3 "$ROOT/tests/test-control-spool-cap.py" "$ROOT/util/control-server.py" && python3 -I "$ROOT/tests/test-control-input.py" "$ROOT/util/control-server.py" && ok "control spool stays capped under concurrent staging (#478) and the receiver refuses non-ASCII digits, NaN, Infinity and deep nesting (#821)" || bad "control spool cap (#478) or receiver input validation (#821) failed" ""
-    python3 "$ROOT/tests/test-control-restart.py" "$ROOT/util/control-server.py" && ok "control restart verb: scope, single-flight, rate limit and unchanged apply (#874)" || bad "control restart verb failed (#874)" ""
+    python3 "$ROOT/tests/test-control-restart.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update-check.py" "$ROOT/util/control-server.py" && ok "control restart (#874) and update-check (#700) verbs: scope, refusals, single-flight, rate limit and unchanged apply" || bad "control restart (#874) or update-check (#700) verb failed" ""
     python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && ok "control update scope, failed-auth rate limit and single-flight guard (#699)" || bad "control update groundwork failed (#699)" ""
     CSRV="$(mktemp -d "$SANDBOX/csrv.XXXXXX")"
     mkdir -p "$CSRV/state"

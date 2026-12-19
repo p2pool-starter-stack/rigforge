@@ -42,6 +42,16 @@ pub const UNITS: [(&str, &[&str]); 15] = [
             "SYSTEMD_DIR",
         ],
     ),
+    ("rigforge-control-update-check.path.template", &[]),
+    (
+        "rigforge-control-update-check.service.template",
+        &[
+            "RIGFORGE_OPERATOR",
+            "RIGFORGE_APPLIANCE",
+            "SCRIPT_DIR",
+            "SYSTEMD_DIR",
+        ],
+    ),
     ("rigforge-control-upgrade.path.template", &[]),
     (
         "rigforge-control-upgrade.service.template",

@@ -2,7 +2,7 @@
 set -e
 
 ROOT=${RIGFORGE_PKG_ROOT:-}
-UNITS="xmrig.service rigforge-upgrade.service rigforge-autotune.timer rigforge-autotune.service rigforge-watchdog.timer rigforge-watchdog.service rigforge-api.service rigforge-api-refresh.timer rigforge-api-refresh.service rigforge-control.service rigforge-control-apply.path rigforge-control-apply.service rigforge-control-upgrade.path rigforge-control-upgrade.service rigforge-control-restart.path rigforge-control-restart.service"
+UNITS="xmrig.service rigforge-upgrade.service rigforge-autotune.timer rigforge-autotune.service rigforge-watchdog.timer rigforge-watchdog.service rigforge-api.service rigforge-api-refresh.timer rigforge-api-refresh.service rigforge-control.service rigforge-control-apply.path rigforge-control-apply.service rigforge-control-upgrade.path rigforge-control-upgrade.service rigforge-control-restart.path rigforge-control-restart.service rigforge-control-update-check.path rigforge-control-update-check.service"
 
 case "$1" in
 purge)
