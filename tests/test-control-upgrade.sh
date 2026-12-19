@@ -96,7 +96,7 @@ sl="$(
     cat "$dsl/state/status.json" 2>/dev/null
 )"
 assert_contains "staged symlink refused (D8 spool handoff)" "$sl" "symlink"
-assert_eq "superseded upgrade gets a terminal superseded record naming its replacement (#817)" "$(cu_run '{"version":"v9.9.9"}' "1.0.0" ok '{"version":"v9.9.8"}')" "applied|superseded|superseded by abc123def4567890"
+assert_eq "superseded upgrade gets a terminal superseded record naming its replacement" "$(cu_run '{"version":"v9.9.9"}' "1.0.0" ok '{"version":"v9.9.8"}')" "applied|superseded|superseded by abc123def4567890"
 echo "== unit: _control_upgrade_throttle_ok (#308) =="
 if ! command -v flock >/dev/null; then
     mkdir -p "$SANDBOX/flock-stub"
