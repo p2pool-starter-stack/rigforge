@@ -303,7 +303,7 @@ and [ADR 0001](adr/0001-writable-worker-config-control-path.md).
 recent* change's outcome, which a concurrent change (another dashboard edit, a local `apply`, an
 autotune restart) can step on between your `POST` and your poll. To avoid that race, poll
 `GET :8082/status?change_id=<the 16-hex id from the 202>` — it returns *that* change's recorded
-outcome (for a config change: `applied`/`rejected`/`rolled_back`/`failed` +
+outcome (for a config change: `applied`/`rejected`/`rolled_back`/`failed`/`superseded` +
 `reason`/`backup`/`changed_keys`/`warnings`), or `404` if it isn't among the last ~20 recorded. Same
 bearer auth as `/status`. The same endpoint serves remote-*upgrade* change ids with a richer
 vocabulary (non-terminal `started`, terminal `noop`/`throttled` alongside the above — #320); see
@@ -313,8 +313,8 @@ Between your `POST` and a terminal outcome, `?change_id` reads `status: "pending
 `accepted_at` stamp — recorded the instant `/apply` accepted the change, not once the (possibly
 tens-of-seconds) apply pipeline gets around to it — so a poll during that window resolves to
 `pending` instead of the same `404` an id that was never issued gets (#344). A change superseded by a
-newer one before ever being picked up stays `pending` forever rather than being guessed into a fake
-outcome; a claimed run that dies mid-apply instead records a terminal `failed` naming the loss (#509)
+newer one before ever being picked up is recorded as terminal `superseded`, with a `reason` naming the
+change that replaced it (#817); a claimed run that dies mid-apply instead records a terminal `failed` naming the loss (#509)
 — an EXIT floor armed the moment the oneshot claims the change, since nothing else will re-drive it.
 A remote upgrade that dies mid-fetch or mid-build gets the same floor instead of stopping at `started`
 (#535).

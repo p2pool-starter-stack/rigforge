@@ -8695,6 +8695,19 @@ printf '%s' '{"DONATION":8}' >"$CA/state/spool/pending-new.json"
 CA_APPLY_OK=1 ca_exec
 assert_eq "apply: newest staged change wins (donation 8)" "$(jq -r .DONATION "$CA/config.json")" "8"
 assert_eq "apply: superseded staged changes all drained" "$(ls "$CA"/state/spool/pending-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
+rm -rf "$CA"
+mkdir -p "$CA/state/spool" "$CA/state/pending"
+printf '%s\n' "$CFG_236" >"$CA/config.json"
+printf '%s' '{"max_temp_c":80}' >"$CA/state/spool/pending-1111111111111111.json"
+printf '%s' '{"status":"pending","change_id":"1111111111111111","accepted_at":"2020-01-01T00:00:00Z"}' >"$CA/state/pending/1111111111111111.json"
+sleep 1
+printf '%s' '{"DONATION":8}' >"$CA/state/spool/pending-2222222222222222.json"
+CA_APPLY_OK=1 ca_exec
+assert_eq "superseded change gets a terminal changes/<id>.json (#817)" "$(jq -r .status "$CA/state/changes/1111111111111111.json" 2>/dev/null)" "superseded"
+assert_contains "superseded record names the change that replaced it (#817)" "$(jq -r .reason "$CA/state/changes/1111111111111111.json" 2>/dev/null)" "superseded by 2222222222222222"
+assert_eq "superseded record carries the dropped change's keys (#817)" "$(jq -r '.changed_keys | join(",")' "$CA/state/changes/1111111111111111.json" 2>/dev/null)" "max_temp_c"
+assert_eq "superseded change's pending marker is cleared (#817)" "$([ -f "$CA/state/pending/1111111111111111.json" ] && echo y || echo n)" "n"
+assert_eq "superseded change's spool entry is drained (#817)" "$(ls "$CA"/state/spool/pending-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
 # #344: a terminal write clears the receiver's own pending/<cid>.json (stage_pending() in
 # control-server.py) now that the real outcome has landed. Needs a genuine 16-hex cid — every ca_run
 # case above uses "abc123", too short to ever hit the change_id index's hex-16 guard at all.
