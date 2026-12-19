@@ -252,6 +252,39 @@ thread_profile_restore
             self.assertFalse(dropin.exists())
             self.assertFalse(unit_dir.exists())
 
+    def test_restricted_rows_run_without_tuned_override(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            saved = root / "saved"
+            saved.mkdir()
+            (saved / "base.json").write_text("{}\n")
+            overrides = root / "tune-overrides.json"
+            overrides.write_text('{"cpu":{"rx":{"threads":1}}}\n')
+            seen = root / "seen"
+            (root / "rigforge-stub").write_text("#!/bin/sh\nexit 0\n")
+            (root / "rigforge-stub").chmod(0o700)
+            env = dict(os.environ, PROFILE_ROOT=d, PROFILE_HELPER=str(ROOT / "tests/e2e-thread-profile.sh"))
+            command = """
+source "$PROFILE_HELPER"
+nproc() { echo 8; }
+systemctl() { case "$1" in show) echo 0-3 ;; esac; return 0; }
+set_cfg() { :; }
+die() { echo "die: $*" >&2; exit 9; }
+skip() { echo "skip: $*" >&2; }
+thread_profile_check() { printf '%s=%s\\n' "$1" "$(tr -d '\\n ' <"$THREAD_PROFILE_OVERRIDES")" >>"$PROFILE_ROOT/seen"; }
+RIGFORGE="$PROFILE_ROOT/rigforge-stub"
+THREAD_PROFILE_SAVED="$PROFILE_ROOT/saved"
+THREAD_PROFILE_OVERRIDES="$PROFILE_ROOT/tune-overrides.json"
+thread_profile_restricted_service xmrig "$PROFILE_ROOT/system"
+"""
+            result = subprocess.run(["bash", "-c", command], env=env, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            lines = seen.read_text().splitlines()
+            self.assertEqual(
+                lines,
+                ["restricted service auto-selection={}", "cap above auto-selection (restricted service)={}"],
+            )
+
     def test_restriction_restore_fails_when_daemon_reload_fails(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
