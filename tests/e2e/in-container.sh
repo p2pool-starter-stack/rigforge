@@ -136,7 +136,7 @@ chmod +x "$STUBS"/*
 export PATH="$STUBS:$PATH"
 # Pin the XMRig version/commit to known test values so the build's commit verification (#18) passes
 # without a real clone; the git stub echoes XMRIG_COMMIT for `rev-parse`.
-export XMRIG_VERSION="vTEST" XMRIG_COMMIT="testcommit0000000000000000000000000000"
+export RIGFORGE_TEST_OVERRIDES=1 XMRIG_VERSION="vTEST" XMRIG_COMMIT="testcommit0000000000000000000000000000"
 
 # 5. Seed config.json (writable HOME_DIR; DONATION 7). Use an explicit (dotted) host so this doesn't
 #    depend on the .local/mDNS appending that PR #15 removes.
@@ -171,7 +171,7 @@ X
     limits_before="$(cat /etc/security/limits.conf)"
 
     echo "== appliance run (the real /etc must stay untouched) =="
-    aout="$(CALL_LOG="$WORK/appliance-calls.log" ./rigforge.sh </dev/null 2>&1)"
+    aout="$(CALL_LOG="$WORK/appliance-calls.log" ./rigforge.sh setup --no-root-guard </dev/null 2>&1)"
     arc=$?
     assert_rc "appliance run exits 0" "$arc" "0"
     [ "$arc" = 0 ] || printf '%s\n' "$aout" | tail -20
@@ -206,7 +206,7 @@ X
     assert_eq "appliance: 1G mountpoint dir created for real" "$([ -d /dev/hugepages1G ] && echo y || echo n)" "y"
 
     echo "== appliance second run (the every-boot path accretes no /etc state) =="
-    aout2="$(CALL_LOG="$WORK/appliance-calls2.log" ./rigforge.sh </dev/null 2>&1)"
+    aout2="$(CALL_LOG="$WORK/appliance-calls2.log" ./rigforge.sh setup --no-root-guard </dev/null 2>&1)"
     arc2=$?
     assert_rc "appliance re-run exits 0" "$arc2" "0"
     [ "$arc2" = 0 ] || printf '%s\n' "$aout2" | tail -20
@@ -223,7 +223,7 @@ fi
 # HugePages count, real proposed-grub.sh for the exact GRUB before -> after diff. Run BEFORE the
 # real setup so the plan shows the fresh-box actions — and prove it changed nothing.
 echo "== setup --dry-run (before anything) =="
-dr_out="$(./rigforge.sh setup --dry-run </dev/null 2>&1)"
+dr_out="$(./rigforge.sh setup --dry-run --no-root-guard </dev/null 2>&1)"
 assert_rc "dry-run exits 0" "$?" "0"
 # dpkg is stubbed in this harness (every package reads installed), so assert the probe line, not
 # a specific missing list — the "install packages: <list>" branch is plain-shell over _missing_deps.
@@ -236,7 +236,7 @@ assert_eq "dry-run: no unit installed" "$([ -f /etc/systemd/system/xmrig.service
 assert_absent "dry-run: fstab untouched" "$(cat /etc/fstab)" "hugetlbfs"
 
 echo "== first run =="
-out1="$(./rigforge.sh </dev/null 2>&1)"
+out1="$(./rigforge.sh setup --no-root-guard </dev/null 2>&1)"
 rc1=$?
 assert_rc "first run exits 0" "$rc1" "0"
 [ "$rc1" = 0 ] || printf '%s\n' "$out1" | tail -20
@@ -258,12 +258,12 @@ assert_eq "in-script default: http.port 8080" "$(jq -r '.http.port' "$BUILD/conf
 assert_eq "deploy: sister API server unit installed" "$([ -f /etc/systemd/system/rigforge-api.service ] && echo y || echo n)" "y"
 assert_contains "deploy: server unit carries the default bind:port" "$(cat /etc/systemd/system/rigforge-api.service 2>/dev/null)" '${CREDENTIALS_DIRECTORY}/server 0.0.0.0 8081'
 assert_eq "deploy: refresh timer installed" "$([ -f /etc/systemd/system/rigforge-api-refresh.timer ] && echo y || echo n)" "y"
-# API firewall (#142): the nft file is rendered against the real /etc for the configured source.
-FW_NFT="$(find "$WORK" -name api-firewall.nft 2>/dev/null | head -1)"
-assert_eq "deploy: api-firewall.nft rendered" "$([ -n "$FW_NFT" ] && echo y || echo n)" "y"
+FW_NFT=/etc/systemd/system/rigforge-api-firewall.nft
+assert_eq "deploy: rigforge-api-firewall.nft rendered" "$([ -f "$FW_NFT" ] && echo y || echo n)" "y"
+assert_eq "deploy: no firewall rules file under the worker root" "$(find "$WORK" -name '*api-firewall.nft' 2>/dev/null | wc -l | tr -d ' ')" "0"
 assert_contains "deploy: firewall scopes to the configured source" "$(cat "$FW_NFT" 2>/dev/null)" "ip saddr 10.20.30.40 accept"
 assert_contains "deploy: firewall covers both API ports (api enabled)" "$(cat "$FW_NFT" 2>/dev/null)" "8080, 8081"
-assert_contains "deploy: xmrig unit re-applies the firewall on boot" "$(cat /etc/systemd/system/xmrig.service 2>/dev/null)" "api-firewall.nft"
+assert_contains "deploy: xmrig unit re-applies the firewall on boot" "$(cat /etc/systemd/system/xmrig.service 2>/dev/null)" "/etc/systemd/system/rigforge-api-firewall.nft"
 assert_absent "deploy: server unit fully rendered (no unexpanded vars)" "$(cat /etc/systemd/system/rigforge-api.service 2>/dev/null)" '$SCRIPT_DIR'
 assert_eq "in-script default: opencl off" "$(jq -r '.opencl' "$BUILD/config.json" 2>/dev/null)" "false"
 assert_eq "in-script default: cuda off" "$(jq -r '.cuda' "$BUILD/config.json" 2>/dev/null)" "false"
@@ -302,7 +302,7 @@ assert_contains "cli: 'rigforge' runs from PATH and resolves the repo" "$(rigfor
 cp "$BUILD/config.json" "$WORK/config-run1.json"
 
 echo "== second run (idempotency) =="
-out2="$(./rigforge.sh </dev/null 2>&1)"
+out2="$(./rigforge.sh setup --no-root-guard </dev/null 2>&1)"
 rc2=$?
 assert_rc "second run exits 0" "$rc2" "0"
 [ "$rc2" = 0 ] || printf '%s\n' "$out2" | tail -20
@@ -326,7 +326,7 @@ echo "== third run (recompile is skipped when already built) =="
 printf '#!/bin/sh\necho fake-xmrig\n' >"$BUILD/xmrig"
 chmod +x "$BUILD/xmrig"
 : >"$WORK/calls3.log"
-out3="$(CALL_LOG="$WORK/calls3.log" ./rigforge.sh </dev/null 2>&1)"
+out3="$(CALL_LOG="$WORK/calls3.log" ./rigforge.sh setup --no-root-guard </dev/null 2>&1)"
 assert_rc "third run (already built) exits 0" "$?" "0"
 assert_contains "recompile SKIPPED when already built at the pinned commit" "$out3" "recompile will be skipped"
 assert_absent "no git clone on a build-skip re-run" "$(cat "$WORK/calls3.log" 2>/dev/null)" "clone"
@@ -397,4 +397,4 @@ assert_eq "uninstall: removed the 'rigforge' command from PATH" "$([ -L /usr/loc
 ./rigforge.sh uninstall --yes </dev/null >/dev/null 2>&1
 assert_rc "uninstall is idempotent" "$?" "0"
 
-summarize
+source "$WORK/tests/e2e/split-dirs.sh"
