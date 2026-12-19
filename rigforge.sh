@@ -4300,11 +4300,11 @@ _with_control_lock() {
 }
 _control_spool_take() {
     cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$3/${1##*/}" ] || exit 4
-    newest=$(ls -t -- "$2"-*.json 2>/dev/null | head -1) || true
+    listing=$(ls -tq -- "$2"-*.json 2>/dev/null) || true
+    newest=${listing%%$'\n'*}
     [ -n "$newest" ] || exit 3
-    cid=${newest%.json}
-    cid=${cid#"$2"-}
-    _control_drain_superseded "$2" "$cid" "$4" "$5"
+    cid=${newest:${#2}+1:16}
+    _control_drain_superseded "$2" "$cid" "$4" "$5" "${listing#"$newest"}"
     staged=$(_control_claim_staged "$newest" "$cid") || { printf '%s\n' "$cid" && exit 1; }
     printf '%s\n%s' "$cid" "$staged"
 }
