@@ -35,7 +35,7 @@ _control_release_install() {
 
 control_release() {
     [ "$OS_TYPE" != "Linux" ] && error "control-release is driven by the rigforge-control-apply.path unit and is Linux-only."
-    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" spool status cid staged token tokfile backup rc=0 why=""
+    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" spool status cid staged token tokfile backup rc=0 why="" stopped=""
     spool="$state/spool"
     status="$state/status.json"
     compgen -G "$spool/release-*.json" >/dev/null || return 0
@@ -68,11 +68,12 @@ control_release() {
             _control_status "$status" failed "$cid" "" "$why; the old token is still in force" ""
             warn "control-release: $cid failed — $why."
         else
-            if ! _stop_control_receiver; then
+            _stop_control_receiver && stopped=1
+            _control_release_drop_staged "$spool"
+            if [ -z "$stopped" ]; then
                 _control_status "$status" failed "$cid" "" "config.json is re-keyed but the control receiver could not be stopped and still holds the old token; stop rigforge-control.service, then run rigforge.sh apply" ""
                 warn "control-release: $cid — the control receiver could not be stopped."
             else
-                _control_release_drop_staged "$spool"
                 if RIGFORGE_CONFIG_SOURCE=control RIGFORGE_CONFIG_CHANGE_ID="$cid" _control_do_apply; then
                     _control_status "$status" applied "$cid" "" "re-keyed: the old token and every read token derived from it are revoked; the new token is in $tokfile" ""
                 else

@@ -907,7 +907,9 @@ How a change flows:
      every `/apply`, `/upgrade` or `/restart` request already staged, and runs the normal `apply`,
      which restarts the sister API and the miner with the new token and removes the control units.
      A receiver that cannot be stopped ends the run `failed` without applying: stop
-     `rigforge-control.service` by hand, then run `rigforge.sh apply`.
+     `rigforge-control.service` by hand, then run `rigforge.sh apply`; requests staged with the old token are dropped either way.
+   The rig's own setup page and console, which belong to the appliance image and not to this
+   repository, show the new token by reading `released-token`.
    After that the old token and every read bearer derived from it get `401` on `:8081`, `:8082`
    and xmrig's `:8080`; the miner keeps mining against its configured pool. Named `ACCESS_TOKENS`
    entries are not touched and keep working on the read API, so remove a leaked named token by editing

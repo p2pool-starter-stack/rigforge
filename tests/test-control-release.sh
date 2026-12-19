@@ -61,5 +61,6 @@ crl_run none
 assert_eq "release: with nothing staged nothing is re-keyed and the normal apply still runs" "$(crl_cfg .ACCESS_TOKEN)|$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "$OLD_TOK|control_apply "
 crl_run stopfail
 assert_eq "release: a receiver that cannot be stopped is reported failed, never applied, and no apply runs" "$(crl_status .status)|$(tr '\n' ' ' <"$SANDBOX/crl-run/order")|$(crl_cfg .ACCESS_TOKEN | grep -c "^$OLD_TOK$")" "failed|stop:3 |0"
+assert_eq "release: even then the requests staged with the old token are dropped" "$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')" "0"
 crl_run fsyncfail
 assert_eq "release: a flush failure after the config is installed keeps the new token file and still revokes" "$(crl_status .status)|$([ "$(cat "$SANDBOX/crl-run/released-token")" = "$(crl_cfg .ACCESS_TOKEN)" ] && echo match || echo drift)" "applied|match"
