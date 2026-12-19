@@ -102,11 +102,8 @@ def restart_blocker(state_dir):
     if update_in_flight(state_dir):
         try:
             with open(os.path.join(state_dir, "status.json")) as f:
-                verb = json.load(f).get("verb")
-                if verb == "restart":
+                if json.load(f).get("verb") == "restart":
                     return RESTART_BUSY
-                if verb == "update-check":
-                    return UPDATE_CHECK_BUSY
         except (OSError, ValueError, AttributeError):
             pass
         return UPGRADE_BUSY
@@ -131,7 +128,7 @@ def update_in_flight(state_dir):
         path = os.path.join(state_dir, "status.json")
         with open(path) as f:
             st = json.load(f)
-        if st.get("verb") in ("restart", "update-check") and time.time() - os.stat(path).st_mtime >= RESTART_STARTED_TTL:
+        if st.get("verb") == "restart" and time.time() - os.stat(path).st_mtime >= RESTART_STARTED_TTL:
             return False
         return st.get("status") == "started"
     except (OSError, ValueError, AttributeError):

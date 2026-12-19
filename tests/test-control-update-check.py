@@ -101,14 +101,12 @@ with tempfile.TemporaryDirectory() as d:
         code, body = call("/update-check", MASTER)
         assert code == 409 and "update is already in flight" in body["error"], (code, body)
         reset()
-        json.dump({"status": "started", "verb": "update-check"}, open(os.path.join(state, "status.json"), "w"))
+        json.dump({"status": "started", "verb": "apply"}, open(os.path.join(state, "status.json"), "w"))
         assert call("/update-check", MASTER)[0] == 409
-        code, body = call("/restart", MASTER)
-        assert code == 409 and body["error"] == "an update check is already in flight", (code, body)
-        old = time.time() - 3600
-        os.utime(os.path.join(state, "status.json"), (old, old))
-        assert call("/update-check", MASTER)[0] == 202, "a stale started check must not block forever"
+        json.dump({"status": "applied"}, open(os.path.join(state, "status.json"), "w"))
+        assert call("/update-check", MASTER)[0] == 202
         reset()
+        old = time.time() - 3600
         active = os.path.join(state, "active-update-check")
         open(active, "w").write("1")
         code, body = call("/update-check", MASTER)
@@ -127,8 +125,8 @@ with tempfile.TemporaryDirectory() as d:
 
         assert call("/update-check", MASTER, "GET")[0] == 404
         assert call("/restart", MASTER)[0] == 202 and not staged("update-check-")
-        reset()
-        assert call("/update-check", MASTER)[0] == 202, "a restart's cooldown does not throttle an update check"
+        assert call("/update-check", MASTER)[0] == 202, "a staged restart neither blocks nor is blocked by an update check"
+        assert call("/restart", MASTER)[0] == 409 and call("/restart", MASTER)[1]["error"] == "a restart is already in flight"
     finally:
         proc.terminate()
         err = proc.communicate(timeout=5)[1].decode()

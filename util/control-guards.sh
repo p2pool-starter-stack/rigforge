@@ -131,11 +131,6 @@ control_restart() {
 
 _control_update_check_units() {
     local svc="$SYSTEMD_DIR/rigforge-control-update-check.service" path="$SYSTEMD_DIR/rigforge-control-update-check.path"
-    if [ "${1:-}" = remove ]; then
-        [ ! -f "$path" ] || sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-update-check.path 2>/dev/null || return 1
-        sudo rm -f "$svc" "$path"
-        return 0
-    fi
     RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" \
         envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' \
         <"$(_lib_dir)/systemd/rigforge-control-update-check.service.template" | _unit_split_env | sudo tee "$svc" >/dev/null || return 1
@@ -143,11 +138,14 @@ _control_update_check_units() {
 }
 
 _control_update_check_listing() {
-    local out="$1" run offered note
+    local out="$1" run offered note=""
     run=$(printf '%s\n' "$out" | sed -n 's/^rig-update: running v\([0-9][0-9.]*\), release channel offers v\([0-9][0-9.]*\) .*/\1/p' | head -n1)
     offered=$(printf '%s\n' "$out" | sed -n 's/^rig-update: running v\([0-9][0-9.]*\), release channel offers v\([0-9][0-9.]*\) .*/\2/p' | head -n1)
     [ -n "$run" ] && [ -n "$offered" ] || return 1
-    note=$(printf '%s\n' "$out" | sed -n 's/^rig-update: //p' | grep -v '^running v' | grep -v '^this rig already runs' | head -n1 || true)
+    case "$out" in
+    *replayed*) note="the release channel may have replayed an older listing" ;;
+    *"stale or frozen"*) note="the release channel may be stale or frozen" ;;
+    esac
     jq -n --arg r "$run" --arg o "$offered" --arg n "$note" --arg rf "${2:-}" --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{
         kind: "appliance", listing_seen_at: $when,
         os: {running: $r, available: $o, newer: (([$r, $o] | map(split(".") | map(tonumber)) | .[0] < .[1]))},
@@ -167,9 +165,8 @@ _control_update_check_run() {
         }
         out=$(timeout "${CONTROL_UPDATE_CHECK_TIMEOUT:-240}" "${RIGFORGE_PITHEAD:-pithead}" rig-update check 2>&1) || rc=$?
         if [ "$rc" -ne 0 ]; then
-            UPDATE_CHECK_FAIL=$(printf '%s\n' "$out" | sed -n 's/^rig-update: //p' | tail -n1 | cut -c1-300)
+            UPDATE_CHECK_FAIL="the image updater refused the check (exit $rc); its reason is in 'pithead rig-update check' on the rig and in the rig's journal; nothing was changed"
             [ "$rc" -ne 124 ] || UPDATE_CHECK_FAIL="the image updater did not finish within ${CONTROL_UPDATE_CHECK_TIMEOUT:-240} seconds; nothing was changed"
-            : "${UPDATE_CHECK_FAIL:=the image updater refused the check (exit $rc); nothing was changed}"
             return 1
         fi
         UPDATE_CHECK_JSON=$(_control_update_check_listing "$out" "$running") || {
@@ -193,11 +190,11 @@ _control_update_check_run() {
 
 control_update_check() {
     [ "$OS_TYPE" != "Linux" ] && error "control-update-check is driven by the rigforge-control-update-check.path unit and is Linux-only."
-    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status refused cid staged acc
+    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status cid staged acc thr=0
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_VERB=update-check
-    status="$state/status.json" refused="$state/update-check-refused.json"
-    _control_spool_claim "$state/spool" update-check "$refused" "" "could not secure staged update check (processing directory, move, or symlink)"
+    status="$state/update-check-status.json"
+    _control_spool_claim "$state/spool" update-check "$status" "" "could not secure staged update check (processing directory, move, or symlink)"
     [ -n "$staged" ] || return 0
     if ! [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
         rm -f -- "$staged" "$RIGFORGE_CONTROL_ACTIVE"
@@ -205,23 +202,23 @@ control_update_check() {
         return 0
     fi
     # shellcheck disable=SC2034
-    RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$refused" "$cid" "" "the update check ended before recording an outcome (aborted or killed); nothing was changed")
+    RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "" "the update check ended before recording an outcome (aborted or killed); nothing was changed")
     trap _control_run_incomplete EXIT
     acc=$(stat -c %Y "$staged" 2>/dev/null) || acc=""
     rm -f "$staged"
     if ! [[ "$acc" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - acc)) -gt 600 ]; then
-        _control_status "$refused" rejected "$cid" "" "refused: the update check request expired after waiting more than 600 seconds; nothing was requested" ""
+        _control_status "$status" rejected "$cid" "" "refused: the update check request expired after waiting more than 600 seconds; nothing was requested" ""
         warn "control-update-check: $cid refused — expired."
         return 0
     fi
-    exec 8>"${RIGFORGE_CONTROL_LOCK:-/run/rigforge-control/consumer.lock}" || error "Could not open the privileged control lock."
-    if ! flock -xn 8; then
-        _control_status "$refused" rejected "$cid" "" "refused: an apply, upgrade or restart holds the privileged control lock; nothing was requested" ""
-        warn "control-update-check: $cid refused — another control run is in flight."
+    _control_throttle_ok "${RIGFORGE_CONTROL_PROCESSING:-/run/rigforge-control}" update-check 60 || thr=$?
+    if [ "$thr" -ne 0 ]; then
+        local why="too soon since the last update check"
+        [ "$thr" -eq 1 ] || why="the update check cooldown state is unavailable"
+        _control_status "$status" throttled "$cid" "" "throttled: $why; nothing was requested" ""
+        warn "control-update-check: $cid throttled — $why."
         return 0
     fi
-    # shellcheck disable=SC2034
-    RIGFORGE_CONTROL_RUN[0]="$status"
     parse_config
     _control_status "$status" started "$cid" "" "" ""
     log "control-update-check: $cid checking the release channel..."

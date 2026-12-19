@@ -7607,7 +7607,7 @@ assert_eq "control_upgrade on writes the upgrade oneshot" "$([ -f "$CPS/systemd/
 assert_eq "control_upgrade on writes the upgrade path watcher" "$([ -f "$CPS/systemd/rigforge-control-upgrade.path" ] && echo y || echo n)" "y"
 assert_contains "upgrade path globs upgrade-*.json" "$(cat "$CPS/systemd/rigforge-control-upgrade.path")" "PathExistsGlob=/var/lib/rigforge-control/spool/upgrade-*.json"
 assert_absent "upgrade path does NOT reuse the apply pending-*.json glob (#308)" "$(cat "$CPS/systemd/rigforge-control-upgrade.path")" "pending-*.json"
-assert_eq "control enable writes the restart oneshot and watcher without any opt-in (#874)" "$([ -f "$CPS/systemd/rigforge-control-restart.service" ] && [ -f "$CPS/systemd/rigforge-control-restart.path" ] && echo y || echo n)" "y"
+assert_eq "control enable writes the restart (#874) and update-check (#700) oneshots and watchers without any opt-in" "$([ -f "$CPS/systemd/rigforge-control-restart.service" ] && [ -f "$CPS/systemd/rigforge-control-restart.path" ] && [ -f "$CPS/systemd/rigforge-control-update-check.service" ] && [ -f "$CPS/systemd/rigforge-control-update-check.path" ] && echo y || echo n)" "y"
 assert_contains "restart path globs restart-*.json" "$(cat "$CPS/systemd/rigforge-control-restart.path")" "PathExistsGlob=/var/lib/rigforge-control/spool/restart-*.json"
 assert_absent "restart path does NOT reuse the apply or upgrade globs (#874)" "$(cat "$CPS/systemd/rigforge-control-restart.path")" "pending-*.json"
 assert_contains "restart oneshot runs control-restart only from a checkout that ships the restart unit" "$(cat "$CPS/systemd/rigforge-control-restart.service")" '/systemd/rigforge-control-restart.service.template" ]; then exec "$$0/rigforge.sh" control-restart; fi;'
@@ -7625,7 +7625,7 @@ assert_eq "control_upgrade off removes the upgrade oneshot" "$([ -f "$CPS/system
 assert_eq "control_upgrade off keeps the apply path (control still on)" "$([ -f "$CPS/systemd/rigforge-control-apply.path" ] && echo y || echo n)" "y"
 out="$(CU=enabled run_control_install enabled)"
 out="$(run_control_install disabled)"
-assert_eq "control disable tears down the restart units too (#874)" "$([ -f "$CPS/systemd/rigforge-control-restart.path" ] || [ -f "$CPS/systemd/rigforge-control-restart.service" ] && echo y || echo n)" "n"
+assert_eq "control disable tears down the restart (#874) and update-check (#700) units too" "$([ -f "$CPS/systemd/rigforge-control-restart.path" ] || [ -f "$CPS/systemd/rigforge-control-restart.service" ] || [ -f "$CPS/systemd/rigforge-control-update-check.path" ] || [ -f "$CPS/systemd/rigforge-control-update-check.service" ] && echo y || echo n)" "n"
 assert_eq "control disable tears down the upgrade path too (#308)" "$([ -f "$CPS/systemd/rigforge-control-upgrade.path" ] && echo y || echo n)" "n"
 run_ctl_fw() { # <api_mode> <control_mode> -> the rendered nft rule
     (
