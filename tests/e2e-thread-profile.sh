@@ -9,9 +9,9 @@ thread_profile_restrict_off() {
         return 1
     }
     rmdir "${THREAD_PROFILE_DROPIN%/*}" 2>/dev/null || true
-    THREAD_PROFILE_DROPIN=""
     systemctl daemon-reload || return 1
     "$RIGFORGE" restart >/dev/null 2>&1 || return 1
+    THREAD_PROFILE_DROPIN=""
 }
 
 thread_profile_restore() {

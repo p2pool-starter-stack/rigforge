@@ -62,15 +62,14 @@ class ThreadProfile(unittest.TestCase):
             binary.chmod(0o700)
             if tuned is not None:
                 (root / "tune-overrides.json").write_text(json.dumps({"cpu": {"rx": tuned}}))
-            if service_cpus is not None:
-                stubs = root / "stubs"
-                stubs.mkdir()
-                stub = stubs / "systemctl"
-                stub.write_text('#!/bin/sh\ncase "$*" in *%s*) echo "%s" ;; esac\n' % (prop, service_cpus))
-                stub.chmod(0o700)
+            props = service_cpus if isinstance(service_cpus, dict) else ({prop: service_cpus} if service_cpus is not None else {})
+            stubs = root / "stubs"
+            stubs.mkdir()
+            stub = stubs / "systemctl"
+            stub.write_text('#!/bin/sh\ncase "$*" in\n' + "".join('*%s*) echo "%s" ;;\n' % (k, v) for k, v in props.items()) + "esac\n")
+            stub.chmod(0o700)
             env = dict(os.environ, SHARED_HOST="true" if shared else "false", PROFILE_ROOT=d, PROFILE_SCRIPT=str(SCRIPT), PROFILE_CAP=str(cap), PROFILE_CT=str(cthreads))
-            if service_cpus is not None:
-                env["PATH"] = str(root / "stubs") + os.pathsep + env["PATH"]
+            env["PATH"] = str(root / "stubs") + os.pathsep + env["PATH"]
             command = """
 source "$PROFILE_SCRIPT"
 lscpu() { printf 'Model name: Test CPU\\n'; }
@@ -126,6 +125,25 @@ _tune_config "$PWD/candidate.json" 1 false $PROFILE_CT false 2 false false false
         cpus = " ".join(map(str, allowed[:n]))
         c = self.generate(n + 2, script=AFFINITY_FAKE, service_cpus=cpus, prop="CPUAffinity")
         self.assertEqual(count(c["cpu"]["rx"]), n)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_narrower_cpu_affinity_wins_over_allowed_cpus(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        wide = ",".join(map(str, allowed))
+        narrow = " ".join(map(str, allowed[:2]))
+        c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus={"EffectiveCPUs": wide, "CPUAffinity": narrow})
+        self.assertEqual(count(c["cpu"]["rx"]), 2)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_range_cpu_lists_are_intersected(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4 or allowed != list(range(allowed[0], allowed[0] + len(allowed))):
+            self.skipTest("needs four contiguous CPUs")
+        lo, hi = allowed[0], allowed[3]
+        c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus={"EffectiveCPUs": "%d-%d" % (lo, hi), "CPUAffinity": "%d-%d" % (lo + 1, hi)})
+        self.assertEqual(count(c["cpu"]["rx"]), 3)
 
     def test_cap_below_auto(self):
         self.assertEqual(count(self.generate(1)["cpu"]["rx"]), 1)
@@ -284,6 +302,30 @@ thread_profile_restricted_service xmrig "$PROFILE_ROOT/system"
                 lines,
                 ["restricted service auto-selection={}", "cap above auto-selection (restricted service)={}"],
             )
+
+    def test_restriction_restore_retries_after_failed_reload(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            unit_dir = root / "system" / "xmrig.service.d"
+            unit_dir.mkdir(parents=True)
+            (unit_dir / "e2e-thread-profile.conf").write_text("[Service]\nAllowedCPUs=0-1\n")
+            (root / "rigforge-stub").write_text("#!/bin/sh\nexit 0\n")
+            (root / "rigforge-stub").chmod(0o700)
+            env = dict(os.environ, PROFILE_ROOT=d, PROFILE_HELPER=str(ROOT / "tests/e2e-thread-profile.sh"))
+            command = """
+source "$PROFILE_HELPER"
+systemctl() { return 1; }
+RIGFORGE="$PROFILE_ROOT/rigforge-stub"
+THREAD_PROFILE_DROPIN="$PROFILE_ROOT/system/xmrig.service.d/e2e-thread-profile.conf"
+thread_profile_restore || true
+systemctl() { echo "$*" >>"$PROFILE_ROOT/calls"; return 0; }
+thread_profile_restore
+echo "dropin=[$THREAD_PROFILE_DROPIN]"
+"""
+            result = subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("dropin=[]", result.stdout)
+            self.assertEqual((root / "calls").read_text().strip(), "daemon-reload")
 
     def test_restriction_restore_fails_when_daemon_reload_fails(self):
         with tempfile.TemporaryDirectory() as d:

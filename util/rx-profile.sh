@@ -28,8 +28,19 @@ _rx_probe_reap() {
     rm -rf "$2"
 }
 
+_rx_expand_cpus() {
+    local part lo hi i out=","
+    local IFS=,
+    for part in $1; do
+        lo=${part%-*}
+        hi=${part#*-}
+        for ((i = 10#$lo; i <= 10#$hi; i++)); do out+="$i,"; done
+    done
+    printf '%s' "$out"
+}
+
 _rx_service_cpus() {
-    local prop v
+    local prop v cpu cur keep have=""
     command -v systemctl >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1 || return 0
     for prop in EffectiveCPUs AllowedCPUs CPUAffinity; do
         v=$(systemctl show "${SERVICE_NAME:-xmrig}.service" -p "$prop" --value 2>/dev/null) || continue
@@ -38,13 +49,23 @@ _rx_service_cpus() {
         v=${v#,}
         v=${v%,}
         [ -n "$v" ] || continue
-        if ! taskset -c "$v" true 2>/dev/null; then
+        if ! [[ $v =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || ! taskset -c "$v" true 2>/dev/null; then
             warn "Ignoring $prop='$v' reported for ${SERVICE_NAME:-xmrig}.service: not a usable CPU list; the thread probe stays unpinned."
             continue
         fi
-        printf '%s' "$v"
-        return 0
+        cur=$(_rx_expand_cpus "$v")
+        if [ -z "$have" ]; then
+            have=$cur
+            continue
+        fi
+        keep=","
+        for cpu in ${cur//,/ }; do
+            case "$have" in *",$cpu,"*) keep+="$cpu," ;; esac
+        done
+        have=$keep
     done
+    have=${have#,}
+    printf '%s' "${have%,}"
 }
 
 _rx_probe_auto() {
