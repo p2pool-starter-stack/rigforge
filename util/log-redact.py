@@ -14,14 +14,30 @@ B58 = "[1-9A-HJ-NP-Za-km-z]"
 SECRET_WORD = r"(?:pass(?:word|wd|phrase)?|pwd|secret|tokens?|api[_-]?key|(?:rpc|daemon)[_-]login)"
 KEY = r"[\w-]{0,64}?" + SECRET_WORD
 QUOTED = r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'"
-ESCAPED = r"\\\"(?:(?!\\\").)*\\\""
-VALUE = r"(" + ESCAPED + r"|" + QUOTED + r"|\[(?:[^\[\]]|\[[^\]]*\])*\]|\[[^\n]*|\{[^}]*\}|[\"'][^\n]*|\S+)"
+ESCAPED = r'\\"(?:\\\\\\"|(?!\\").)*\\"'
+STR = r'"(?:[^"\\]|\\.)*"'
+OBJECT = r"\{(?:[^{}\"]|" + STR + r"|\{(?:[^{}\"]|" + STR + r")*\})*\}"
+ARRAY = r"\[(?:[^\[\]]|\[[^\]]*\])*\]"
+END = r"(?=[\s,;}\]]|\Z)"
+VALUE = (
+    r"("
+    + ESCAPED
+    + r"|"
+    + QUOTED
+    + r"|"
+    + ARRAY
+    + END
+    + r"|\[(?![^\n]*\])[^\n]*|"
+    + OBJECT
+    + END
+    + r"|\{[^\n]*|[\"'][^\n]*|\S+)"
+)
 MARKER = "[redacted]"
 DONE = {"[redacted-token]", "[redacted-password]", '["[redacted-token]"]', '["[redacted-password]"]'}
 
 FLAG_VALUE = re.compile(
     r"(--tls-fingerprint)(?![\w-])(?:=\S+|[ \t]+[^-\s]\S*)"
-    r"|(?<![\w-])(--?" + KEY + r")(?:=|[ \t]+(?!--))(?:" + QUOTED + r"|\S+)",
+    r"|(?<![\w-])(--?" + KEY + r")(?:=|[ \t]+)(?:" + QUOTED + r"|\S+)",
     re.IGNORECASE,
 )
 LIST_FLAG = re.compile(r"([\"'])(-p|--?" + KEY + r")\1(,[ \t]*|[ \t]+)([\"'])(?:[^\\]|\\.)*?\4", re.IGNORECASE)
@@ -40,7 +56,7 @@ SECRET_KV = re.compile(
 )
 URL_USERINFO = re.compile(r"(://[^/\s:@\"]*:)[^/\s\"]*@")
 URL_CUT = re.compile(r"(://[^/\s:@\"]*:)[^/\s\"]*\Z")
-ONION = re.compile(r"[a-z2-7]{56}\.onion")
+ONION = re.compile(r"[a-z2-7]{56}\.onion", re.IGNORECASE)
 ADDRESS = re.compile(r"(?<![0-9A-Za-z])[48]" + B58 + r"{94}(?:" + B58 + r"{11})?(?![0-9A-Za-z])")
 
 
@@ -110,7 +126,8 @@ def redact_line(raw):
         truncated = False
     kept = raw[:MAX_LINE].decode("utf-8", "replace")
     if len(raw) > MAX_LINE:
-        truncated = cut = True
+        truncated = True
+        cut = not raw[MAX_LINE : MAX_LINE + 1].isspace()
         if JOIN_CLASS.match(raw[MAX_LINE : MAX_LINE + 1]):
             kept = TAIL_RUN.sub("", kept)
     out = redact(kept, cut).encode("utf-8")

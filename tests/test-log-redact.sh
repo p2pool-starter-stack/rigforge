@@ -8,7 +8,9 @@ LR_OUT="$(mktemp -d "$SANDBOX/lr.XXXXXX")"
 if ! command -v python3 >/dev/null 2>&1; then
     echo "  skipped: python3 is not installed here, so the redactor vectors do not run (#690)"
 elif [ -f "$LR_MOD" ] && [ -f "$LR_VEC" ]; then
-    python3 -I "$ROOT/tests/test-log-redact.py" "$LR_MOD" "$LR_VEC" "$LR_OUT" 2>"$LR_OUT/err" || true
+    lr_rc=0
+    python3 -I "$ROOT/tests/test-log-redact.py" "$LR_MOD" "$LR_VEC" "$LR_OUT" 2>"$LR_OUT/err" || lr_rc=$?
+    if [ "$lr_rc" -eq 0 ]; then ok "redactor harness ran to completion (#690)"; else bad "redactor harness exited $lr_rc (#690)" "$(tail -n 3 "$LR_OUT/err" 2>/dev/null)"; fi
     if [ -s "$LR_OUT/results" ]; then
         while IFS=$'\t' read -r lr_v lr_label; do
             if [ "$lr_v" = ok ]; then ok "$lr_label (#690)"; else bad "$lr_label (#690)" ""; fi
