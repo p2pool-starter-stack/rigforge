@@ -22,6 +22,7 @@
         "control-replay-thermal",
         "dashboard",
         "dev-fee",
+        "effective-payout",
         "network",
         "network-sequence",
         "selftest",
