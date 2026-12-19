@@ -20,8 +20,11 @@ crl_run() {
         RIGFORGE_CONTROL_STATE="$d/state"
         RIGFORGE_CONTROL_PROCESSING="$SANDBOX/crl-proc"
         sudo() { echo "$*" >>"$d/sudo"; }
-        _fsync_paths() { :; }
-        _stop_control_receiver() { echo stop >>"$d/order"; }
+        _fsync_paths() { [ "$mode" != fsyncfail ] || [ "$1" != "$d/config.json" ]; }
+        _stop_control_receiver() {
+            echo "stop:$(ls "$d/state/spool" | wc -l | tr -d ' ')" >>"$d/order"
+            [ "$mode" != stopfail ]
+        }
         parse_config() {
             [ "$mode" != badcand ] || [ "$CONFIG_JSON" = "$d/config.json" ]
         }
@@ -44,7 +47,7 @@ assert_eq "release: the documented local file is mode 600" "$(ls -l "$SANDBOX/cr
 assert_eq "release: the coordinator pin and control trust are cleared, named tokens kept" "$(crl_cfg '[.api_allow_from, .control, .control_upgrade, .ACCESS_TOKENS.bench] | join("|")')" "|disabled|disabled|named-tok"
 assert_eq "release: every other key is untouched" "$(crl_cfg '[.pools[0].url, .api, .watchdog] | join("|")')" "h:3333|enabled|enabled"
 assert_eq "release: the old config is snapshotted, and the old token is in no status record" "$(grep -l "$OLD_TOK" "$SANDBOX"/crl-run/config-backups/*.json 2>/dev/null | wc -l | tr -d ' ')|$(grep -rl "$OLD_TOK\|$NEW_TOK" "$SANDBOX/crl-run/state" 2>/dev/null | wc -l | tr -d ' ')" "1|0"
-assert_eq "release: the receiver is stopped before the apply re-renders everything, then the normal apply runs" "$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "stop apply:$NEW_TOK|disabled||disabled control_apply "
+assert_eq "release: the receiver is stopped while the old-token requests are still staged, then they are dropped and the re-keying apply runs, and the ordinary apply does not follow" "$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "stop:3 apply:$NEW_TOK|disabled||disabled "
 assert_eq "release: requests staged with the old token are dropped, and the spool and in-flight marker are clear" "$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')|$(find "$SANDBOX/crl-run/state" -maxdepth 1 -name 'active-*' | wc -l | tr -d ' ')" "0|0"
 crl_run applyfail
 assert_eq "release: an apply that does not complete is failed, never applied, and the revocation stays in force" "$(crl_status .status)|$(crl_cfg .ACCESS_TOKEN | grep -c "^$OLD_TOK$")|$(grep -c 'restart rigforge-api.service' "$SANDBOX/crl-run/sudo")" "failed|0|1"
@@ -56,3 +59,7 @@ crl_run badcand
 assert_eq "release: a re-keyed config that does not parse is refused with the old token intact" "$(crl_status .status)|$(crl_cfg .ACCESS_TOKEN)|$([ -e "$SANDBOX/crl-run/released-token" ] && echo token || echo none)" "failed|$OLD_TOK|none"
 crl_run none
 assert_eq "release: with nothing staged nothing is re-keyed and the normal apply still runs" "$(crl_cfg .ACCESS_TOKEN)|$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "$OLD_TOK|control_apply "
+crl_run stopfail
+assert_eq "release: a receiver that cannot be stopped is reported failed, never applied, and no apply runs" "$(crl_status .status)|$(tr '\n' ' ' <"$SANDBOX/crl-run/order")|$(crl_cfg .ACCESS_TOKEN | grep -c "^$OLD_TOK$")" "failed|stop:3 |0"
+crl_run fsyncfail
+assert_eq "release: a flush failure after the config is installed keeps the new token file and still revokes" "$(crl_status .status)|$([ "$(cat "$SANDBOX/crl-run/released-token")" = "$(crl_cfg .ACCESS_TOKEN)" ] && echo match || echo drift)" "applied|match"

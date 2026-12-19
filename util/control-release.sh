@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 RIGFORGE_RELEASED_TOKEN_FILE="released-token"
+RIGFORGE_RELEASED=""
 
 _control_release_drop_staged() {
     local spool="$1"
@@ -17,16 +18,19 @@ _control_release_write_token() {
 
 _control_release_install() {
     local token="$1" cand="$CONFIG_JSON.release.$$" backup="$2"
-    (umask 077 && jq --arg t "$token" '.ACCESS_TOKEN = $t | .api_allow_from = "" | .control = "disabled" | .control_upgrade = "disabled"' "$CONFIG_JSON" >"$cand") 2>/dev/null || {
+    (umask 077 && T="$token" jq '.ACCESS_TOKEN = env.T | .api_allow_from = "" | .control = "disabled" | .control_upgrade = "disabled"' "$CONFIG_JSON" >"$cand") 2>/dev/null || {
         rm -f "$cand"; return 1
     }
     if ! (CONFIG_JSON="$cand" && parse_config) >/dev/null 2>&1; then
         rm -f "$cand"
         return 1
     fi
-    _rg_config_snapshot "$backup" && chmod 600 "$cand" && _fsync_paths "$cand" && mv -f "$cand" "$CONFIG_JSON" && _fsync_paths "$CONFIG_JSON" "$(dirname "$CONFIG_JSON")" && return 0
-    rm -f "$cand"
-    return 1
+    _rg_config_snapshot "$backup" && chmod 600 "$cand" && _fsync_paths "$cand" && mv -f "$cand" "$CONFIG_JSON" || {
+        rm -f "$cand"
+        return 1
+    }
+    _fsync_paths "$CONFIG_JSON" "$(dirname "$CONFIG_JSON")" || warn "control-release: could not flush the re-keyed config.json; it is installed"
+    return 0
 }
 
 control_release() {
@@ -64,16 +68,21 @@ control_release() {
             _control_status "$status" failed "$cid" "" "$why; the old token is still in force" ""
             warn "control-release: $cid failed — $why."
         else
-            _control_release_drop_staged "$spool"
-            _stop_control_receiver || true
-            if RIGFORGE_CONFIG_SOURCE=control RIGFORGE_CONFIG_CHANGE_ID="$cid" _control_do_apply; then
-                _control_status "$status" applied "$cid" "" "re-keyed: the old token and every read token derived from it are revoked; the new token is in $tokfile" ""
+            if ! _stop_control_receiver; then
+                _control_status "$status" failed "$cid" "" "config.json is re-keyed but the control receiver could not be stopped and still holds the old token; stop rigforge-control.service, then run rigforge.sh apply" ""
+                warn "control-release: $cid — the control receiver could not be stopped."
             else
-                rc=1
-                sudo systemctl restart rigforge-api.service 2>/dev/null || true
-                _control_status "$status" failed "$cid" "" "config.json is re-keyed and the control receiver is stopped, but the apply did not complete; run rigforge.sh apply on the rig" ""
+                _control_release_drop_staged "$spool"
+                if RIGFORGE_CONFIG_SOURCE=control RIGFORGE_CONFIG_CHANGE_ID="$cid" _control_do_apply; then
+                    _control_status "$status" applied "$cid" "" "re-keyed: the old token and every read token derived from it are revoked; the new token is in $tokfile" ""
+                else
+                    rc=1
+                    sudo systemctl restart rigforge-api.service 2>/dev/null || true
+                    _control_status "$status" failed "$cid" "" "config.json is re-keyed and the control receiver is stopped, but the apply did not complete, so the miner may still serve the old token on its own API; run rigforge.sh apply on the rig" ""
+                fi
+                log "control-release: $cid re-keyed (rc=$rc); new token in $tokfile."
             fi
-            log "control-release: $cid re-keyed (rc=$rc); new token in $tokfile."
+            RIGFORGE_RELEASED=1
         fi
     fi
     trap - EXIT
@@ -84,6 +93,7 @@ control_release() {
 }
 
 control_release_then_apply() {
+    RIGFORGE_RELEASED=""
     control_release
-    control_apply
+    [ -n "$RIGFORGE_RELEASED" ] || control_apply
 }

@@ -903,16 +903,18 @@ How a change flows:
      `ACCESS_TOKEN`, an empty `api_allow_from` and `control` and `control_upgrade` set to `"disabled"`.
      The pinned coordinator address and the trust to control the rig are cleared together, so the
      rig stays uncontrolled until someone re-pairs it locally;
-   - drops every `/apply`, `/upgrade` or `/restart` request staged with the old token, stops the
-     control receiver, and runs the normal `apply`, which restarts the sister API and the miner with
-     the new token and removes the control units.
+   - stops the control receiver first, so nothing new can be staged with the old token, then drops
+     every `/apply`, `/upgrade` or `/restart` request already staged, and runs the normal `apply`,
+     which restarts the sister API and the miner with the new token and removes the control units.
+     A receiver that cannot be stopped ends the run `failed` without applying: stop
+     `rigforge-control.service` by hand, then run `rigforge.sh apply`.
    After that the old token and every read bearer derived from it get `401` on `:8081`, `:8082`
    and xmrig's `:8080`; the miner keeps mining against its configured pool. Named `ACCESS_TOKENS`
    entries are not touched and keep working on the read API, so remove a leaked named token by editing
    `config.json` and running `rigforge.sh apply`. The outcome is recorded as `verb: "release"` in the
    state directory's `status.json`, but the receiver is stopped, so the caller cannot poll it: read
    the rig instead. A failed apply leaves `config.json` re-keyed (revocation wins) with the record
-   `failed`; run `sudo ./rigforge.sh apply` on the rig.
+   `failed`, and xmrig's own `:8080` may keep the old token until you run `sudo ./rigforge.sh apply` on the rig.
    **A rig that was offline when it was removed** never saw the call and keeps its old token until it
    is re-keyed. Re-key it from the rig itself: set a new `ACCESS_TOKEN` in `config.json` (for example
    `openssl rand -hex 32`), clear `api_allow_from` or point it at the new coordinator, and run
