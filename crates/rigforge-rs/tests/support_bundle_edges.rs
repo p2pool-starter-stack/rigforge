@@ -260,3 +260,13 @@ fn the_real_doctor_runs_through_the_script_path() {
     assert!(!doctor.contains('\u{1b}'), "{doctor}");
     assert_eq!(doctor.lines().next(), Some("RigForge 9.8.7"), "{doctor}");
 }
+
+#[test]
+fn a_run_through_the_installed_rigforge_link_matches_bash() {
+    let rig = Rig::new("link", FULL).through_link();
+    populate(&rig);
+    let (out, _, rust) = assert_same_outcome(&rig, "link");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(rust.members.contains_key("config.redacted.json"));
+    assert!(text(&rust.members["manifest.json"]).contains("\"source_host\""));
+}

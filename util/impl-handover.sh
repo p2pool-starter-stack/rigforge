@@ -44,7 +44,7 @@ _impl_handover() {
     _impl_select
     [ "$_IMPL_CHOICE" = rust ] || return 0
     export RIGFORGE_HOME="${SCRIPT_DIR:-$_IMPL_ROOT}"
-    export RIGFORGE_SCRIPT="${BASH_SOURCE[1]:-$_IMPL_ROOT/rigforge.sh}"
+    export RIGFORGE_SCRIPT="$_IMPL_ROOT/rigforge.sh"
     export XMRIG_VERSION XMRIG_COMMIT RIGFORGE_APPLIANCE MIN_CLOCK_PCT
     trap - ERR
     shopt -s execfail

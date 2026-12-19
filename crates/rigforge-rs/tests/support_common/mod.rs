@@ -27,6 +27,7 @@ pub fn repo() -> PathBuf {
 
 pub struct Rig {
     pub root: PathBuf,
+    pub entry: Option<PathBuf>,
 }
 
 impl Rig {
@@ -68,7 +69,7 @@ impl Rig {
         }
         let text = config.replace("@ROOT@", &root.display().to_string());
         fs::write(root.join("config.json"), text).expect("config");
-        Rig { root }
+        Rig { root, entry: None }
     }
 
     pub fn put(&self, relative: &str, body: &str) {
@@ -91,16 +92,30 @@ impl Rig {
         self.command(impl_name, args).output().expect("bash runs")
     }
 
+    pub fn through_link(mut self) -> Rig {
+        let link = self.root.join("links").join("rigforge");
+        fs::create_dir_all(link.parent().expect("links")).expect("links dir");
+        std::os::unix::fs::symlink(self.root.join("rigforge.sh"), &link).expect("link");
+        self.entry = Some(link);
+        self
+    }
+
     pub fn command(&self, impl_name: &str, args: &[&str]) -> Command {
+        let mut command = match &self.entry {
+            Some(link) => Command::new(link),
+            None => {
+                let mut bash = Command::new("bash");
+                bash.arg(self.root.join("rigforge.sh"));
+                bash
+            }
+        };
         let path = format!(
             "{}:{}",
             self.root.join("stubs").display(),
             std::env::var("PATH").unwrap_or_default()
         );
         let forbid = (impl_name == "rust").then_some(("FORBID_BASH_BUNDLE", "1"));
-        let mut command = Command::new("bash");
         command
-            .arg(self.root.join("rigforge.sh"))
             .args(args)
             .current_dir(&self.root)
             .stdin(std::process::Stdio::null())
