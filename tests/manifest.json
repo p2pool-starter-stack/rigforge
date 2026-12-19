@@ -563,6 +563,7 @@
         "dashboard",
         "dev-fee",
         "config-ownership",
+        "effective-payout",
         "control",
         "control-replay-thermal",
         "control-replay-pools",
@@ -589,6 +590,8 @@
         "E2E_LIVE_TIMEOUT",
         "E2E_AUTOSAVE_WINDOW",
         "E2E_RELOAD_WINDOW",
+        "E2E_ALT_POOL_URL",
+        "E2E_ALT_POOL_PASS",
         "E2E_SHARED_SHARE_TIMEOUT",
         "E2E_API_LATENCY_S"
       ],
