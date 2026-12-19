@@ -4304,7 +4304,10 @@ _control_spool_take() {
     [ -n "$newest" ] || exit 3
     cid=${newest%.json}
     cid=${cid#"$2"-}
-    staged=$(_control_claim_staged "$newest" "$cid") || exit 1
+    staged=$(_control_claim_staged "$newest" "$cid") || {
+        printf '%s\n' "$cid"
+        exit 1
+    }
     for f in "$2"-*.json; do { [ -e "$f" ] || [ -L "$f" ]; } && _control_status "$4" superseded "$(printf '%s' "${f%.json}" | sed 's/.*-//')" "$5" "superseded by $cid" "" && rm -f -- "$f"; done
     printf '%s\n%s' "$cid" "$staged"
 }

@@ -41,7 +41,7 @@ cu_run() { # <staged-json|""> <installed-version> <do:ok|fail|down|buildfail|har
         set +e
         PATH="$STUBS:$PATH" control_upgrade >/dev/null 2>&1
     )
-    if [ -n "${4:-}" ]; then printf '%s|%s|%s' "$(jq -r .status "$d/state/status.json" 2>/dev/null)" "$(jq -r '.status + "|" + .reason + "|" + (.changed_keys | join(","))' "$d/state/changes/1111111111111111.json" 2>/dev/null)"; else cat "$d/state/status.json" 2>/dev/null; fi
+    if [ -n "${4:-}" ]; then printf '%s|%s' "$(jq -r .status "$d/state/status.json" 2>/dev/null)" "$(jq -r '.status + "|" + .reason + "|" + (.changed_keys | join(","))' "$d/state/changes/1111111111111111.json" 2>/dev/null)"; else cat "$d/state/status.json" 2>/dev/null; fi
 }
 st() { printf '%s' "$1" | jq -r .status 2>/dev/null; }
 s="$(cu_run '{"version":"v9.9.9"}' "1.0.0" ok)"
