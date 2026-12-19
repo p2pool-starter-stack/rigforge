@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unprivileged authenticated RigForge control receiver (#236)."""
 import fcntl
 import hmac
 import json
