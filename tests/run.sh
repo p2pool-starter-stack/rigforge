@@ -8598,6 +8598,9 @@ ca_exec() {
             if [ "${CA_COMMIT_MV_FAIL:-0}" = 1 ]; then
                 case "$*" in *.control.*) return 1 ;; esac
             fi
+            if [ "${CA_ARRIVE_DURING_CLAIM:-0}" = 1 ]; then
+                case "$*" in *.claim-*) printf '%s' '{"DONATION":9}' >"$CA/state/spool/pending-2222222222222222.json" ;; esac
+            fi
             command mv "$@"
         }
         if [ "${CA_FSYNC_UNCERTAIN:-0}" = 1 ]; then
@@ -8709,6 +8712,13 @@ assert_eq "superseded record does not read the dropped spool file" "$(jq -r '.ch
 assert_eq "superseded change's pending marker is cleared" "$([ -f "$CA/state/pending/1111111111111111.json" ] && echo y || echo n)" "n"
 assert_eq "superseded change's spool entry is drained" "$(ls "$CA"/state/spool/pending-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
 assert_eq "newest change still lands as the final status after a supersession" "$(cst status)" "applied"
+rm -rf "$CA"
+mkdir -p "$CA/state/spool" "$CA/state/pending"
+printf '%s\n' "$CFG_236" >"$CA/config.json"
+printf '%s' '{"max_temp_c":80}' >"$CA/state/spool/pending-1111111111111111.json"
+CA_ARRIVE_DURING_CLAIM=1 CA_APPLY_OK=1 ca_exec
+assert_eq "a change staged while another is being claimed is not superseded" "$([ -f "$CA/state/changes/2222222222222222.json" ] && echo y || echo n)" "n"
+assert_eq "a change staged while another is being claimed stays in the spool" "$([ -f "$CA/state/spool/pending-2222222222222222.json" ] && echo y || echo n)" "y"
 # #344: a terminal write clears the receiver's own pending/<cid>.json (stage_pending() in
 # control-server.py) now that the real outcome has landed. Needs a genuine 16-hex cid — every ca_run
 # case above uses "abc123", too short to ever hit the change_id index's hex-16 guard at all.
@@ -9367,7 +9377,7 @@ CONTRACT_DIR="$ROOT/tests/contract/v1"
 # excluded — that's the synchronous POST /apply|/upgrade accept ack, a different value than anything
 # a later GET /status call returns, so it does not belong in this vocabulary). A new status word from
 # EITHER side can't land without this noticing, fixture update or not.
-live_statuses_bash="$(grep -oE '_control_status "\$status" [a-z_]+' "$SCRIPT" | awk '{print $3}')"
+live_statuses_bash="$(grep -ohE '_control_status "\$(status|3)" [a-z_]+' "$SCRIPT" "$ROOT/util/control-guards.sh" | awk '{print $3}')"
 live_statuses_py="$(grep -v '_send(202' "$ROOT/util/control-server.py" | grep -oE '"status": "[a-z_]+"' | sed -E 's/.*"([a-z_]+)"$/\1/')"
 live_statuses="$(printf '%s\n%s\n' "$live_statuses_bash" "$live_statuses_py" | sort -u | jq -R . | jq -cs .)"
 fixture_statuses="$(jq -c '.statuses' "$CONTRACT_DIR/control-status.json")"
@@ -9450,8 +9460,9 @@ else
         --argjson failed "$(mk_status_record failed 5555555555555555 version 'staged upgrade target malformed (want vX.Y.Z)' '')" \
         --argjson rejected "$(mk_status_record rejected 6666666666666666 DONATION 'rejected merge-failed' '')" \
         --argjson rolled_back "$(mk_status_record rolled_back 7777777777777777 watchdog,DONATION 'miner did not return to a live hashrate; rolled back and live' /b)" \
+        --argjson superseded "$(mk_status_record superseded 8888888888888888 version 'superseded by 9999999999999999' '')" \
         --argjson pending "$live_pending" \
-        '{applied: $applied, failed: $failed, noop: $noop, pending: $pending, rejected: $rejected, rolled_back: $rolled_back, started: $started, throttled: $throttled}')"
+        '{applied: $applied, failed: $failed, noop: $noop, pending: $pending, rejected: $rejected, rolled_back: $rolled_back, started: $started, superseded: $superseded, throttled: $throttled}')"
     fixture_examples="$(jq -S '.examples' "$CONTRACT_DIR/control-status.json")"
     assert_eq "control status record shape matches the fixture (#351)" "$live_examples" "$fixture_examples"
 fi
