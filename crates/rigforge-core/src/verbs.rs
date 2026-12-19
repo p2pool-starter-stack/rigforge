@@ -74,7 +74,7 @@ pub fn run(ctx: &Context<'_>, args: &[Vec<u8>]) -> Option<Outcome> {
     })
 }
 
-fn error(ctx: &Context<'_>, msg: &[u8]) -> Outcome {
+pub fn error(ctx: &Context<'_>, msg: &[u8]) -> Outcome {
     let (red, reset): (&[u8], &[u8]) = if ctx.color {
         (b"\\033[1;31m", b"\\033[0m")
     } else {

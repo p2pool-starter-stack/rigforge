@@ -22,11 +22,9 @@ try:
     globals().update({k: v for k, v in runpy.run_path(os.path.join(os.environ.get("CREDENTIALS_DIRECTORY") or os.path.dirname(os.path.abspath(__file__)), "control-guard.py")).items() if not k.startswith("__")})
 except OSError:
     print("control-server: control-guard.py was not supplied by this unit; no update scope or failed-auth limit until rigforge.sh apply re-renders it", file=sys.stderr)
-    load_update_tokens = load_restart_tokens = load_master_tokens = lambda _: set()
-    authorize = lambda h, s, t, u, sc=None, sd="", rt=(), rl=(): (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc in ("update", "restart", "release") else None
-# The keys the control path may change. Operationally-mutable only — identity, trust, filesystem
-# paths, and the control path's own auth are NOT here (remote mutation of those is escalation).
-# Kept in lockstep with control_apply()'s CONTROL_WRITABLE_KEYS in rigforge.sh (a drift test guards it).
+    load_update_tokens = load_restart_tokens = lambda _: set()
+    load_master_token = lambda _: ""
+    authorize = lambda h, s, t, u, sc=None, sd="", rt=(), m="": (403, "Forbidden", "control requires ACCESS_TOKEN") if not t else (401, "Unauthorized", "unauthorized") if not any(hmac.compare_digest((h or "").strip().encode(), ("Bearer " + x).encode()) for x in t) else (403, "Forbidden", "update scope unavailable") if sc in ("update", "update-status", "restart", "release") else None
 WRITABLE = {"pools", "DONATION", "autotune", "watchdog", "watchdog_interval_min", "max_temp_c"}
 
 # #257: the control path is a TUNING channel, not a safety-removal one. The REMOTE path may not strip
@@ -38,7 +36,7 @@ WATCHDOG_OFF = {"disabled", "false", "off", "none", ""}
 TEMP_MIN, TEMP_MAX = 40, 110
 
 
-CFG_PATH = ""
+CFG_PATH = MASTER_TOKEN = ""
 
 
 def tor_effective(cfg_path):
@@ -256,15 +254,17 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
     def _authed(self, scope=None):
-        verdict = authorize(self.headers.get("Authorization"), self.client_address[0], TOKENS, UPDATE_TOKENS, scope, STATE_DIR, RESTART_TOKENS, RELEASE_TOKENS)
+        verdict = authorize(self.headers.get("Authorization"), self.client_address[0], TOKENS, UPDATE_TOKENS, scope, STATE_DIR, RESTART_TOKENS, MASTER_TOKEN)
         if verdict:
             self._send(verdict[0], verdict[1], {"error": verdict[2]})
         return not verdict
 
     def do_GET(self):
-        if not self._authed():
-            return
         parts = self.path.split("?", 1)
+        if not self._authed("update-status" if parts[0] == "/update/status" else None):
+            return
+        if parts[0] == "/update/status":
+            return self._send(*update_status_response(STATE_DIR, TOKENS))
         if parts[0] != "/status":
             return self._send(404, "Not Found", {"error": "not found"})
         cid = urllib.parse.parse_qs(parts[1]).get("change_id", [""])[0] if len(parts) == 2 else ""
@@ -404,7 +404,7 @@ if __name__ == "__main__":
     bind, port, STATE_DIR, cfg = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
     CFG_PATH = cfg
     TOKENS = load_tokens(cfg)
-    UPDATE_TOKENS, RESTART_TOKENS, RELEASE_TOKENS = load_update_tokens(cfg), load_restart_tokens(cfg), load_master_tokens(cfg)
+    UPDATE_TOKENS, RESTART_TOKENS, MASTER_TOKEN = load_update_tokens(cfg), load_restart_tokens(cfg), load_master_token(cfg)
     UPGRADE_ENABLED = load_upgrade_enabled(cfg)
     os.makedirs(os.path.join(STATE_DIR, "spool"), exist_ok=True)
     Handler.timeout = 10

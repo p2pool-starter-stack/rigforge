@@ -562,9 +562,8 @@ parse_config() {
         error "ACCESS_TOKEN has invalid characters (allowed: letters, digits, . _ - : @ +)."
     fi
 
-    # ACCESS_TOKENS (#516): an OPTIONAL name -> token map, one per consuming Pithead stack, so no stack
-    # needs another stack's ACCESS_TOKEN. Every entry authenticates :8081/:8082 like it does; only xmrig's :8080 stays master-only.
-    ACCESS_TOKENS_JSON=$(jq -c '.ACCESS_TOKENS // {}' "$CONFIG_JSON" 2>/dev/null)
+    IFS=' ' read -r _atbad ACCESS_TOKENS_JSON < <(jq -rc '"\([.ACCESS_TOKENS_UPDATE, .ACCESS_TOKENS_RESTART] | to_entries | map(select(.value != null and (.value | type != "array" or any(.[]; type != "string"))) | ["ACCESS_TOKENS_UPDATE", "ACCESS_TOKENS_RESTART"][.key]) | join(",") | if . == "" then "-" else . end) \(.ACCESS_TOKENS // {} | tojson)"' "$CONFIG_JSON" 2>/dev/null)
+    [ "${_atbad:--}" = - ] || if [ "${RIGFORGE_CONFIG_WRITE:-0}" = 1 ]; then error "$_atbad in $CONFIG_JSON must be a JSON array of ACCESS_TOKENS names."; else warn "$_atbad in $CONFIG_JSON is not a JSON array of ACCESS_TOKENS names, so no named token holds that grant; fix it and run apply."; fi
     jq -e 'type == "object" and all(.[]; type == "string")' <<<"$ACCESS_TOKENS_JSON" >/dev/null 2>&1 || error "ACCESS_TOKENS in $CONFIG_JSON must be a JSON object mapping names to string tokens."
     while IFS=$'\t' read -r _atn _att; do
         [[ "$_att" =~ ^[A-Za-z0-9._:@+-]+$ ]] || error "ACCESS_TOKENS.\"$_atn\" has invalid characters (allowed: letters, digits, . _ - : @ +)."
@@ -3534,10 +3533,11 @@ support_bundle() {
     done
     [ -f "$CONFIG_JSON" ] || error "No config.json to collect. Run 'setup' first."
 
-    local wr collected="" skipped="" f topo_why=""
+    local wr collected="" skipped="" f topo_why="" stamp archive
     wr=$(_worker_root_from_config)
     STAGE_DIR=$(mktemp -d)
-    trap 'rm -rf "$STAGE_DIR"' EXIT
+    BUNDLE_TMP=""
+    trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     _take() { collected="$collected $1"; }
     _skip() { skipped="$skipped $1"; }
 
@@ -3560,9 +3560,7 @@ support_bundle() {
     if [ -n "$wr" ] && [ -f "$wr/xmrig/build/config.json" ] && _xmrig_logging_in_effect <"$wr/xmrig/build/config.json" >"$STAGE_DIR/xmrig-logging.json" 2>/dev/null; then
         _take xmrig-logging.json
     fi
-    if [ -n "$wr" ] && [ -f "$wr/xmrig.log" ]; then
-        tail -n 500 "$wr/xmrig.log" >"$STAGE_DIR/xmrig.log.tail" 2>/dev/null && _take xmrig.log.tail
-    fi
+    [ -z "$wr" ] || _bundle_member "$wr/xmrig.log" xmrig.log.tail tail -n 500
     if [ -f "$wr/rigforge-bench.json" ] && _bench_bundle "$wr/rigforge-bench.json" >"$STAGE_DIR/rigforge-bench.json"; then
         _take rigforge-bench.json
     else
@@ -3570,7 +3568,7 @@ support_bundle() {
         _skip "rigforge-bench.json(absent-or-invalid)"
     fi
     for f in tune-overrides.json rigforge-tune.json; do
-        [ -n "$wr" ] && [ -f "$wr/$f" ] && cp "$wr/$f" "$STAGE_DIR/$f" && _take "$f"
+        [ -z "$wr" ] || _bundle_member "$wr/$f" "$f" cat
     done
     for f in "$SERVICE_NAME.service" rigforge-autotune.service rigforge-autotune.timer; do
         [ -f "$SYSTEMD_DIR/$f" ] && cp "$SYSTEMD_DIR/$f" "$STAGE_DIR/$f" 2>/dev/null && _take "$f"
@@ -3590,11 +3588,12 @@ support_bundle() {
         '{rigforge: $v, source_host: $host, files: ($files | split(" ")), not_collected: (["journalctl (system-wide)", "shell history", "unredacted configs", "backups/"] + (if $skipped != "" then ($skipped | split(" ")) else [] end))}' \
         >"$STAGE_DIR/manifest.json" 2>/dev/null || true
 
-    local stamp archive
     stamp=$(date +%Y%m%d-%H%M%S)
     archive="$(_state_dir)/rigforge-support-$(hostname 2>/dev/null)-$stamp.tar.gz"
-    (umask 077 && tar -czf "$archive" -C "$STAGE_DIR" .)
-    chmod 600 "$archive" 2>/dev/null || true
+    BUNDLE_TMP=$(mktemp "$(_state_dir)/.rigforge-support.XXXXXX")
+    (umask 077 && tar -czf - -C "$STAGE_DIR" . >"$BUNDLE_TMP")
+    _bundle_publish "$BUNDLE_TMP" "$archive" || error "Could not create the bundle $archive (it may already exist); nothing was overwritten."
+    rm -f "$BUNDLE_TMP"
 
     log "Collected:${collected}"
     log "NOT collected: journalctl, shell history, unredacted configs, ./backups (tokens and pool passwords are redacted; pool user/wallet is masked to first-4…last-4)."
@@ -5900,7 +5899,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
     case "${1:-setup}" in
     setup)
         if [ $# -gt 0 ]; then shift; fi
-        main "$@"
+        RIGFORGE_CONFIG_WRITE=1 main "$@"
         ;;
     upgrade)
         shift
@@ -5944,7 +5943,7 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
     disable) svc_disable ;;
     apply)
         shift
-        apply "$@"
+        RIGFORGE_CONFIG_WRITE=1 apply "$@"
         ;;
     bench)
         shift

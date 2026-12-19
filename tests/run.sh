@@ -7011,7 +7011,7 @@ if [ -z "$sbt_stage" ]; then
     bad "support-bundle leak-test setup (#353)" "mktemp was never logged — the wrapper stub isn't wired correctly"
 else
     assert_rc "support-bundle with a failing tar exits nonzero (sanity: the abort really happened)" "$sbt_rc" "1"
-    assert_eq "support-bundle's EXIT trap removed the staging tempdir after the abort (#353)" "$([ -d "$sbt_stage" ] && echo leaked || echo clean)" "clean"
+    assert_eq "support-bundle removed every mktemp path (staging dir and partial archive) after the abort (#353)" "$(while IFS= read -r p; do if [ -e "$p" ] || [ -L "$p" ]; then echo "leaked: $p"; fi; done <"$SBT/mktemp.log")" ""
 fi
 
 echo "== unit: VERSION is SemVer (#3) =="
@@ -8863,7 +8863,7 @@ else
     python3 -m py_compile "$ROOT/util/control-server.py" && ok "control-server.py compiles" || bad "control-server.py does not compile" ""
     python3 "$ROOT/tests/test-control-spool-cap.py" "$ROOT/util/control-server.py" && python3 -I "$ROOT/tests/test-control-input.py" "$ROOT/util/control-server.py" && ok "control spool stays capped under concurrent staging (#478) and the receiver refuses non-ASCII digits, NaN, Infinity and deep nesting (#821)" || bad "control spool cap (#478) or receiver input validation (#821) failed" ""
     python3 "$ROOT/tests/test-control-restart.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-release.py" "$ROOT/util/control-server.py" && ok "control restart verb: scope, single-flight, rate limit and unchanged apply (#874); control release verb: control-token-only scope, old and derived tokens refused after the re-key (#681)" || bad "control restart (#874) or release (#681) verb failed" ""
-    python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && ok "control update scope, failed-auth rate limit and single-flight guard (#699)" || bad "control update groundwork failed (#699)" ""
+    python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update-status.py" "$ROOT/util/control-server.py" && bash "$ROOT/tests/test-control-scope-config.sh" "$SCRIPT" "$ROOT" "$(mktemp -d "$SANDBOX/scc.XXXXXX")" >/dev/null && ok "control update scope, failed-auth and request rate limits, single-flight guard, GET /update/status and scope-list validation (#699, #955)" || bad "control update scope, limits or status failed (#699, #955)" ""
     CSRV="$(mktemp -d "$SANDBOX/csrv.XXXXXX")"
     mkdir -p "$CSRV/state"
     CTOK="tok-ctl1"
