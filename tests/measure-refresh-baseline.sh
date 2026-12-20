@@ -71,17 +71,12 @@ cpu = usage.ru_utime + usage.ru_stime
 print(f"rc={proc.returncode}\twall_s={wall:.3f}\tcpu_s={cpu:.3f}\tpeak_rss_kib={usage.ru_maxrss}")
 PYEOF
     )" || return 1
-    local rc wall cpu rss spawns jq_count
-    rc="${result%%$'\t'*}"
-    rc="${rc#rc=}"
-    wall="${result#*$'\t'}"
-    wall="${wall%%$'\t'*}"
-    wall="${wall#wall_s=}"
-    cpu="${result#*$'\t'$'\t'}"
-    cpu="${cpu%%$'\t'*}"
-    cpu="${cpu#cpu_s=}"
-    rss="${result##*$'\t'}"
-    rss="${rss#peak_rss_kib=}"
+    local rc wall cpu rss spawns jq_count f_rc f_wall f_cpu f_rss
+    IFS=$'\t' read -r f_rc f_wall f_cpu f_rss <<<"$result"
+    rc="${f_rc#rc=}"
+    wall="${f_wall#wall_s=}"
+    cpu="${f_cpu#cpu_s=}"
+    rss="${f_rss#peak_rss_kib=}"
     spawns="$(wc -l <"$log" | tr -d ' ')"
     jq_count="$(grep -c '^jq$' "$log" || true)"
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$verb" "$rc" "$wall" "$cpu" "$rss" "$spawns" "$jq_count" "$shift_cache"
@@ -162,7 +157,8 @@ _measure_main() {
     [ "$cold" -eq 0 ] || cache=cold
     local tmp
     tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' EXIT
+    _MEASURE_TMP="$tmp"
+    trap 'rm -rf "$_MEASURE_TMP"' EXIT
     local fixture
     fixture="$(_measure_setup_fixture "$tmp/fixture")"
     local -a verbs=("api-refresh" "status" "doctor --json" "apply --dry-run")

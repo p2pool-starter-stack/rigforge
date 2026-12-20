@@ -45,11 +45,13 @@ if [ "$(uname -s)" = Linux ]; then
         grep -q $'^SUMMARY\tcontrol-arm\tdoctor --json\t' "$OUT.stdout" || bad "summary covers doctor --json" "no doctor summary line"
         grep -q $'^SUMMARY\tcontrol-arm\tapply --dry-run\t' "$OUT.stdout" || bad "summary covers apply --dry-run" "no apply summary line"
         [ "$(awk -F'\t' '$1 == "control-arm" && $2 == "api-refresh" { n++ } END { print n + 0 }' "$OUT")" = 2 ] && ok "two measured api-refresh reps recorded" || bad "two measured api-refresh reps recorded" "raw row count differs"
-        grep -q '^commit\t' "$OUT" && ok "raw output records the measured commit" || bad "raw output records the measured commit" "no commit line"
+        grep -q $'^commit\t' "$OUT" && ok "raw output records the measured commit" || bad "raw output records the measured commit" "no commit line"
         awk -F'\t' '$1 == "control-arm" && $2 == "api-refresh" && $3 != 0 { bad = 1 } END { exit bad }' "$OUT" && ok "measured api-refresh ticks succeed" || bad "measured api-refresh ticks succeed" "a tick returned non-zero"
         awk -F'\t' '$1 == "control-arm" && $2 == "api-refresh" && ($7 + 0 < 1 || $8 + 0 < 1) { bad = 1 } END { exit bad }' "$OUT" && ok "spawn counts are recorded per tick" || bad "spawn counts are recorded per tick" "empty spawn count"
     else
         bad "measurement run completes on Linux" "$(cat "$OUT.stderr")"
+        cat "$OUT.stderr" >&2
+        cat "$OUT.stdout" >&2
     fi
     rm -rf "$(dirname "$OUT")"
 fi
