@@ -7617,7 +7617,7 @@ assert_contains "update oneshot runs control-update only from a checkout that sh
 assert_contains "update path also watches the boot marker, so a path unit started at boot settles a pending verdict after the reboot (#957)" "$(cat "$CPS/systemd/rigforge-control-update.path")" "PathExists=/var/lib/rigforge-control/update-settle"
 assert_absent "update oneshot has no [Install] section, because an appliance renders it under /run and a wants link would not survive the reboot (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "[Install]"
 assert_contains "update oneshot runs after the appliance boot unit has settled the updater's record (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "After=pithead-boot.service"
-assert_contains "update oneshot is bounded past its own handoff limit (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "TimeoutStartSec=9300"
+assert_contains "update oneshot is bounded past its own handoff limit (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "TimeoutStartSec=11400"
 assert_contains "upgrade oneshot runs control-upgrade" "$(cat "$CPS/systemd/rigforge-control-upgrade.service")" "rigforge.sh control-upgrade"
 assert_contains "upgrade oneshot baked with the operator handback" "$(cat "$CPS/systemd/rigforge-control-upgrade.service")" "RIGFORGE_OPERATOR=rfop"
 assert_contains "apply oneshot gets the shared root-only runtime (#479)" "$(cat "$CPS/systemd/rigforge-control-apply.service")" "RuntimeDirectory=rigforge-control"

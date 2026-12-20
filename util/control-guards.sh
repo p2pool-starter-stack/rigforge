@@ -299,7 +299,10 @@ control_update() {
     status="$state/update-status.json"
     UPDATE_START="" UPDATE_KEEP="" UPDATE_SLEPT=""
     _control_update_settle "$status"
-    [ -z "$UPDATE_SLEPT" ] || _control_update_relock || return 0
+    [ -z "$UPDATE_SLEPT" ] || _control_update_relock || {
+        warn "control-update: could not take the privileged control lock again; the staged update waits for the next run."
+        return 0
+    }
     _control_spool_claim "$state/spool" update "$status" "" "could not secure staged update (processing directory, move, or symlink)"
     [ -n "$staged" ] || return 0
     if ! [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
