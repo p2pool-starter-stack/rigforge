@@ -568,6 +568,7 @@
         "control-replay-pools",
         "access-tokens",
         "thread-profile",
+        "refresh-baseline",
         "shared-host",
         "selftest",
         "all"
