@@ -97,7 +97,7 @@ stand-ins skip checks the shell makes, so they are a ceiling, not a product.
 ## KVM guest
 
 Pending: a `rigforge/tier4-kvm` job on the head of this change runs the
-`docs_replay` driver, which measures `version`, `api-refresh`, `status`, `doctor --json`
+`docs_replay` driver right after the dry-run step, which measures `version`, `api-refresh`, `status`, `doctor --json`
 and `apply --dry-run` in the disposable guest (three measured repetitions,
 one warm-up, warm cache). The raw output and the job id are recorded here
 when the job completes.

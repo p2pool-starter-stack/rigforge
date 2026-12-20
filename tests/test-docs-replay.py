@@ -128,9 +128,9 @@ class Sequence(unittest.TestCase):
         self.assertIn(" baseline ", scripts[3])
         self.assertTrue(scripts[4].endswith(commands["dry-run"]))
         self.assertIn(" dry-run-check ", scripts[5])
-        self.assertTrue(scripts[6].endswith(commands["setup"]))
-        self.assertIn(" installed ", scripts[7])
-        self.assertIn("measure-refresh-baseline.sh", scripts[8])
+        self.assertIn("measure-refresh-baseline.sh", scripts[6])
+        self.assertTrue(scripts[7].endswith(commands["setup"]))
+        self.assertIn(" installed ", scripts[8])
         self.assertIn("uninstall --yes", scripts[9])
         self.assertIn(" removed ", scripts[10])
         self.assertEqual([call.args[0] for call in self.guest.reboot.call_args_list],
