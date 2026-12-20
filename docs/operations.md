@@ -898,19 +898,22 @@ How a change flows:
 
    **Update applier (#957).** The root oneshot `rigforge-control-update.service` (fired by
    `rigforge-control-update.path` on a spool file named `update-` plus a 16-character change id,
-   which an `update-check-*.json` intent never matches; installed whenever `control` is enabled, no
-   further opt-in) takes the staged intent under the privileged control lock and freezes it into
-   the root-only processing directory before acting on it, as the other consumers do. It then
-   revalidates the intent itself rather than trusting the receiver: the object may carry only
-   `tag` and `coordinator_version`, a `tag` must be `vX.Y.Z` and a `coordinator_version` `X.Y.Z`,
-   and an intent that waited more than 600 seconds is refused as expired. Only after that does it
-   decide by rig kind:
+   which an `update-check-*.json` intent never matches, or on the boot marker below; installed
+   whenever `control` is enabled, no further opt-in) takes the staged intent under the privileged
+   control lock and freezes it into the root-only processing directory before acting on it, as the
+   other consumers do. It then revalidates the intent itself rather than trusting the receiver: the
+   object may carry only `tag` and `coordinator_version`, a `tag` must be `vX.Y.Z` and a
+   `coordinator_version` `X.Y.Z`, and an intent that waited more than 600 seconds is refused as
+   expired. Only after that does it decide by rig kind:
 
    - **An appliance rig** hands off to the image updater, `pithead rig-update install` run from
      `/data/pithead`, with `--tag` from `tag` and `--max-version` from `coordinator_version`. The
      applier downloads and verifies nothing itself: the updater fetches the bundle over its own
      on-demand Tor client, checks the RAUC signature, refuses a target that is equal, older or above
-     the ceiling, writes the spare slot and reboots. The handoff is bounded to 9000 seconds.
+     the ceiling, writes the spare slot and reboots. The handoff is bounded to 9000 seconds, and the
+     applier releases the privileged control lock before it starts, so an apply or a restart is
+     never queued behind a download. As root it refuses to run an updater directory, script or
+     record that is not root-owned or that others can write.
    - **A DIY rig** refuses the intent with a reason that names the git `/upgrade` path, which stays
      the DIY route and is unchanged. The same refusal applies to an appliance image that carries no
      `pithead` updater.
@@ -926,21 +929,27 @@ How a change flows:
 
    | The updater | The record |
    |---|---|
-   | exits 0 and wrote `pending` (it is rebooting the rig) | `started` with `update.state` `pending`; non-terminal until the boot |
-   | exits non-zero after writing `pending` (the reboot was not confirmed) | the same, with a reason that says to reboot the rig |
+   | wrote `pending` (it is rebooting the rig), whether it then exits 0, exits non-zero or is cut off by the bound | `started` with `update.state` `pending`; non-terminal until the boot (the reason says to reboot the rig when the reboot was not confirmed) |
    | exits non-zero and wrote `refused` | `rejected`, `update.state` `refused`, nothing changed |
-   | exits non-zero without a new verdict, or exits 0 without `pending`, or outlives its bound | `failed` with a fixed reason |
+   | exits non-zero without a new verdict, or exits 0 without `pending`, or outlives its bound before writing `pending` | `failed` with a fixed reason |
    | the run dies before an outcome | `failed` naming the lost run, or, if the updater had already written `pending`, the `started` record above |
 
-   After the reboot the same oneshot runs once at boot, after `pithead-boot.service`, and settles a
-   `started` record that holds a `pending` verdict from the updater's record for the same target:
-   `updated` becomes `applied` and `rolled_back` becomes `rolled_back` (the updated slot never came
-   up and the bootloader fell back), each with `update.from` and `update.to`. It waits up to two
-   minutes for the updater to settle its own record; a record that no longer matches the pending
-   update becomes `failed`. While a `started` update record is under three hours old, a second
-   `POST /update` gets `409`, and so does `POST /restart`. A rollback to a release that has no update
-   verb makes the oneshot disable its watcher and remove both update units instead of running, as
-   for restart.
+   **Settling after the reboot.** While a `started` record is open the applier keeps a marker,
+   `update-settle`, in the state directory holding the boot id of the boot that wrote it, and the
+   path unit also watches that marker. An appliance renders its units under `/run`, and Pithead
+   re-runs RigForge's setup on every boot, which starts the path unit again; the marker is what
+   makes that start fire the oneshot, and the oneshot runs after `pithead-boot.service`, so the
+   updater has settled its own record by then. The oneshot settles a `started` record that holds a
+   `pending` verdict from the updater's record for the same target: `updated` becomes `applied`
+   and `rolled_back` becomes `rolled_back` (the updated slot never came up and the bootloader fell
+   back), each with `update.from` and `update.to`. After a boot it polls for two minutes at most;
+   in the same boot it is waiting for the reboot itself and polls for thirty. Either way it removes
+   the marker when it finishes, and a record the updater has not settled stays `started` until a
+   later request settles it first. A record that no longer matches the pending update, or a
+   `started` record with no handoff behind it (a run killed hard), becomes `failed`. While a
+   `started` update record is under three hours old, a second `POST /update` gets `409`. A rollback
+   to a release that has no update verb makes the oneshot disable its watcher and remove both
+   update units instead of running, as for restart.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the

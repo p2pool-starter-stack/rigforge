@@ -132,11 +132,25 @@ control_restart() {
 # shellcheck source=util/control-release.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-release.sh"
 
+_control_update_trusted() {
+    [ "$(id -u)" != 0 ] || [ -z "$(find -H "$@" -maxdepth 0 \( ! -user root -o -perm -020 -o -perm -002 \) 2>/dev/null)" ]
+}
+
+_control_update_marker() { printf '%s/update-settle' "${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}"; }
+
+_control_update_boot() { tr -d '[:space:]' <"${RIGFORGE_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null || true; }
+
+_control_update_mark() {
+    local base
+    base=$(cd -P -- "${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" 2>/dev/null && pwd -P) || return 0
+    (cd -P -- "$base" && _control_status_put "$base" update-settle "$(_control_update_boot)") 2>/dev/null || true
+}
+
 _control_update_verdict() {
     local f="${RIGFORGE_PITHEAD_DIR:-/data/pithead}/rig-update.json" row
     UPDATE_V_STATE="" UPDATE_V_FROM="" UPDATE_V_TO="" UPDATE_V_TS=0
-    [ -f "$f" ] && [ ! -L "$f" ] || return 1
-    row=$(head -c 65536 "$f" 2>/dev/null | jq -r 'select(type == "object") | [(.state | if type == "string" and test("^(pending|refused|updated|rolled_back)$") then . else "" end), (.from | if type == "string" and test("^[0-9]{1,6}(\\.[0-9]{1,6}){2}$") then . else "" end), (.to | if type == "string" and test("^[0-9]{1,6}(\\.[0-9]{1,6}){2}$") then . else "" end), (.ts | if type == "number" and . >= 0 and . < 1e12 then floor else 0 end)] | join("|")' 2>/dev/null) || return 1
+    [ -f "$f" ] && [ ! -L "$f" ] && _control_update_trusted "$f" || return 1
+    row=$(timeout 5 head -c 65536 "$f" 2>/dev/null | jq -r 'select(type == "object") | [(.state | if type == "string" and test("\\A(pending|refused|updated|rolled_back)\\z") then . else "" end), (.from | if type == "string" and test("\\A[0-9]{1,6}(\\.[0-9]{1,6}){2}\\z") then . else "" end), (.to | if type == "string" and test("\\A[0-9]{1,6}(\\.[0-9]{1,6}){2}\\z") then . else "" end), (.ts | if type == "number" and . >= 0 and . < 1e12 then floor else 0 end)] | join("|")' 2>/dev/null) || return 1
     [ -n "$row" ] || return 1
     IFS='|' read -r UPDATE_V_STATE UPDATE_V_FROM UPDATE_V_TO UPDATE_V_TS <<<"$row"
     [ -n "$UPDATE_V_STATE" ]
@@ -147,49 +161,75 @@ _control_update_obj() {
 }
 
 _control_update_settle() {
-    local f="$1" row cid to tries="${CONTROL_UPDATE_SETTLE_TRIES:-24}" i=0
-    [ -f "$f" ] && [ ! -L "$f" ] || return 0
-    row=$(head -c 65536 "$f" 2>/dev/null | jq -r 'select(type == "object" and .status == "started" and (.update | type == "object") and .update.state == "pending") | [(.change_id // ""), (.update.to // "")] | join("|")' 2>/dev/null) || return 0
+    local f="$1" marker row cid to tries i=0 boot was
+    marker=$(_control_update_marker)
+    row=""
+    if [ -f "$f" ] && [ ! -L "$f" ]; then
+        row=$(timeout 5 head -c 65536 "$f" 2>/dev/null | jq -r 'select(type == "object" and .status == "started") | [(.change_id // ""), (if (.update | type) == "object" and .update.state == "pending" then (.update.to // "") else "" end)] | join("|")' 2>/dev/null) || row=""
+    fi
     IFS='|' read -r cid to <<<"$row"
-    [[ "$cid" =~ ^[0-9a-f]{16}$ ]] && [[ "$to" =~ ^[0-9]{1,6}(\.[0-9]{1,6}){2}$ ]] || return 0
+    if ! [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
+        rm -f "$marker"
+        return 0
+    fi
+    if [ -z "$to" ]; then
+        _control_status "$f" failed "$cid" "" "the update run ended before recording an outcome (aborted or killed); check this rig's journal (journalctl -u rigforge-control-update)" ""
+        warn "control-update: $cid — a previous run ended before recording an outcome."
+        rm -f "$marker"
+        return 0
+    fi
+    [[ "$to" =~ ^[0-9]{1,6}(\.[0-9]{1,6}){2}$ ]] || {
+        rm -f "$marker"
+        return 0
+    }
+    tries="${CONTROL_UPDATE_SETTLE_TRIES:-24}"
+    boot=$(_control_update_boot)
+    was=""
+    if [ -f "$marker" ] && [ ! -L "$marker" ]; then was=$(timeout 5 head -c 64 "$marker" 2>/dev/null | tr -d '[:space:]') || was=""; fi
+    [ -z "$boot" ] || [ "$was" != "$boot" ] || tries="${CONTROL_UPDATE_REBOOT_TRIES:-360}"
     while :; do
         if ! _control_update_verdict || [ "$UPDATE_V_TO" != "$to" ]; then
             _control_status "$f" failed "$cid" "" "the image updater's record no longer matches this update; check this rig" ""
             warn "control-update: $cid — the image updater's record does not match the update that was pending."
-            return 0
+            break
         fi
         case "$UPDATE_V_STATE" in
         updated)
             RIGFORGE_CONTROL_UPDATE=$(_control_update_obj) _control_status "$f" applied "$cid" "" "" ""
             log "control-update: $cid applied — this rig now runs v$to."
-            return 0
+            break
             ;;
         rolled_back)
             RIGFORGE_CONTROL_UPDATE=$(_control_update_obj) _control_status "$f" rolled_back "$cid" "" "the updated image did not come up and the bootloader fell back; this rig runs the previous version" ""
             warn "control-update: $cid rolled back — the updated image never came up."
-            return 0
+            break
             ;;
         pending) ;;
         *)
             _control_status "$f" failed "$cid" "" "the image updater's record no longer matches this update; check this rig" ""
-            return 0
+            break
             ;;
         esac
         i=$((i + 1))
-        [ "$i" -lt "$tries" ] || {
+        if [ "$i" -ge "$tries" ]; then
             warn "control-update: $cid — the image updater has not settled the update yet."
-            return 0
-        }
+            break
+        fi
+        exec 8>&-
         sleep "${CONTROL_UPDATE_SETTLE_SLEEP:-5}"
     done
+    rm -f "$marker"
 }
 
 _control_update_incomplete() {
-    if [ -z "${RIGFORGE_CONTROL_TERMINAL_WRITTEN:-}" ] && [ "${#RIGFORGE_CONTROL_RUN[@]}" -eq 4 ] && _control_update_verdict && [ "$UPDATE_V_STATE" = pending ] && [ "$UPDATE_V_TS" -ge "${UPDATE_START:-0}" ]; then
+    UPDATE_KEEP="${UPDATE_KEEP:-}"
+    if [ -z "${RIGFORGE_CONTROL_TERMINAL_WRITTEN:-}" ] && [ -n "${UPDATE_START:-}" ] && [ "${#RIGFORGE_CONTROL_RUN[@]}" -eq 4 ] && _control_update_verdict && [ "$UPDATE_V_STATE" = pending ] && [ "$UPDATE_V_TS" -ge "$UPDATE_START" ]; then
         RIGFORGE_CONTROL_UPDATE=$(_control_update_obj) _control_status "${RIGFORGE_CONTROL_RUN[0]}" started "${RIGFORGE_CONTROL_RUN[1]}" "" "the image updater verified the update and is rebooting this rig; the verdict is recorded after the boot" ""
         RIGFORGE_CONTROL_TERMINAL_WRITTEN=1
+        UPDATE_KEEP=1
     fi
     _control_run_incomplete
+    [ -n "$UPDATE_KEEP" ] || rm -f "$(_control_update_marker)"
 }
 
 _control_update_handoff() {
@@ -197,6 +237,7 @@ _control_update_handoff() {
     local -a args=()
     [ -z "$1" ] || args+=(--tag "$1")
     [ -z "$2" ] || args+=(--max-version "$2")
+    exec 8>&-
     UPDATE_START=$(date +%s)
     (cd "$dir" && timeout "$limit" ./pithead rig-update install ${args[@]+"${args[@]}"}) >&2 || rc=$?
     if _control_update_verdict && [ "$UPDATE_V_TS" -ge "$UPDATE_START" ]; then fresh=1; fi
@@ -209,6 +250,7 @@ control_update() {
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_VERB=update
     status="$state/update-status.json"
+    UPDATE_START="" UPDATE_KEEP=""
     _control_update_settle "$status"
     _control_spool_claim "$state/spool" update "$status" "" "could not secure staged update (processing directory, move, or symlink)"
     [ -n "$staged" ] || return 0
@@ -240,14 +282,19 @@ control_update() {
     elif ! [ -f "$dir/pithead" ] || ! [ -x "$dir/pithead" ]; then
         _control_status "$status" rejected "$cid" "" "this appliance image carries no pithead updater; nothing was updated" ""
         warn "control-update: $cid refused — no image updater at the appliance path."
+    elif ! _control_update_trusted "$dir" "$dir/pithead"; then
+        _control_status "$status" rejected "$cid" "" "refused: the image updater is not root-owned or is writable by others; nothing was changed" ""
+        warn "control-update: $cid refused — the image updater is not root-owned."
     else
         _control_status "$status" started "$cid" "" "" ""
+        _control_update_mark
         log "control-update: $cid handing off to the image updater (tag ${tag:-latest})..."
         _control_update_handoff "$tag" "$coord"
         _control_update_finish "$status" "$cid"
     fi
     trap - EXIT
     _control_run_incomplete
+    [ -n "$UPDATE_KEEP" ] || rm -f "$(_control_update_marker)"
     # shellcheck disable=SC2034
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=() RIGFORGE_CONTROL_ACTIVE=""
     return 0
@@ -256,14 +303,15 @@ control_update() {
 _control_update_finish() {
     local status="$1" cid="$2" rc="$UPDATE_RC" obj=""
     [ -z "$UPDATE_FRESH" ] || obj=$(_control_update_obj)
-    if [ "$rc" -eq 124 ]; then
-        _control_status "$status" failed "$cid" "" "the image updater did not finish within $UPDATE_LIMIT seconds; check this rig's journal (journalctl -u rigforge-control-update)" ""
-    elif [ -n "$UPDATE_FRESH" ] && [ "$UPDATE_V_STATE" = pending ]; then
+    if [ -n "$UPDATE_FRESH" ] && [ "$UPDATE_V_STATE" = pending ]; then
         local why="the image updater verified the update and is rebooting this rig; the verdict is recorded after the boot"
         [ "$rc" -eq 0 ] || why="the image updater wrote the update but did not confirm the reboot; reboot this rig to boot it; the verdict is recorded after the boot"
         RIGFORGE_CONTROL_UPDATE="$obj" _control_status "$status" started "$cid" "" "$why" ""
         RIGFORGE_CONTROL_TERMINAL_WRITTEN=1
+        UPDATE_KEEP=1
         log "control-update: $cid handed off; the verdict is recorded after the reboot."
+    elif [ "$rc" -eq 124 ]; then
+        _control_status "$status" failed "$cid" "" "the image updater did not finish within $UPDATE_LIMIT seconds; check this rig's journal (journalctl -u rigforge-control-update)" ""
     elif [ "$rc" -eq 0 ]; then
         _control_status "$status" failed "$cid" "" "the image updater finished without recording a pending update; check this rig's journal (journalctl -u rigforge-control-update)" ""
     elif [ -n "$UPDATE_FRESH" ] && [ "$UPDATE_V_STATE" = refused ]; then

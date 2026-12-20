@@ -6,11 +6,9 @@ After=pithead-boot.service
 Type=oneshot
 Environment=RIGFORGE_OPERATOR=rfop
 Environment=RIGFORGE_APPLIANCE=0
+Environment=HOME=/root
 RuntimeDirectory=rigforge-control
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
-ExecStart=/bin/sh -c 'if [ -f "$$0/systemd/rigforge-control-update.service.template" ]; then exec "$$0/rigforge.sh" control-update; fi; echo "rigforge-control-update: the installed RigForge release has no remote update; removing the update units" >&2; systemctl disable --now rigforge-control-update.path; systemctl --runtime disable --now rigforge-control-update.path; systemctl disable rigforge-control-update.service; rm -f "$$1/rigforge-control-update.path" "$$1/rigforge-control-update.service"; systemctl daemon-reload' @LIB@ @OUT@
+ExecStart=/bin/sh -c 'if [ -f "$$0/systemd/rigforge-control-update.service.template" ]; then exec "$$0/rigforge.sh" control-update; fi; echo "rigforge-control-update: the installed RigForge release has no remote update; removing the update units" >&2; systemctl disable --now rigforge-control-update.path; systemctl --runtime disable --now rigforge-control-update.path; rm -f "$$1/rigforge-control-update.path" "$$1/rigforge-control-update.service"; systemctl daemon-reload' @LIB@ @OUT@
 TimeoutStartSec=9300
-
-[Install]
-WantedBy=multi-user.target

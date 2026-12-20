@@ -26,16 +26,18 @@ with tempfile.TemporaryDirectory() as d:
 
     rec = os.path.join(state, guard["UPDATE_APPLY_FILE"])
     json.dump({"status": "started", "update": {"state": "pending"}}, open(rec, "w"))
-    assert guard["update_in_flight"](state)
-    assert guard["restart_blocker"](state) == guard["UPGRADE_BUSY"]
+    assert guard["update_apply_started"](state)
+    assert guard["authorize"]("Bearer " + MASTER, "s1", {MASTER}, {MASTER}, "update", state, (), MASTER)[0] == 409
+    assert guard["authorize"]("Bearer " + MASTER, "s1", {MASTER}, {MASTER}, "update-status", state, (), MASTER) is None
+    assert guard["restart_blocker"](state) is None
     stale = time.time() - guard["UPDATE_STARTED_TTL"] - 5
     os.utime(rec, (stale, stale))
-    assert not guard["update_in_flight"](state)
+    assert not guard["update_apply_started"](state)
     for terminal in ("applied", "failed", "rejected", "rolled_back"):
         json.dump({"status": terminal}, open(rec, "w"))
-        assert not guard["update_in_flight"](state), terminal
+        assert not guard["update_apply_started"](state), terminal
     open(rec, "w").write("{")
-    assert not guard["update_in_flight"](state)
+    assert not guard["update_apply_started"](state)
     os.unlink(rec)
     active = os.path.join(state, "active-update")
     open(active, "w").close()

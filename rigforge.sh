@@ -67,7 +67,7 @@ _pkg_marker="${RIGFORGE_PACKAGE_MARKER:-$(_script_dir)/.rigforge-package}"
 }
 for _v in RIGFORGE_LIB RIGFORGE_STATE; do [ -z "${!_v:-}" ] || [[ ${!_v} =~ ^/[A-Za-z0-9._/-]+$ ]] || exit "$(echo "rigforge: $_v must be a clean absolute path" >&2 && echo 1)"; done
 [ -z "${RIGFORGE_LIB:-}" ] || [ "$(id -u)" != 0 ] || [ -z "$(find -H "$RIGFORGE_LIB" -maxdepth 0 \( ! -user root -o -perm -020 -o -perm -002 \) 2>/dev/null)" ] || exit "$(echo "rigforge: RIGFORGE_LIB must be root-owned and not group/world-writable" >&2 && echo 1)"
-[ "${RIGFORGE_TEST_OVERRIDES:-0}" = 1 ] || unset XMRIG_VERSION XMRIG_COMMIT API_CMD DMIDECODE RDMSR_BIN SERVICE_NAME LOGROTATE_DIR GRUB_DEFAULT GRUB_DROPIN_DIR GRUB_CFG FSTAB LIMITS_CONF MODULES_LOAD_DIR MODULES_FILE SYSTEMD_DIR HUGEPAGES_1G_DIR BIN_DIR MEMINFO CPUINFO MSR_MODULE_DIR GOVERNOR_FILE HUGEPAGES_1G_NR NR_HUGEPAGES_FILE CPUFREQ_MAX CPU_SYSFS DMI_DIR SMT_CONTROL LOCKDOWN_FILE RIGFORGE_APPLIANCE_MARKER RIGFORGE_LEGACY_APPLIANCE_UNIT RIGFORGE_BIN RIGFORGE_PITHEAD_DIR
+[ "${RIGFORGE_TEST_OVERRIDES:-0}" = 1 ] || unset XMRIG_VERSION XMRIG_COMMIT API_CMD DMIDECODE RDMSR_BIN SERVICE_NAME LOGROTATE_DIR GRUB_DEFAULT GRUB_DROPIN_DIR GRUB_CFG FSTAB LIMITS_CONF MODULES_LOAD_DIR MODULES_FILE SYSTEMD_DIR HUGEPAGES_1G_DIR BIN_DIR MEMINFO CPUINFO MSR_MODULE_DIR GOVERNOR_FILE HUGEPAGES_1G_NR NR_HUGEPAGES_FILE CPUFREQ_MAX CPU_SYSFS DMI_DIR SMT_CONTROL LOCKDOWN_FILE RIGFORGE_APPLIANCE_MARKER RIGFORGE_LEGACY_APPLIANCE_UNIT RIGFORGE_BIN RIGFORGE_PITHEAD_DIR RIGFORGE_BOOT_ID_FILE
 # shellcheck source=util/config-apply-state.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/config-apply-state.sh"
 SCRIPT_DIR="${RIGFORGE_HOME:-$(_script_dir)}"
@@ -1381,7 +1381,7 @@ install_control() (
     _stop_control_receiver || return 1
     if [ "${CONTROL_MODE:-disabled}" = "disabled" ]; then
         local u units=()
-        for u in rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path rigforge-control-update.service; do [ ! -f "$SYSTEMD_DIR/$u" ] || units+=("$u"); done
+        for u in rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path; do [ ! -f "$SYSTEMD_DIR/$u" ] || units+=("$u"); done
         if [ "${#units[@]}" -gt 0 ]; then
             sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now "${units[@]}" 2>/dev/null || return 1
             sudo rm -f "$svc" "$usvc" "$upath" "$SYSTEMD_DIR"/rigforge-control-{apply,restart,update}.{service,path} && sudo systemctl daemon-reload 2>/dev/null || return 1
@@ -1415,7 +1415,7 @@ install_control() (
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
         sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-upgrade.path 2>/dev/null || return 1
     fi
-    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-control.service rigforge-control-update.service 2>/dev/null || return 1
+    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-control.service 2>/dev/null || return 1
     sudo systemctl restart rigforge-control.service || return 1
 )
 
@@ -2155,7 +2155,7 @@ uninstall() {
     fi
     if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-restart.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-update.path" ]; then
         # #308: tear down the remote-upgrade units too, or uninstall leaves a live code-update surface.
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path rigforge-control-update.service 2>/dev/null || true
+        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path 2>/dev/null || true
         sudo rm -f "$SYSTEMD_DIR/rigforge-control.service" "$SYSTEMD_DIR/rigforge-control-apply.service" "$SYSTEMD_DIR/rigforge-control-apply.path" \
             "$SYSTEMD_DIR/rigforge-control-upgrade.service" "$SYSTEMD_DIR/rigforge-control-upgrade.path" \
             "$SYSTEMD_DIR"/rigforge-control-{restart,update}.{service,path}

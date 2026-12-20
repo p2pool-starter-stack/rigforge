@@ -24,6 +24,7 @@ _REASONS = re.compile("|".join([
     re.escape("refused: the update request expired after waiting more than 600 seconds; nothing was requested"),
     re.escape("refused: this rig is not an appliance image; update it with the git upgrade path (control_upgrade); nothing was changed"),
     re.escape("this appliance image carries no pithead updater; nothing was updated"),
+    re.escape("refused: the image updater is not root-owned or is writable by others; nothing was changed"),
     re.escape("the image updater refused the update (exit ") + "[0-9]{1,3}" + re.escape("); its reason is in this rig's journal (journalctl -u rigforge-control-update); nothing was changed"),
     re.escape("the image updater did not finish within ") + "[0-9]{1,5}" + re.escape(" seconds; check this rig's journal (journalctl -u rigforge-control-update)"),
     re.escape("the image updater finished without recording a pending update; check this rig's journal (journalctl -u rigforge-control-update)"),

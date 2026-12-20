@@ -7614,7 +7614,9 @@ assert_contains "restart oneshot runs control-restart only from a checkout that 
 assert_eq "control enable writes the update oneshot and watcher without any opt-in (#957)" "$([ -f "$CPS/systemd/rigforge-control-update.service" ] && [ -f "$CPS/systemd/rigforge-control-update.path" ] && echo y || echo n)" "y"
 assert_contains "update path globs a sixteen-character change id, so it never fires on an update-check intent (#957)" "$(cat "$CPS/systemd/rigforge-control-update.path")" "PathExistsGlob=/var/lib/rigforge-control/spool/update-????????????????.json"
 assert_contains "update oneshot runs control-update only from a checkout that ships the update unit (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" '/systemd/rigforge-control-update.service.template" ]; then exec "$$0/rigforge.sh" control-update'
-assert_contains "update oneshot also runs at boot, to settle a pending verdict after the reboot (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "WantedBy=multi-user.target"
+assert_contains "update path also watches the boot marker, so a path unit started at boot settles a pending verdict after the reboot (#957)" "$(cat "$CPS/systemd/rigforge-control-update.path")" "PathExists=/var/lib/rigforge-control/update-settle"
+assert_absent "update oneshot has no [Install] section, because an appliance renders it under /run and a wants link would not survive the reboot (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "[Install]"
+assert_contains "update oneshot runs after the appliance boot unit has settled the updater's record (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "After=pithead-boot.service"
 assert_contains "update oneshot is bounded past its own handoff limit (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "TimeoutStartSec=9300"
 assert_contains "upgrade oneshot runs control-upgrade" "$(cat "$CPS/systemd/rigforge-control-upgrade.service")" "rigforge.sh control-upgrade"
 assert_contains "upgrade oneshot baked with the operator handback" "$(cat "$CPS/systemd/rigforge-control-upgrade.service")" "RIGFORGE_OPERATOR=rfop"

@@ -68,7 +68,7 @@ def authorize(header, source, tokens, update_tokens, scope=None, state_dir="", r
         return 401, "Unauthorized", "unauthorized"
     if scope in UPDATE_SCOPES and not any(hmac.compare_digest(auth, ("Bearer " + t).encode()) for t in update_tokens):
         return 403, "Forbidden", "this token is not granted the update scope"
-    if scope == "update" and update_in_flight(state_dir):
+    if scope == "update" and (update_in_flight(state_dir) or update_apply_started(state_dir)):
         return 409, "Conflict", "an update is already in flight"
     if scope in UPDATE_SCOPES:
         wait = request_wait(source, bool(master) and hmac.compare_digest(auth, ("Bearer " + master).encode()))
@@ -193,8 +193,6 @@ def update_apply_started(state_dir):
 def update_in_flight(state_dir):
     try:
         if any(n.startswith(("upgrade-", "update-")) and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
-            return True
-        if update_apply_started(state_dir):
             return True
         path = os.path.join(state_dir, "status.json")
         with open(path) as f:
