@@ -22,7 +22,7 @@ refused)
     ;;
 silent0) ;;
 silent1) exit 3 ;;
-hang) sleep 5 ;;
+hang) /bin/sleep 5 ;;
 die) kill -TERM "$CU_SELF" ;;
 symlinkverdict)
     printf '{"state":"pending","from":"2.0.3","to":"2.0.5","ts":%s}\n' "$now" >real.json
@@ -30,7 +30,7 @@ symlinkverdict)
     ;;
 hangpending)
     w pending
-    sleep 5
+    /bin/sleep 5
     ;;
 lockprobe)
     flock -xn "$CU_DIR/lock" true && echo free >>"$CU_DIR/lockprobe"
@@ -39,7 +39,7 @@ lockprobe)
 diepending)
     w pending
     kill -TERM "$CU_SELF"
-    sleep 1
+    /bin/sleep 1
     ;;
 esac
 exit 0
@@ -76,13 +76,13 @@ cu_run() {
         RIGFORGE_APPLIANCE="${CU_APPLIANCE:-1}"
         CONTROL_UPDATE_SETTLE_TRIES="${CU_TRIES:-2}"
         CONTROL_UPDATE_REBOOT_TRIES="${CU_REBOOT_TRIES:-4}"
-        sleep() {
-            echo "$1" >>"$d/sleeps"
-            if flock -xn "$d/lock" true; then echo free >>"$d/sleeplock"; else echo held >>"$d/sleeplock"; fi
-        }
+        mkdir -p "$d/bin"
+        printf '#!/bin/bash\necho "$1" >>"%s/sleeps"\nif flock -xn "%s/lock" true; then echo free >>"%s/sleeplock"; else echo held >>"%s/sleeplock"; fi\n' "$d" "$d" "$d" "$d" >"$d/bin/sleep"
+        chmod +x "$d/bin/sleep"
         if [ -n "${CU_ROOT:-}" ]; then
             RIGFORGE_TRUST_USER="$(command id -un)"
-            id() { echo 0; }
+            printf '#!/bin/bash\n[ "$*" = "-u" ] && echo 0 || exec /usr/bin/id "$@"\n' >"$d/bin/id"
+            chmod +x "$d/bin/id"
         fi
         if [ -n "${CU_LOCKED:-}" ]; then
             eval "$(declare -f _control_spool_claim | sed '1s/^_control_spool_claim/_cu_claim_orig/')"
@@ -94,9 +94,9 @@ cu_run() {
         export CU_DIR="$d" CU_MODE="$mode" CU_SELF="$BASHPID" CU_VMODE="${CU_VMODE:-}"
         set +e
         if [ -n "${CU_LOCKED:-}" ]; then
-            PATH="$STUBS:$PATH" _with_control_lock control_update >/dev/null 2>&1
+            PATH="$d/bin:$STUBS:$PATH" _with_control_lock control_update >/dev/null 2>&1
         else
-            PATH="$STUBS:$PATH" control_update >/dev/null 2>&1
+            PATH="$d/bin:$STUBS:$PATH" control_update >/dev/null 2>&1
         fi
     )
     cat "$d/state/update-status.json" 2>/dev/null
@@ -323,6 +323,15 @@ assert_eq "update: a record for a different target is never claimed as this upda
 rm -rf "$SANDBOX/cu-run"
 s="$(CU_NOSTUB=1 cu_run none none)"
 assert_eq "update: nothing staged and no record writes nothing" "$s" ""
+
+cu_run '{"tag":"v2.0.5"}' pending >/dev/null
+printf '{"state":"refused","from":"2.0.3","to":"2.0.5","ts":%s}\n' "$(date +%s)" >"$SANDBOX/cu-run/pithead/rig-update.json"
+s="$(CU_BOOT=boot-B CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"
+assert_eq "update: a pending record whose updater now says refused is failed rather than left open" "$(printf '%s' "$s" | jq -r .status)|$(cu_marker)" "failed|none"
+cu_run '{"tag":"v2.0.5"}' pending >/dev/null
+jq '.update.to = "garbage"' "$SANDBOX/cu-run/state/update-status.json" >"$SANDBOX/cu-r.json" && cp "$SANDBOX/cu-r.json" "$SANDBOX/cu-run/state/update-status.json"
+s="$(CU_BOOT=boot-B CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"
+assert_eq "update: a pending record with an unreadable target is dropped from the settle without a verdict" "$(printf '%s' "$s" | jq -r '.update.to')|$(cu_marker)" "garbage|none"
 
 echo "== unit: rigforge-control-update.service — a release without the update verb drops the update units (#957) =="
 cuu_run() {
