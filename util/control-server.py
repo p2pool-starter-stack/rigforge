@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Unprivileged authenticated RigForge control receiver (#236).
-
-It validates bounded apply/upgrade bodies and atomically stages them for separate root oneshots;
-the appliers revalidate every request. Bearer auth is mandatory and fails closed. GET /status
-serves pending, started, and terminal records with a derived age. Python stdlib only.
-"""
 import fcntl
 import hmac
 import json
@@ -34,7 +28,6 @@ WRITABLE = {"pools", "DONATION", "autotune", "watchdog", "watchdog_interval_min"
 # change is caught applier-side too.
 WATCHDOG_OFF = {"disabled", "false", "off", "none", ""}
 TEMP_MIN, TEMP_MAX = 40, 110
-
 
 CFG_PATH = MASTER_TOKEN = ""
 
@@ -132,7 +125,7 @@ def stage_change(spool, body_bytes, prefix="pending", cid=None):
     with open(os.path.join(spool, ".queue.lock"), "a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         names = os.listdir(spool)
-        if sum(n.startswith(".tmp-") or (n.endswith(".json") and n.startswith(("pending-", "upgrade-", "restart-", "release-"))) for n in names) >= MAX_PENDING:
+        if sum(n.startswith(".tmp-") or (n.endswith(".json") and n.startswith(("pending-", "upgrade-", "update-", "restart-", "release-"))) for n in names) >= MAX_PENDING:
             raise SpoolFull("control queue is full")
         tmp = os.path.join(spool, ".tmp-" + cid)
         final = os.path.join(spool, prefix + "-" + cid + ".json")
@@ -317,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if not self._authed({"/restart": "restart", "/release": "release"}.get(path)):
+        if not self._authed({"/restart": "restart", "/release": "release", "/update": "update"}.get(path)):
             return
         if path == "/restart":
             return self._send(*restart_response(STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "restart"})))
@@ -327,6 +320,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle_apply()
         if path == "/upgrade":
             return self._handle_upgrade()
+        if path == "/update":
+            body = self._read_json_body()
+            if body is not None:
+                self._send(*update_request(STATE_DIR, stage_change, body, CFG_PATH, RUNNING_VERSION))
+            return
         return self._send(404, "Not Found", {"error": "not found"})
 
     def _handle_upgrade(self):
@@ -402,6 +400,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 5:
         sys.exit("usage: control-server.py <bind> <port> <state-dir> <config.json>")
     bind, port, STATE_DIR, cfg = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+    RUNNING_VERSION = os.environ.get("RIGFORGE_VERSION", "")
     CFG_PATH = cfg
     TOKENS = load_tokens(cfg)
     UPDATE_TOKENS, RESTART_TOKENS, MASTER_TOKEN = load_update_tokens(cfg), load_restart_tokens(cfg), load_master_token(cfg)
