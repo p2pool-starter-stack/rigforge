@@ -41,12 +41,14 @@ if [ "$(uname -s)" = Linux ]; then
     if bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 2 --warmup 1 --label control-arm --out "$OUT" >"$OUT.stdout" 2>"$OUT.stderr"; then
         ok "measurement run completes on Linux"
         grep -q '^SUMMARY.control-arm.api-refresh.' "$OUT.stdout" && ok "summary covers api-refresh" || bad "summary covers api-refresh" "no api-refresh summary line"
+        grep -q $'^SUMMARY\tcontrol-arm\tversion\t' "$OUT.stdout" && ok "summary covers the version start-up proxy" || bad "summary covers the version start-up proxy" "no version summary line"
         grep -q $'^SUMMARY\tcontrol-arm\tstatus\t' "$OUT.stdout" && ok "summary covers status" || bad "summary covers status" "no status summary line"
         grep -q $'^SUMMARY\tcontrol-arm\tdoctor --json\t' "$OUT.stdout" || bad "summary covers doctor --json" "no doctor summary line"
         grep -q $'^SUMMARY\tcontrol-arm\tapply --dry-run\t' "$OUT.stdout" || bad "summary covers apply --dry-run" "no apply summary line"
         [ "$(awk -F'\t' '$1 == "control-arm" && $2 == "api-refresh" { n++ } END { print n + 0 }' "$OUT")" = 2 ] && ok "two measured api-refresh reps recorded" || bad "two measured api-refresh reps recorded" "raw row count differs"
-        grep -q $'^commit\t' "$OUT" && ok "raw output records the measured commit" || bad "raw output records the measured commit" "no commit line"
+        grep -q $'^commit\tcontrol-arm\t' "$OUT" && ok "raw output records the measured commit" || bad "raw output records the measured commit" "no commit line"
         awk -F'\t' '$1 == "control-arm" && $2 == "api-refresh" && $3 != 0 { bad = 1 } END { exit bad }' "$OUT" && ok "measured api-refresh ticks succeed" || bad "measured api-refresh ticks succeed" "a tick returned non-zero"
+        awk -F'\t' '$1 == "control-arm" && ($2 == "status" || $2 == "apply --dry-run") && $3 != 0 { bad = 1 } END { exit bad }' "$OUT" && ok "status and apply --dry-run run to completion on the fixture" || bad "status and apply --dry-run run to completion on the fixture" "a verb returned non-zero"
         awk -F'\t' '$1 == "control-arm" && $2 == "api-refresh" && ($7 + 0 < 1 || $8 + 0 < 1) { bad = 1 } END { exit bad }' "$OUT" && ok "spawn counts are recorded per tick" || bad "spawn counts are recorded per tick" "empty spawn count"
     else
         bad "measurement run completes on Linux" "$(cat "$OUT.stderr")"

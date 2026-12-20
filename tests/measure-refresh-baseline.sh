@@ -97,6 +97,9 @@ _measure_setup_fixture() {
     done
     printf '{ "HOME_DIR": "%s/rig/home", "pools": [{"url": "a.example:3333", "pass": "secret-a"}, {"url": "b.example:4444", "pass": "secret-b", "tls": true}], "autotune": "performance", "watchdog": "enabled", "max_temp_c": 85, "rig_id": "rig-1" }\n' "$root" >"$root/rig/config.json"
     printf '%s\n' "0.0.0-test" >"$root/rig/VERSION"
+    mkdir -p "$root/rig/home/worker/xmrig/build"
+    printf '#!/bin/sh\nexit 0\n' >"$root/rig/home/worker/xmrig/build/xmrig"
+    chmod +x "$root/rig/home/worker/xmrig/build/xmrig"
     printf '{"change_id":"s","status":"applied","reason":null}' >"$root/rig/ctl/status.json"
     local i
     for i in $(seq 1 20); do printf '{"change_id":"c%s","status":"applied","reason":null}' "$i" >"$root/rig/ctl/changes/c$i.json"; done
@@ -175,7 +178,7 @@ _measure_main() {
     trap 'rm -rf "$_MEASURE_TMP"' EXIT
     local fixture
     fixture="$(_measure_setup_fixture "$tmp/fixture")"
-    local -a verbs=("api-refresh" "status" "doctor --json" "apply --dry-run")
+    local -a verbs=("version" "api-refresh" "status" "doctor --json" "apply --dry-run")
     local raw="$tmp/raw.tsv"
     printf 'arm\tverb\trc\twall_s\tcpu_s\tpeak_rss_kib\tspawns\tjq_spawns\tcache\n' >"$raw"
     {
@@ -216,7 +219,10 @@ _measure_main() {
     if [ -n "$out" ]; then
         mkdir -p "$(dirname "$out")"
         {
-            printf 'commit\t%s\n' "$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || printf 'unknown')"
+            local i
+            for i in "${!scripts[@]}"; do
+                printf 'commit\t%s\t%s\n' "${labels[$i]}" "$(git -C "$(dirname "${scripts[$i]}")" rev-parse HEAD 2>/dev/null || printf 'unknown')"
+            done
             cat "$raw"
             cat "$tmp/summary.tsv"
         } >"$out"

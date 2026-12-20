@@ -1,0 +1,73 @@
+commit	pre-818	069c359daeeb616c7712ba5e6350b9f845fd3b77
+commit	control-818	283d370bc6402893efbb06c2152cf3ca346ee061
+arm	verb	rc	wall_s	cpu_s	peak_rss_kib	spawns	jq_spawns	cache
+pre-818	version	0	0.054	0.055	12024	18	0	warm
+pre-818	api-refresh	0	0.628	0.702	12020	257	120	warm
+pre-818	status	0	0.473	0.518	12012	183	80	warm
+pre-818	doctor --json	1	0.217	0.233	12032	85	38	warm
+pre-818	apply --dry-run	0	0.501	0.548	12092	198	84	warm
+control-818	version	0	0.032	0.033	12040	3	0	warm
+control-818	api-refresh	0	0.239	0.282	12052	88	52	warm
+control-818	status	0	0.143	0.159	12048	41	32	warm
+control-818	doctor --json	1	0.201	0.217	12032	68	38	warm
+control-818	apply --dry-run	0	0.180	0.200	12016	56	36	warm
+pre-818	version	0	0.054	0.056	12084	18	0	warm
+pre-818	api-refresh	0	0.647	0.720	12076	257	120	warm
+pre-818	status	0	0.476	0.520	11980	183	80	warm
+pre-818	doctor --json	1	0.226	0.241	12116	85	38	warm
+pre-818	apply --dry-run	0	0.497	0.544	12024	198	84	warm
+control-818	version	0	0.033	0.034	12116	3	0	warm
+control-818	api-refresh	0	0.242	0.281	12092	88	52	warm
+control-818	status	0	0.147	0.163	12084	41	32	warm
+control-818	doctor --json	1	0.200	0.214	11992	68	38	warm
+control-818	apply --dry-run	0	0.170	0.189	11980	56	36	warm
+pre-818	version	0	0.053	0.055	11980	18	0	warm
+pre-818	api-refresh	0	0.632	0.704	11980	257	120	warm
+pre-818	status	0	0.472	0.515	12092	183	80	warm
+pre-818	doctor --json	1	0.223	0.232	12048	85	38	warm
+pre-818	apply --dry-run	0	0.493	0.539	12088	198	84	warm
+control-818	version	0	0.032	0.033	12024	3	0	warm
+control-818	api-refresh	0	0.239	0.282	12032	88	52	warm
+control-818	status	0	0.146	0.161	12116	41	32	warm
+control-818	doctor --json	1	0.201	0.216	12116	68	38	warm
+control-818	apply --dry-run	0	0.172	0.192	12096	56	36	warm
+pre-818	version	0	0.051	0.052	12084	18	0	warm
+pre-818	api-refresh	0	0.630	0.702	12032	257	120	warm
+pre-818	status	0	0.482	0.525	11980	183	80	warm
+pre-818	doctor --json	1	0.221	0.237	12060	85	38	warm
+pre-818	apply --dry-run	0	0.501	0.549	12016	198	84	warm
+control-818	version	0	0.032	0.033	12052	3	0	warm
+control-818	api-refresh	0	0.238	0.279	12040	88	52	warm
+control-818	status	0	0.145	0.161	12084	41	32	warm
+control-818	doctor --json	1	0.199	0.214	12024	68	38	warm
+control-818	apply --dry-run	0	0.169	0.188	12024	56	36	warm
+pre-818	version	0	0.053	0.055	12052	18	0	warm
+pre-818	api-refresh	0	0.618	0.688	12084	257	120	warm
+pre-818	status	0	0.474	0.516	12060	183	80	warm
+pre-818	doctor --json	1	0.218	0.235	12076	85	38	warm
+pre-818	apply --dry-run	0	0.498	0.545	12116	198	84	warm
+control-818	version	0	0.031	0.032	12016	3	0	warm
+control-818	api-refresh	0	0.243	0.287	12048	88	52	warm
+control-818	status	0	0.146	0.162	12060	41	32	warm
+control-818	doctor --json	1	0.198	0.214	11980	68	38	warm
+control-818	apply --dry-run	0	0.176	0.195	12016	56	36	warm
+pre-818	version	0	0.055	0.056	12076	18	0	warm
+pre-818	api-refresh	0	0.631	0.706	12052	257	120	warm
+pre-818	status	0	0.466	0.506	12088	183	80	warm
+pre-818	doctor --json	1	0.225	0.242	12024	85	38	warm
+pre-818	apply --dry-run	0	0.505	0.551	12116	198	84	warm
+control-818	version	0	0.035	0.037	12092	3	0	warm
+control-818	api-refresh	0	0.245	0.286	12040	88	52	warm
+control-818	status	0	0.146	0.161	12032	41	32	warm
+control-818	doctor --json	1	0.198	0.213	12048	68	38	warm
+control-818	apply --dry-run	0	0.173	0.194	12084	56	36	warm
+pre-818	version	0	0.053	0.055	12060	18	0	warm
+pre-818	api-refresh	0	0.631	0.701	12032	257	120	warm
+pre-818	status	0	0.476	0.519	12092	183	80	warm
+pre-818	doctor --json	1	0.218	0.233	12040	85	38	warm
+pre-818	apply --dry-run	0	0.495	0.539	12040	198	84	warm
+control-818	version	0	0.031	0.032	12092	3	0	warm
+control-818	api-refresh	0	0.239	0.281	12084	88	52	warm
+control-818	status	0	0.144	0.161	12092	41	32	warm
+control-818	doctor --json	1	0.204	0.219	12096	68	38	warm
+control-818	apply --dry-run	0	0.175	0.195	12088	56	36	warm
