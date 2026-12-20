@@ -116,7 +116,7 @@ class Sequence(unittest.TestCase):
         self.root = Path(__file__).resolve().parent.parent
         self.guest = Mock()
         self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-        self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 9
+        self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 10
 
     def test_documents_drive_commands_across_both_reboots(self):
         with patch("builtins.print"):
@@ -130,8 +130,9 @@ class Sequence(unittest.TestCase):
         self.assertIn(" dry-run-check ", scripts[5])
         self.assertTrue(scripts[6].endswith(commands["setup"]))
         self.assertIn(" installed ", scripts[7])
-        self.assertIn("uninstall --yes", scripts[8])
-        self.assertIn(" removed ", scripts[9])
+        self.assertIn("measure-refresh-baseline.sh", scripts[8])
+        self.assertIn("uninstall --yes", scripts[9])
+        self.assertIn(" removed ", scripts[10])
         self.assertEqual([call.args[0] for call in self.guest.reboot.call_args_list],
                          [commands["reboot"], commands["reboot"]])
 
