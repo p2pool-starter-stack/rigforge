@@ -333,6 +333,13 @@ jq '.update.to = "garbage"' "$SANDBOX/cu-run/state/update-status.json" >"$SANDBO
 s="$(CU_BOOT=boot-B CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"
 assert_eq "update: a pending record with an unreadable target is dropped from the settle without a verdict" "$(printf '%s' "$s" | jq -r '.update.to')|$(cu_marker)" "garbage|none"
 
+if [ "$(uname -s)" = Linux ]; then
+    mkdir -p "$SANDBOX/cu-disp/spool"
+    s="$(RIGFORGE_CONTROL_LOCK="$SANDBOX/cu-disp.lock" RIGFORGE_CONTROL_STATE="$SANDBOX/cu-disp" bash "$SCRIPT" control-update 2>&1)"
+    assert_eq "update: the dispatcher knows control-update, takes the control lock and finds nothing staged" "$?|$(ls "$SANDBOX/cu-disp" | tr '\n' ' ')" "0|spool "
+    assert_contains "update: the dispatcher run says nothing was staged" "$s" "nothing staged"
+fi
+
 echo "== unit: rigforge-control-update.service — a release without the update verb drops the update units (#957) =="
 cuu_run() {
     local d="$SANDBOX/cuu" cmd

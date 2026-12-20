@@ -212,7 +212,7 @@ _control_update_settle() {
             warn "control-update: $cid rolled back — the updated image never came up."
             break
             ;;
-        pending) ;;
+        pending) : ;;
         *)
             _control_status "$f" failed "$cid" "" "the image updater's record no longer matches this update; check this rig" ""
             break
@@ -254,25 +254,8 @@ _control_update_handoff() {
     UPDATE_RC=$rc UPDATE_FRESH=$fresh UPDATE_LIMIT=$limit
 }
 
-control_update() {
-    [ "$OS_TYPE" != "Linux" ] && error "control-update is driven by the rigforge-control-update.path unit and is Linux-only."
-    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status cid staged acc tag="" coord="" dir="${RIGFORGE_PITHEAD_DIR:-/data/pithead}"
-    # shellcheck disable=SC2034
-    RIGFORGE_CONTROL_VERB=update
-    status="$state/update-status.json"
-    UPDATE_START="" UPDATE_KEEP="" UPDATE_SLEPT=""
-    _control_update_settle "$status"
-    [ -z "$UPDATE_SLEPT" ] || _control_update_relock || return 0
-    _control_spool_claim "$state/spool" update "$status" "" "could not secure staged update (processing directory, move, or symlink)"
-    [ -n "$staged" ] || return 0
-    if ! [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
-        rm -f -- "$staged" "$RIGFORGE_CONTROL_ACTIVE"
-        warn "control-update: refused a staged update with a malformed change id."
-        return 0
-    fi
-    # shellcheck disable=SC2034
-    RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "" "the update run ended before recording an outcome (aborted or killed); check this rig's journal (journalctl -u rigforge-control-update)")
-    trap _control_update_incomplete EXIT
+_control_update_dispatch() {
+    local status="$1" cid="$2" staged="$3" acc tag="" coord="" dir="${RIGFORGE_PITHEAD_DIR:-/data/pithead}"
     acc=$(stat -c %Y "$staged" 2>/dev/null) || acc=""
     if jq -e 'type == "object" and ((keys - ["tag", "coordinator_version"]) | length) == 0 and all(.[]; type == "string")' "$staged" >/dev/null 2>&1; then
         tag=$(jq -r '.tag // ""' "$staged" 2>/dev/null) || tag="?"
@@ -303,6 +286,28 @@ control_update() {
         _control_update_handoff "$tag" "$coord"
         _control_update_finish "$status" "$cid"
     fi
+}
+
+control_update() {
+    [ "$OS_TYPE" != "Linux" ] && error "control-update is driven by the rigforge-control-update.path unit and is Linux-only."
+    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status cid staged
+    # shellcheck disable=SC2034
+    RIGFORGE_CONTROL_VERB=update
+    status="$state/update-status.json"
+    UPDATE_START="" UPDATE_KEEP="" UPDATE_SLEPT=""
+    _control_update_settle "$status"
+    [ -z "$UPDATE_SLEPT" ] || _control_update_relock || return 0
+    _control_spool_claim "$state/spool" update "$status" "" "could not secure staged update (processing directory, move, or symlink)"
+    [ -n "$staged" ] || return 0
+    if ! [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
+        rm -f -- "$staged" "$RIGFORGE_CONTROL_ACTIVE"
+        warn "control-update: refused a staged update with a malformed change id."
+        return 0
+    fi
+    # shellcheck disable=SC2034
+    RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "" "the update run ended before recording an outcome (aborted or killed); check this rig's journal (journalctl -u rigforge-control-update)")
+    trap _control_update_incomplete EXIT
+    _control_update_dispatch "$status" "$cid" "$staged"
     trap - EXIT
     _control_run_incomplete
     [ -n "$UPDATE_KEEP" ] || _control_update_unmark
