@@ -342,3 +342,11 @@ _control_update_finish() {
     fi
     warn "control-update: $cid finished (exit $rc)."
 }
+_control_drain_superseded() {
+    local prefix="$1" winner="$2" f
+    while IFS= read -r f; do
+        { [ -n "$f" ] && [ "$f" != "$prefix-$winner.json" ]; } || continue
+        [[ "$f" =~ ^"$prefix"-([0-9a-f]{16})\.json$ ]] && _control_status "$3" superseded "${BASH_REMATCH[1]}" "$4" "superseded by $winner" ""
+        rm -rf -- "$f"
+    done <<<"$5"
+}
