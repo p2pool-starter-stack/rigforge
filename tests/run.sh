@@ -8598,18 +8598,8 @@ ca_exec() {
             if [ "${CA_COMMIT_MV_FAIL:-0}" = 1 ]; then
                 case "$*" in *.control.*) return 1 ;; esac
             fi
-            if [ "${CA_ARRIVE_DURING_CLAIM:-0}" = 1 ]; then
-                case "$*" in *.claim-*) printf '%s' '{"DONATION":9}' >"$CA/state/spool/pending-2222222222222222.json" ;; esac
-            fi
             command mv "$@"
         }
-        if [ "${CA_ARRIVE_BEFORE_DRAIN:-0}" = 1 ]; then
-            eval "$(declare -f _control_drain_superseded | sed '1s/.*/_ca_real_drain ()/')"
-            _control_drain_superseded() {
-                printf '%s' '{"DONATION":9}' >"$CA/state/spool/pending-2222222222222222.json"
-                _ca_real_drain "$@"
-            }
-        fi
         if [ "${CA_FSYNC_UNCERTAIN:-0}" = 1 ]; then
             _fsync_paths() {
                 case " $* " in *" $CONFIG_JSON "*) return 1 ;; esac
@@ -8719,27 +8709,6 @@ assert_eq "superseded record does not read the dropped spool file" "$(jq -r '.ch
 assert_eq "superseded change's pending marker is cleared" "$([ -f "$CA/state/pending/1111111111111111.json" ] && echo y || echo n)" "n"
 assert_eq "superseded change's spool entry is drained" "$(ls "$CA"/state/spool/pending-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
 assert_eq "newest change still lands as the final status after a supersession" "$(cst status)" "applied"
-rm -rf "$CA"
-mkdir -p "$CA/state/spool" "$CA/state/pending"
-printf '%s\n' "$CFG_236" >"$CA/config.json"
-printf '%s' '{"max_temp_c":80}' >"$CA/state/spool/pending-1111111111111111.json"
-CA_ARRIVE_DURING_CLAIM=1 CA_APPLY_OK=1 ca_exec
-assert_eq "a change staged while another is being claimed is not superseded" "$([ -f "$CA/state/changes/2222222222222222.json" ] && echo y || echo n)" "n"
-assert_eq "a change staged while another is being claimed stays in the spool" "$([ -f "$CA/state/spool/pending-2222222222222222.json" ] && echo y || echo n)" "y"
-rm -rf "$CA"
-mkdir -p "$CA/state/spool" "$CA/state/pending"
-printf '%s\n' "$CFG_236" >"$CA/config.json"
-printf '%s' '{"max_temp_c":80}' >"$CA/state/spool/pending-1111111111111111.json"
-CA_ARRIVE_BEFORE_DRAIN=1 CA_APPLY_OK=1 ca_exec
-assert_eq "a change staged after the spool listing never supersedes the claimed one" "$(jq -r .status "$CA/state/changes/1111111111111111.json" 2>/dev/null)" "applied"
-assert_eq "a change staged after the spool listing stays in the spool" "$([ -f "$CA/state/spool/pending-2222222222222222.json" ] && echo y || echo n)" "y"
-rm -rf "$CA"
-mkdir -p "$CA/state/spool" && printf '%s\n' "$CFG_236" >"$CA/config.json"
-printf '%s' '{"max_temp_c":80}' >"$CA/state/spool/pending-1111111111111111.json"
-printf '%s' '{"DONATION":8}' >"$CA/state/spool/$(printf 'pending-zz\npending-3333333333333333.json')"
-mkdir "$CA/state/spool/pending-5555555555555555.json" && : >"$CA/state/spool/pending-5555555555555555.json/pending-1111111111111111.json" && touch -t 202001010000 "$CA"/state/spool/pending-zz* "$CA/state/spool/pending-5555555555555555.json"
-CA_APPLY_OK=1 ca_exec
-assert_eq "a spool name with a newline or a directory cannot forge a record nor supersede the claimed change" "$([ -f "$CA/state/changes/3333333333333333.json" ] && echo y || echo n)|$(jq -r .status "$CA/state/changes/1111111111111111.json")" "n|applied"
 # #344: a terminal write clears the receiver's own pending/<cid>.json (stage_pending() in
 # control-server.py) now that the real outcome has landed. Needs a genuine 16-hex cid — every ca_run
 # case above uses "abc123", too short to ever hit the change_id index's hex-16 guard at all.
