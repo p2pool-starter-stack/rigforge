@@ -65,22 +65,40 @@ class Guest:
                           **{"input-data": base64.b64encode(script.encode()).decode(),
                              "capture-output": True})["pid"]
 
-    def run(self, script, timeout=60):
+    def run(self, script, timeout=60, label="guest command"):
         pid = self.start(script)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             status = self.agent("guest-exec-status", pid=pid)
             if status["exited"]:
-                if status.get("exitcode") != 0:
-                    raise ReplayError("guest check or documented command failed")
+                output = self._output(status)
+                if status.get("exitcode") != 0 or "signal" in status:
+                    outcome = f"exit {status['exitcode']}" if "exitcode" in status else f"signal {status['signal']}"
+                    raise ReplayError(f"{label} failed ({outcome}):\n{self._diagnostic(output)}")
                 if status.get("out-truncated"):
-                    raise ReplayError("guest command output was truncated")
-                return base64.b64decode(status.get("out-data", "")).decode()
+                    raise ReplayError(f"{label} output was truncated:\n{self._diagnostic(output)}")
+                return output
             time.sleep(1)
-        raise ReplayError("guest command timed out; discard the disposable VM")
+        raise ReplayError(f"{label} timed out; discard the disposable VM")
+
+    def _output(self, status):
+        parts = []
+        for key in ("out-data", "err-data"):
+            if status.get(key):
+                try:
+                    parts.append(base64.b64decode(status[key]).decode(errors="replace"))
+                except ValueError:
+                    parts.append("<undecodable guest output>")
+        return "".join(parts)
+
+    def _diagnostic(self, text):
+        text = text.rstrip()
+        if len(text) > 4000:
+            text = "...<truncated>...\n" + text[-4000:]
+        return text or "<no guest output>"
 
     def boot_id(self):
-        value = self.run("cat /proc/sys/kernel/random/boot_id\n").strip()
+        value = self.run("cat /proc/sys/kernel/random/boot_id\n", label="read boot ID").strip()
         return str(uuid.UUID(value))
 
     def reboot(self, script, timeout=300):
@@ -112,28 +130,28 @@ def replay(root, guest, config):
         raise PlatformError("disposable guest is not running")
     if ElementTree.fromstring(guest.virsh("dumpxml", guest.domain)).get("type") != "kvm":
         raise PlatformError("docs replay requires a KVM guest")
-    work = guest.run("umask 022; mktemp -d /var/tmp/rigforge-docs.XXXXXX\n").strip()
+    work = guest.run("umask 022; mktemp -d /var/tmp/rigforge-docs.XXXXXX\n", label="create guest scratch directory").strip()
     if not re.fullmatch(r"/var/tmp/rigforge-docs\.[A-Za-z0-9]+", work):
         raise ReplayError("invalid guest scratch directory")
     quoted = shlex.quote(work)
     helper = base64.b64encode((root / "tests/e2e-docs-guest.sh").read_bytes()).decode()
     prepared = base64.b64encode(config).decode()
     guest.run(f"chmod 755 {quoted}\ncd {quoted}\nprintf %s {helper} | base64 -d >check.sh\n"
-              f"mkdir -m 700 state\n" + commands["clone"], timeout=300)
-    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {prepared} | base64 -d >config.json\n")
+              f"mkdir -m 700 state\n" + commands["clone"], timeout=300, label="documented clone")
+    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {prepared} | base64 -d >config.json\n", label="write prepared config")
     check = f"bash {quoted}/check.sh"
     args = f"{quoted}/rigforge {quoted}/state"
-    guest.run(f"{check} baseline {args}\n")
-    guest.run(f"cd {quoted}/rigforge\n" + commands["dry-run"])
-    guest.run(f"{check} dry-run-check {args}\n")
+    guest.run(f"{check} baseline {args}\n", label="baseline check")
+    guest.run(f"cd {quoted}/rigforge\n" + commands["dry-run"], label="documented dry run")
+    guest.run(f"{check} dry-run-check {args}\n", label="dry-run check")
     print("PASS: documented clone and dry run preserved system state", flush=True)
-    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600)
+    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600, label="documented setup")
     guest.reboot(commands["reboot"])
-    guest.run(f"{check} installed {args}\n", timeout=600)
+    guest.run(f"{check} installed {args}\n", timeout=600, label="installed check")
     print("PASS: reboot autostart, donation, pool, shares and read-only API", flush=True)
-    guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh uninstall --yes\n", timeout=120)
+    guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh uninstall --yes\n", timeout=120, label="documented uninstall")
     guest.reboot(commands["reboot"])
-    guest.run(f"{check} removed {args}\n")
+    guest.run(f"{check} removed {args}\n", label="removed check")
     print("PASS: uninstall remained complete after reboot", flush=True)
 
 

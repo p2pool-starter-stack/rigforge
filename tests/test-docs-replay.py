@@ -77,6 +77,24 @@ class Agent(unittest.TestCase):
                 with self.assertRaises(ReplayError):
                     self.guest.run("true\n")
 
+    def test_exec_failure_names_step_exit_and_output(self):
+        status = {"exited": True, "exitcode": 3,
+                  "out-data": base64.b64encode(b"stdout line\n").decode(),
+                  "err-data": base64.b64encode(b"stderr line\n").decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaisesRegex(ReplayError,
+                                        r"installed check failed \(exit 3\):\nstdout line\nstderr line"):
+                self.guest.run("true\n", label="installed check")
+
+    def test_exec_failure_output_is_bounded_to_tail(self):
+        status = {"exited": True, "exitcode": 1,
+                  "out-data": base64.b64encode(b"x" * 9000 + b"tail").decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as caught:
+                self.guest.run("true\n", label="documented setup")
+        self.assertLess(len(str(caught.exception)), 4300)
+        self.assertTrue(str(caught.exception).endswith("tail"))
+
     def test_exec_preserves_script_and_decodes_output(self):
         status = {"exited": True, "exitcode": 0,
                   "out-data": base64.b64encode(b"done\n").decode()}
