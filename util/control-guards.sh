@@ -280,6 +280,9 @@ _control_update_dispatch() {
         _control_status "$status" rejected "$cid" "" "refused: the image updater is not root-owned or is writable by others; nothing was changed" ""
         warn "control-update: $cid refused — the image updater is not root-owned."
     else
+        # shellcheck disable=SC2034
+        RIGFORGE_CONTROL_RUN=("$status" "$cid" "" "the update run ended before recording an outcome (aborted or killed); check this rig's journal (journalctl -u rigforge-control-update)")
+        trap _control_update_incomplete EXIT
         _control_status "$status" started "$cid" "" "" ""
         _control_update_mark
         log "control-update: $cid handing off to the image updater (tag ${tag:-latest})..."
@@ -305,8 +308,7 @@ control_update() {
         return 0
     fi
     # shellcheck disable=SC2034
-    RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "" "the update run ended before recording an outcome (aborted or killed); check this rig's journal (journalctl -u rigforge-control-update)")
-    trap _control_update_incomplete EXIT
+    RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=()
     _control_update_dispatch "$status" "$cid" "$staged"
     trap - EXIT
     _control_run_incomplete
