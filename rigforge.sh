@@ -85,8 +85,6 @@ source "${RIGFORGE_LIB:-$(_script_dir)}/util/fetch-proxy.sh"
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/package-upgrade.sh"
 # shellcheck source=util/restore.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/restore.sh"
-# shellcheck source=util/systemd-units.sh
-source "${RIGFORGE_LIB:-$(_script_dir)}/util/systemd-units.sh"
 REAL_USER="${SUDO_USER:-${RIGFORGE_OPERATOR:-${USER:-$(id -un)}}}"
 CONFIG_JSON="$(_state_dir)/config.json"
 APPLIANCE_MARKER="${RIGFORGE_APPLIANCE_MARKER:-$(_state_dir)/.rigforge-appliance}"
