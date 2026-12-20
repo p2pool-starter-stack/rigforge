@@ -39,20 +39,21 @@ _measure_one() {
     local script="$1" label="$2" verb="$3" shift_cache="$4" fixture="$5" log="$6" out_dir="$7"
     local result
     : >"$log"
-    result="$(PATH="$fixture/bin:$fixture/realbin:$PATH" \
-        RIGFORGE_HOME="$fixture/rig" RIGFORGE_API_DATA="$fixture/rig/data" \
-        RIGFORGE_CONTROL_STATE="$fixture/rig/ctl" RIGFORGE_REVISION_KEY="$fixture/rig/revkey" \
-        RIGFORGE_CONFIG_META="$fixture/rig/meta.json" \
-        MEMINFO="$fixture/no-hw/meminfo" MSR_MODULE_DIR="$fixture/no-hw/msr-module" \
-        GOVERNOR_FILE="$fixture/no-hw/governor" HUGEPAGES_1G_NR="$fixture/no-hw/nr_1g" \
-        HUGEPAGES_1G_DIR="$fixture/no-hw/hugepages1G" CPUFREQ_MAX="$fixture/no-hw/cpufreq_max" \
-        CPU_SYSFS="$fixture/no-hw/cpu" RAPL_DIR="$fixture/no-hw/powercap" DMI_DIR="$fixture/no-hw/dmi" \
-        SMT_CONTROL="$fixture/no-hw/smt" LOCKDOWN_FILE="$fixture/no-hw/lockdown" \
-        NODE_SYSFS="$fixture/no-hw/node" THERMAL_ZONE="$fixture/no-hw/thermal" \
-        HWMON_DIR="$fixture/no-hw/hwmon" CPUINFO="$fixture/no-hw/cpuinfo" \
-        DMIDECODE="$fixture/no-hw/dmidecode-absent" RDMSR_BIN="$fixture/no-hw/rdmsr-absent" \
-        RIGFORGE_MAC_FILE="$fixture/no-hw/mac" RIGFORGE_CPUINFO="$fixture/no-hw/cpuinfo-identity" \
-        python3 - "$script" "$verb" "$out_dir" "$shift_cache" <<'PYEOF'
+    result="$(
+        PATH="$fixture/bin:$fixture/realbin:$PATH" \
+            RIGFORGE_HOME="$fixture/rig" RIGFORGE_API_DATA="$fixture/rig/data" \
+            RIGFORGE_CONTROL_STATE="$fixture/rig/ctl" RIGFORGE_REVISION_KEY="$fixture/rig/revkey" \
+            RIGFORGE_CONFIG_META="$fixture/rig/meta.json" \
+            MEMINFO="$fixture/no-hw/meminfo" MSR_MODULE_DIR="$fixture/no-hw/msr-module" \
+            GOVERNOR_FILE="$fixture/no-hw/governor" HUGEPAGES_1G_NR="$fixture/no-hw/nr_1g" \
+            HUGEPAGES_1G_DIR="$fixture/no-hw/hugepages1G" CPUFREQ_MAX="$fixture/no-hw/cpufreq_max" \
+            CPU_SYSFS="$fixture/no-hw/cpu" RAPL_DIR="$fixture/no-hw/powercap" DMI_DIR="$fixture/no-hw/dmi" \
+            SMT_CONTROL="$fixture/no-hw/smt" LOCKDOWN_FILE="$fixture/no-hw/lockdown" \
+            NODE_SYSFS="$fixture/no-hw/node" THERMAL_ZONE="$fixture/no-hw/thermal" \
+            HWMON_DIR="$fixture/no-hw/hwmon" CPUINFO="$fixture/no-hw/cpuinfo" \
+            DMIDECODE="$fixture/no-hw/dmidecode-absent" RDMSR_BIN="$fixture/no-hw/rdmsr-absent" \
+            RIGFORGE_MAC_FILE="$fixture/no-hw/mac" RIGFORGE_CPUINFO="$fixture/no-hw/cpuinfo-identity" \
+            python3 - "$script" "$verb" "$out_dir" "$shift_cache" <<'PYEOF'
 import resource
 import subprocess
 import sys
@@ -104,7 +105,8 @@ _measure_setup_fixture() {
 
 _measure_drop_caches() {
     [ "$(id -u)" = 0 ] || {
-        printf 'measure-refresh-baseline: --cold needs root to drop page cache\n' >&2; return 1
+        printf 'measure-refresh-baseline: --cold needs root to drop page cache\n' >&2
+        return 1
     }
     sync
     printf '3' >/proc/sys/vm/drop_caches
@@ -112,47 +114,59 @@ _measure_drop_caches() {
 
 _measure_main() {
     [ "$(uname -s)" = Linux ] || {
-        printf 'measure-refresh-baseline: Linux only (got %s)\n' "$(uname -s)" >&2; return 2
+        printf 'measure-refresh-baseline: Linux only (got %s)\n' "$(uname -s)" >&2
+        return 2
     }
     command -v python3 >/dev/null || {
-        printf 'measure-refresh-baseline: python3 is required\n' >&2; return 2
+        printf 'measure-refresh-baseline: python3 is required\n' >&2
+        return 2
     }
     command -v jq >/dev/null || {
-        printf 'measure-refresh-baseline: jq is required\n' >&2; return 2
+        printf 'measure-refresh-baseline: jq is required\n' >&2
+        return 2
     }
     local reps=5 warmup=1 cache=warm out="" cold=0
     local -a scripts=() labels=()
     while [ $# -gt 0 ]; do
         case "$1" in
         --script)
-            scripts+=("$2"); shift 2
+            scripts+=("$2")
+            shift 2
             ;;
         --label)
-            labels+=("$2"); shift 2
+            labels+=("$2")
+            shift 2
             ;;
         --reps)
-            reps="$2"; shift 2
+            reps="$2"
+            shift 2
             ;;
         --warmup)
-            warmup="$2"; shift 2
+            warmup="$2"
+            shift 2
             ;;
         --cold)
-            cold=1; shift
+            cold=1
+            shift
             ;;
         --out)
-            out="$2"; shift 2
+            out="$2"
+            shift 2
             ;;
         *)
-            printf 'measure-refresh-baseline: unknown option %s\n' "$1" >&2; return 2
+            printf 'measure-refresh-baseline: unknown option %s\n' "$1" >&2
+            return 2
             ;;
         esac
     done
     [ "${#scripts[@]}" -gt 0 ] || scripts=("$DEFAULT_SCRIPT")
     [ "${#labels[@]}" -ge "${#scripts[@]}" ] || {
-        printf 'measure-refresh-baseline: one --label per --script, in order\n' >&2; return 2
+        printf 'measure-refresh-baseline: one --label per --script, in order\n' >&2
+        return 2
     }
     [[ "$reps" =~ ^[1-9][0-9]*$ ]] && [[ "$warmup" =~ ^[0-9]+$ ]] || {
-        printf 'measure-refresh-baseline: --reps >= 1 and --warmup >= 0\n' >&2; return 2
+        printf 'measure-refresh-baseline: --reps >= 1 and --warmup >= 0\n' >&2
+        return 2
     }
     [ "$cold" -eq 0 ] || cache=cold
     local tmp
