@@ -4301,12 +4301,13 @@ _with_control_lock() {
 }
 _control_spool_take() {
     cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$3/${1##*/}" ] || exit 4
-    newest=$(ls -t -- "$2"-*.json 2>/dev/null | head -1) || true
+    listing=$(ls -dtq -- "$2"-*.json 2>/dev/null) || true
+    newest=${listing%%$'\n'*}
     [ -n "$newest" ] || exit 3
-    ls -t -- "$2"-*.json | tail -n +2 | while IFS= read -r f; do rm -f -- "$f"; done
-    cid=${newest%.json}
-    printf '%s\n' "${cid#"$2"-}"
-    _control_claim_staged "$newest" "${cid#"$2"-}" || exit 1
+    cid=${newest:${#2}+1:${#newest}-${#2}-6}
+    _control_drain_superseded "$2" "$cid" "$4" "$5" "${listing#"$newest"}"
+    staged=$(_control_claim_staged "$newest" "$cid") || { printf '%s\n' "$cid" && exit 1; }
+    printf '%s\n%s' "$cid" "$staged"
 }
 _control_spool_claim() {
     local base claimed="" rc=0
@@ -4315,7 +4316,7 @@ _control_spool_claim() {
     if [ "$rc" -eq 0 ]; then
         RIGFORGE_CONTROL_ACTIVE="$base/active-${2/pending/apply}"
         (cd -P -- "$base" && _control_status_put "$base" "${RIGFORGE_CONTROL_ACTIVE##*/}" "$$") 2>/dev/null || true
-        claimed=$(_control_spool_take "$1" "$2" "$base") || { rc=$? && rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true; }
+        claimed=$(_control_spool_take "$1" "$2" "$base" "$3" "$4") || { rc=$? && rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true; }
     fi
     cid=${claimed%%$'\n'*}
     case "$rc" in
