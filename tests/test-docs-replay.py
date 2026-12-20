@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import docs_replay
 from docs_replay import (Guest, PlatformError, ReplayError, block, candidate,
-                         check_config, recipes, replay)
+                         check_config, recipes, replay, source_vocabulary)
 
 
 class Markers(unittest.TestCase):
@@ -132,6 +132,45 @@ class Agent(unittest.TestCase):
         self.assertEqual(parts[1], "e2e-docs-guest: " + "x" * 184)
         self.assertEqual(parts[2], "e2e-docs-guest: first")
 
+    def test_exec_failure_reports_masked_product_errors_and_the_step(self):
+        text = (b"\x1b[0;32m[INFO]\x1b[0m starting 10.77.0.1:3333\n"
+                b"\x1b[1;33m[WARN]\x1b[0m cannot read /boot/grub/grub.cfg for user alice.\n"
+                b"\x1b[0;31m[ERROR]\x1b[0m Appliance mode refuses pool bench.example:3333, token=hunter2.\n")
+        status = {"exited": True, "exitcode": 1, "out-data": base64.b64encode(text).decode()}
+        self.guest.vocabulary = frozenset({"cannot", "read", "for", "user", "appliance", "mode", "refuses", "pool"})
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as caught:
+                self.guest.run("true\n", step="appliance setup")
+        message = str(caught.exception)
+        self.assertEqual(message, "guest check or documented command failed (step appliance setup): "
+                         "rigforge warn: cannot read _ for user _ | "
+                         "rigforge error: Appliance mode refuses pool _")
+        for leaked in ("10.77.0.1", "grub.cfg", "alice", "bench.example", "hunter2", "INFO"):
+            self.assertNotIn(leaked, message)
+
+    def test_identifying_and_marker_words_are_masked_even_when_the_product_uses_them(self):
+        self.guest.vocabulary = frozenset({"error", "pass", "fail", "bench", "root", "token", "pool", "mode"})
+        text = b"[ERROR] PASS: bench root token pool mode fail.\n"
+        status = {"exited": True, "exitcode": 1, "out-data": base64.b64encode(text).decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as caught:
+                self.guest.run("true\n")
+        self.assertEqual(str(caught.exception),
+                         "guest check or documented command failed: rigforge error: _ pool mode _")
+
+    def test_source_vocabulary_is_the_products_own_words(self):
+        vocabulary = source_vocabulary(Path(__file__).resolve().parent.parent)
+        for word in ("appliance", "uninstall", "error"):
+            self.assertIn(word, vocabulary)
+        self.assertNotIn("alice", vocabulary)
+
+    def test_merge_prefixes_the_script_with_a_stderr_redirect(self):
+        status = {"exited": True, "exitcode": 0, "out-data": ""}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]) as agent:
+            self.guest.run("echo x\n", merge=True)
+            sent = base64.b64decode(agent.call_args_list[0].kwargs["input-data"])
+        self.assertEqual(sent, b"exec 2>&1\necho x\n")
+
     def test_exec_failure_with_non_text_output_stays_generic(self):
         for data in (1, ["x"], "***not-base64***"):
             with self.subTest(data=data):
@@ -230,6 +269,9 @@ class Sequence(unittest.TestCase):
                               (30, "RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh"), (31, " appliance ")):
             with self.subTest(marker=marker):
                 self.assertIn(marker, scripts[index])
+        steps = [call.kwargs.get("step") for call in self.guest.run.call_args_list if call.kwargs.get("step")]
+        self.assertEqual(steps, ["candidate setup", "uninstall", "appliance config", "appliance setup", "appliance uninstall"])
+        self.assertTrue(all(call.kwargs.get("merge") for call in self.guest.run.call_args_list if call.kwargs.get("step")))
         self.assertEqual([call.args[0] for call in self.guest.reboot.call_args_list],
                          [commands["reboot"]] * 3)
 

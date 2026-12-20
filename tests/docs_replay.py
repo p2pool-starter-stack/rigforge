@@ -44,7 +44,36 @@ def recipes(root):
     return commands
 
 
-def failure_detail(status):
+def source_vocabulary(root):
+    words = set()
+    for path in [root / "rigforge.sh", *sorted((root / "util").glob("*.sh"))]:
+        words.update(word.lower() for word in re.findall(r"[A-Za-z]{2,}", path.read_text(errors="replace")))
+    return frozenset(words)
+
+
+MASKED_WORDS = frozenset({"localhost", "root", "ubuntu", "debian", "bench", "rig", "rigs", "pithead", "github", "wallet", "token",
+                          "tokens", "secret", "password", "passwords", "hostname", "pass", "passed", "fail", "failed", "skip",
+                          "skipped", "platform"})
+
+
+def product_lines(text, vocabulary):
+    found = []
+    for line in text.splitlines():
+        plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
+        match = re.match(r"\[(ERROR|WARN)\] (.*)$", plain)
+        if not match:
+            continue
+        words = []
+        for word in match.group(2).split():
+            core = re.fullmatch(r"([A-Za-z]+)[.,:;']?", word)
+            kept = word if core and core.group(1).lower() in vocabulary - MASKED_WORDS else "_"
+            if kept != "_" or not words or words[-1] != "_":
+                words.append(kept)
+        found.append(("rigforge " + match.group(1).lower() + ": " + " ".join(words))[:120])
+    return found[-3:]
+
+
+def failure_detail(status, vocabulary=frozenset()):
     data = status.get("out-data", "")
     if not isinstance(data, str):
         return ""
@@ -54,12 +83,14 @@ def failure_detail(status):
         return ""
     lines = [re.sub(r"[^A-Za-z0-9 ._:'()/=,-]", "?", line)[:200] for line in text.splitlines()
              if line.startswith(FAILURE_PREFIX)]
+    lines = product_lines(text, vocabulary) + lines[-7:]
     return ": " + " | ".join(lines[-7:]) if lines else ""
 
 
 class Guest:
-    def __init__(self, domain):
+    def __init__(self, domain, vocabulary=frozenset()):
         self.domain = str(uuid.UUID(domain))
+        self.vocabulary = vocabulary
 
     def virsh(self, *args):
         try:
@@ -83,14 +114,15 @@ class Guest:
                           **{"input-data": base64.b64encode(script.encode()).decode(),
                              "capture-output": True})["pid"]
 
-    def run(self, script, timeout=60):
-        pid = self.start(script)
+    def run(self, script, timeout=60, step=None, merge=False):
+        pid = self.start("exec 2>&1\n" + script if merge else script)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             status = self.agent("guest-exec-status", pid=pid)
             if status["exited"]:
                 if status.get("exitcode") != 0:
-                    raise ReplayError("guest check or documented command failed" + failure_detail(status))
+                    label = f" (step {step})" if step else ""
+                    raise ReplayError("guest check or documented command failed" + label + failure_detail(status, self.vocabulary))
                 if status.get("out-truncated"):
                     raise ReplayError("guest command output was truncated")
                 return base64.b64decode(status.get("out-data", "")).decode()
@@ -191,7 +223,7 @@ def replay(root, guest, config):
               "sudo ./rigforge.sh upgrade\n", timeout=2400)
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} upgraded {args}\n", timeout=900)
     print("PASS: remote upgrade from the previous release to the candidate kept shares landing", flush=True)
-    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600)
+    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600, step="candidate setup", merge=True)
     guest.reboot(commands["reboot"])
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} reapplied {args}\n", timeout=900)
     print("PASS: the candidate's setup re-run reserved HugePages through GRUB and survived a reboot", flush=True)
@@ -207,15 +239,17 @@ def replay(root, guest, config):
     guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh restore --yes {shlex.quote(archive)}\n", timeout=300)
     guest.run(f"E2E_RESTORED_CONFIG_SHA256={digest} {check} restored {args}\n", timeout=120)
     print("PASS: backup and restore round-tripped the config", flush=True)
-    guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh uninstall --yes\n", timeout=120)
+    guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh uninstall --yes\n", timeout=120, step="uninstall", merge=True)
     guest.reboot(commands["reboot"])
     guest.run(f"{check} removed {args}\n")
     print("PASS: uninstall remained complete after reboot", flush=True)
-    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {prepared} | base64 -d >config.json\n")
-    guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh\n", timeout=3600)
+    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {prepared} | base64 -d >config.json\n", step="appliance config", merge=True)
+    guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh\n", timeout=3600,
+              step="appliance setup", merge=True)
     guest.run(f"{check} appliance {args}\n", timeout=300)
     print("PASS: appliance mode ran with runtime-only units on the stock systemd guest", flush=True)
-    guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 ./rigforge.sh uninstall --yes\n", timeout=120)
+    guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 ./rigforge.sh uninstall --yes\n", timeout=120,
+              step="appliance uninstall", merge=True)
 
 
 def check_config(config):
@@ -253,7 +287,7 @@ def main():
     domain = os.environ.get("E2E_DOCS_VM_UUID", "")
     config = Path(os.environ["E2E_DOCS_CONFIG"]).read_bytes()
     check_config(config)
-    replay(root, Guest(domain), config)
+    replay(root, Guest(domain, source_vocabulary(root)), config)
 
 
 if __name__ == "__main__":

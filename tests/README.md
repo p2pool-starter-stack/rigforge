@@ -242,7 +242,7 @@ evidence. A failed guest step adds only the last seven lines starting `e2e-docs-
 the verifier printed (its assertion messages, or the line of a failing command),
 cut to 200 characters each with everything but letters, digits, spaces and
 `._:'()/=,-` replaced by `?`, so a red row names the failing assertion without
-exposing any other guest output or passing markup through. When xmrig is not
+exposing any other guest output or passing markup through. A failed step the driver itself runs (the setup re-run, uninstall and the appliance commands) also names the step and adds up to three rigforge `[ERROR]`/`[WARN]` lines with stderr merged in, in which every word that does not occur in `rigforge.sh` or `util/*.sh` (and every token with digits, paths, colons or addresses) is replaced by `_`. When xmrig is not
 active within the wait (after the reboot or after the upgrade), the verifier first
 prints the unit's `ActiveState`, `SubState`, `Result`, `ExecMainCode`, `ExecMainStatus`
 and `NRestarts` (values of 1 to 32 characters from `[A-Za-z0-9_-]`, otherwise `?`;
