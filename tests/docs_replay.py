@@ -56,24 +56,29 @@ MASKED_WORDS = frozenset({"localhost", "root", "ubuntu", "debian", "bench", "rig
                           "skipped", "platform"})
 
 
-def product_lines(text, vocabulary):
-    found = []
+def _mask(text, vocabulary):
+    words = []
+    for word in re.sub(r"\(exit ([0-9]{1,3})\)\.?", r"exit=\1", text).split():
+        core = re.fullmatch(r"([A-Za-z]+)[.,:;']?", word)
+        kept = word if (core and core.group(1).lower() in vocabulary - MASKED_WORDS) or re.fullmatch(r"exit=[0-9]{1,3}", word) else "_"
+        if kept != "_" or not words or words[-1] != "_":
+            words.append(kept)
+    return " ".join(words)
+
+
+def product_lines(text, vocabulary, generic):
+    tagged, other = [], []
     for line in text.splitlines():
-        plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
+        plain = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line).strip()
         match = re.match(r"\[(ERROR|WARN)\] (.*)$", plain)
-        if not match:
-            continue
-        words = []
-        for word in match.group(2).split():
-            core = re.fullmatch(r"([A-Za-z]+)[.,:;']?", word)
-            kept = word if core and core.group(1).lower() in vocabulary - MASKED_WORDS else "_"
-            if kept != "_" or not words or words[-1] != "_":
-                words.append(kept)
-        found.append(("rigforge " + match.group(1).lower() + ": " + " ".join(words))[:120])
-    return found[-3:]
+        if match:
+            tagged.append(("rigforge " + match.group(1).lower() + ": " + _mask(match.group(2), vocabulary))[:120])
+        elif generic and plain and not plain.startswith(("[INFO]", FAILURE_PREFIX)):
+            other.append(("rigforge output: " + _mask(plain, vocabulary))[:120])
+    return other[-4:] + tagged[-3:]
 
 
-def failure_detail(status, vocabulary=frozenset()):
+def failure_detail(status, vocabulary=frozenset(), generic=False):
     data = status.get("out-data", "")
     if not isinstance(data, str):
         return ""
@@ -83,7 +88,7 @@ def failure_detail(status, vocabulary=frozenset()):
         return ""
     lines = [re.sub(r"[^A-Za-z0-9 ._:'()/=,-]", "?", line)[:200] for line in text.splitlines()
              if line.startswith(FAILURE_PREFIX)]
-    lines = product_lines(text, vocabulary) + lines[-7:]
+    lines = product_lines(text, vocabulary, generic) + lines[-7:]
     return ": " + " | ".join(lines[-7:]) if lines else ""
 
 
@@ -122,7 +127,7 @@ class Guest:
             if status["exited"]:
                 if status.get("exitcode") != 0:
                     label = f" (step {step})" if step else ""
-                    raise ReplayError("guest check or documented command failed" + label + failure_detail(status, self.vocabulary))
+                    raise ReplayError("guest check or documented command failed" + label + failure_detail(status, self.vocabulary, bool(step)))
                 if status.get("out-truncated"):
                     raise ReplayError("guest command output was truncated")
                 return base64.b64decode(status.get("out-data", "")).decode()

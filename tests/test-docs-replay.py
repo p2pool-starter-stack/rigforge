@@ -164,6 +164,26 @@ class Agent(unittest.TestCase):
             self.assertIn(word, vocabulary)
         self.assertNotIn("alice", vocabulary)
 
+    def test_a_failed_step_also_reports_masked_output_lines_and_the_exit_code(self):
+        self.guest.vocabulary = frozenset({"fatal", "could", "not", "resolve", "host", "aborted", "while", "compiling", "xmrig", "build", "output", "last", "lines", "error", "rigforge"})
+        text = (b"fatal: unable to access 'https://github.com/xmrig/xmrig.git/': Could not resolve host: github.com\n"
+                b"[ERROR] rigforge aborted while compiling XMRig (exit 128).\n"
+                b"  Build output is in: /root/work/build.log last lines:\n")
+        status = {"exited": True, "exitcode": 1, "out-data": base64.b64encode(text).decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as caught:
+                self.guest.run("true\n", step="appliance setup")
+        message = str(caught.exception)
+        self.assertIn("rigforge output: fatal: _ Could not resolve host: _", message)
+        self.assertIn("rigforge error: rigforge aborted while compiling XMRig exit=128", message)
+        for leaked in ("github", "xmrig.git", "/root", "build.log"):
+            self.assertNotIn(leaked, message)
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as quiet:
+                self.guest.run("true\n")
+        self.assertNotIn("rigforge output", str(quiet.exception))
+        self.assertIn("rigforge error: rigforge aborted while compiling XMRig exit=128", str(quiet.exception))
+
     def test_merge_prefixes_the_script_with_a_stderr_redirect(self):
         status = {"exited": True, "exitcode": 0, "out-data": ""}
         with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]) as agent:
