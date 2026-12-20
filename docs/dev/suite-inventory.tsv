@@ -233,7 +233,7 @@ section	unit: apply() and _control_do_apply propagate a watchdog render failure 
 section	unit: control_apply orchestration + rollback (#236)	run.sh	unit: control_apply orchestration + rollback (#236)	77	-
 sourced	tests/test-control-upgrade.sh	run.sh	unit: control_apply orchestration + rollback (#236)	68	-
 sourced	tests/test-control-restart.sh	run.sh	unit: control_apply orchestration + rollback (#236)	32	-
-sourced	tests/test-control-update.sh	run.sh	unit: control_apply orchestration + rollback (#236)	72	-
+sourced	tests/test-control-update.sh	run.sh	unit: control_apply orchestration + rollback (#236)	79	-
 sourced	tests/test-fetch-proxy.sh	run.sh	unit: control_apply orchestration + rollback (#236)	101	-
 sourced	tests/test-package-mode.sh	run.sh	unit: control_apply orchestration + rollback (#236)	30	-
 sourced	tests/test-log-redact.sh	run.sh	unit: control_apply orchestration + rollback (#236)	158	-

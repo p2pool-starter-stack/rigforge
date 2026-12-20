@@ -6,7 +6,10 @@ cu_stub() {
 #!/bin/bash
 echo "$*" >>"$CU_DIR/args"
 now=$(date +%s)
-w() { printf '{"state":"%s","from":"2.0.3","to":"2.0.5","ts":%s%s}\n' "$1" "$now" "${2:-}" >rig-update.json; }
+w() {
+    printf '{"state":"%s","from":"2.0.3","to":"2.0.5","ts":%s%s}\n' "$1" "$now" "${2:-}" >rig-update.json
+    [ -z "${CU_VMODE:-}" ] || chmod "$CU_VMODE" rig-update.json
+}
 case "$CU_MODE" in
 pending) w pending ;;
 pendingfail)
@@ -21,6 +24,10 @@ silent0) ;;
 silent1) exit 3 ;;
 hang) sleep 5 ;;
 die) kill -TERM "$CU_SELF" ;;
+symlinkverdict)
+    printf '{"state":"pending","from":"2.0.3","to":"2.0.5","ts":%s}\n' "$now" >real.json
+    ln -sf real.json rig-update.json
+    ;;
 hangpending)
     w pending
     sleep 5
@@ -69,9 +76,22 @@ cu_run() {
         RIGFORGE_APPLIANCE="${CU_APPLIANCE:-1}"
         CONTROL_UPDATE_SETTLE_TRIES="${CU_TRIES:-2}"
         CONTROL_UPDATE_REBOOT_TRIES="${CU_REBOOT_TRIES:-4}"
-        sleep() { echo "$1" >>"$d/sleeps"; }
-        [ -z "${CU_ROOT:-}" ] || id() { echo 0; }
-        export CU_DIR="$d" CU_MODE="$mode" CU_SELF="$BASHPID"
+        sleep() {
+            echo "$1" >>"$d/sleeps"
+            if flock -xn "$d/lock" true; then echo free >>"$d/sleeplock"; else echo held >>"$d/sleeplock"; fi
+        }
+        if [ -n "${CU_ROOT:-}" ]; then
+            RIGFORGE_TRUST_USER="$(command id -un)"
+            id() { echo 0; }
+        fi
+        if [ -n "${CU_LOCKED:-}" ]; then
+            eval "$(declare -f _control_spool_claim | sed '1s/^_control_spool_claim/_cu_claim_orig/')"
+            _control_spool_claim() {
+                if flock -xn "$d/lock" true; then echo free >>"$d/claimlock"; else echo held >>"$d/claimlock"; fi
+                _cu_claim_orig "$@"
+            }
+        fi
+        export CU_DIR="$d" CU_MODE="$mode" CU_SELF="$BASHPID" CU_VMODE="${CU_VMODE:-}"
         set +e
         if [ -n "${CU_LOCKED:-}" ]; then
             PATH="$STUBS:$PATH" _with_control_lock control_update >/dev/null 2>&1
@@ -154,6 +174,12 @@ s="$(CU_NOSTUB=1 cu_run '{}' pending)"
 assert_eq "update: an appliance without pithead refuses and records why" "$(printf '%s' "$s" | jq -r .status)" "rejected"
 assert_contains "update: the missing updater is named" "$s" "carries no pithead updater"
 
+s="$(CU_ROOT=1 CU_PERM=755 cu_run '{}' pending)"
+assert_eq "update: a root applier runs an updater directory only it owns and others cannot write" "$(printf '%s' "$s" | jq -r .status)|$(cu_args)" "started|rig-update install|"
+s="$(CU_ROOT=1 CU_VMODE=666 cu_run '{}' pending)"
+assert_eq "update: a root applier takes no verdict from a record that others can write" "$(printf '%s' "$s" | jq -r .status)" "failed"
+s="$(cu_run '{}' symlinkverdict)"
+assert_eq "update: a record that is a symlink is never read, so no verdict is taken from it" "$(printf '%s' "$s" | jq -r .status)" "failed"
 s="$(CU_ROOT=1 CU_PERM=777 cu_run '{}' pending)"
 assert_eq "update: a root applier refuses an updater directory that others can write, never running it" "$(printf '%s' "$s" | jq -r .status)|$(wc -c <"$SANDBOX/cu-run/args" | tr -d ' ')" "rejected|0"
 assert_contains "update: the untrusted-updater refusal is named" "$s" "not root-owned or is writable by others"
@@ -259,19 +285,32 @@ if [ -n "$CU_PY" ]; then
 fi
 cu_run '{"tag":"v2.0.5"}' pending >/dev/null
 s="$(CU_BOOT=boot-B CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"
-assert_eq "update: after a boot, an updater that has not settled the update leaves the pending record and polls only the short bound, then drops the marker" "$(printf '%s' "$s" | jq -r '[.status, .update.state] | join("|")')|$(cu_sleeps)|$(cu_marker)" "started|pending|1|none"
+assert_eq "update: after a boot, an updater that has not settled the update is polled only the short bound, then the record fails and the marker is dropped" "$(printf '%s' "$s" | jq -r .status)|$(cu_sleeps)|$(cu_marker)" "failed|1|none"
+assert_contains "update: the unsettled record says so" "$s" "had not settled the update when the wait ended"
+if [ -n "$CU_PY" ]; then
+    assert_eq "update: the unsettled reason is one the status route serves" "$(cu_view | jq -r '.reason != null')" "true"
+fi
 cu_run '{"tag":"v2.0.5"}' pending >/dev/null
 s="$(CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"
-assert_eq "update: before any reboot the settle waits the long reboot bound for the verdict, and still drops the marker if none comes" "$(printf '%s' "$s" | jq -r '[.status, .update.state] | join("|")')|$(cu_sleeps)|$(cu_marker)" "started|pending|3|none"
+assert_eq "update: before any reboot the settle waits the long reboot bound for the verdict, and fails the record and drops the marker if none comes" "$(printf '%s' "$s" | jq -r .status)|$(cu_sleeps)|$(cu_marker)" "failed|3|none"
+cu_run '{"tag":"v2.0.5"}' pending >/dev/null
+s="$(CU_LOCKED=1 CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"
+assert_eq "update: the control lock is free while the settle waits for the reboot and held again when it takes the next intent" "$(sort -u "$SANDBOX/cu-run/sleeplock" | tr '\n' ' ')|$(cat "$SANDBOX/cu-run/claimlock" 2>/dev/null | tr '\n' ' ')" "free |held "
 cu_run '{"tag":"v2.0.5"}' pending >/dev/null
 cu_boot updated
 s="$(CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"
 assert_eq "update: a verdict that arrives while waiting for the reboot is settled at once, without polling" "$(printf '%s' "$s" | jq -r .status)|$(cu_sleeps)|$(cu_marker)" "applied|0|none"
 cu_run '{"tag":"v2.0.5"}' pending >/dev/null
-printf '{"status":"started","change_id":"abc123def4567890"}\n' >"$SANDBOX/cu-run/state/update-status.json"
+jq '.ts = 1000' "$SANDBOX/cu-run/pithead/rig-update.json" >"$SANDBOX/cu-v.json" && cp "$SANDBOX/cu-v.json" "$SANDBOX/cu-run/pithead/rig-update.json"
+printf '{"status":"started","change_id":"abc123def4567890","applied_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$SANDBOX/cu-run/state/update-status.json"
 s="$(CU_BOOT=boot-B CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"
 assert_eq "update: a started record with no handoff behind it (a run killed hard) is failed after the next boot" "$(printf '%s' "$s" | jq -r .status)|$(cu_marker)" "failed|none"
 assert_contains "update: the lost run is named" "$s" "the update run ended before recording an outcome"
+cu_run '{"tag":"v2.0.5"}' pending >/dev/null
+cu_boot updated
+printf '{"status":"started","change_id":"abc123def4567890","applied_at":"2000-01-01T00:00:00Z"}\n' >"$SANDBOX/cu-run/state/update-status.json"
+s="$(CU_BOOT=boot-B CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"
+assert_eq "update: a started record whose updater did reach a verdict after it began is settled from that verdict, not failed" "$(printf '%s' "$s" | jq -r '[.status, .update.state] | join("|")')|$(cu_marker)" "applied|updated|none"
 cu_run '{"tag":"v2.0.5"}' pending >/dev/null
 rm -f "$SANDBOX/cu-run/pithead/rig-update.json"
 s="$(CU_BOOT=boot-B CU_KEEP=1 CU_NOSTUB=1 cu_run none none)"

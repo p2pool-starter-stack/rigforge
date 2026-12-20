@@ -939,17 +939,21 @@ How a change flows:
    path unit also watches that marker. An appliance renders its units under `/run`, and Pithead
    re-runs RigForge's setup on every boot, which starts the path unit again; the marker is what
    makes that start fire the oneshot, and the oneshot runs after `pithead-boot.service`, so the
-   updater has settled its own record by then. The oneshot settles a `started` record that holds a
-   `pending` verdict from the updater's record for the same target: `updated` becomes `applied`
-   and `rolled_back` becomes `rolled_back` (the updated slot never came up and the bootloader fell
-   back), each with `update.from` and `update.to`. After a boot it polls for two minutes at most;
-   in the same boot it is waiting for the reboot itself and polls for thirty. Either way it removes
-   the marker when it finishes, and a record the updater has not settled stays `started` until a
-   later request settles it first. A record that no longer matches the pending update, or a
-   `started` record with no handoff behind it (a run killed hard), becomes `failed`. While a
-   `started` update record is under three hours old, a second `POST /update` gets `409`. A rollback
-   to a release that has no update verb makes the oneshot disable its watcher and remove both
-   update units instead of running, as for restart.
+   updater has normally settled its own record by then. The oneshot settles a `started` record that
+   holds a `pending` verdict from the updater's record for the same target: `updated` becomes
+   `applied` and `rolled_back` becomes `rolled_back` (the updated slot never came up and the
+   bootloader fell back), each with `update.from` and `update.to`. After a boot it polls for two
+   minutes at most; in the same boot it is waiting for the reboot itself and polls for thirty, with
+   the privileged control lock released while it waits and taken again before it claims the next
+   intent. When the wait ends with the updater's record still pending, the update record becomes
+   `failed` ("had not settled the update when the wait ended") and the marker is removed, so a
+   later request is not held behind it; the updater's own record, and the rig's reported OS
+   version, still say what happened. A record that no longer matches the pending update, or a
+   `started` record with no handoff behind it (a run killed hard, which is settled from the
+   updater's record when that was written after the run began and otherwise failed), also ends
+   terminal. While a `started` update record is under three hours old, a second `POST /update`
+   gets `409`. A rollback to a release that has no update verb makes the oneshot disable its
+   watcher and remove both update units instead of running, as for restart.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the
