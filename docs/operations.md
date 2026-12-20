@@ -837,7 +837,8 @@ How a change flows:
    The body is empty or `{}`; any other body is `400`, and no URL, host or tag is ever accepted.
    Only `ACCESS_TOKEN` and the names in `ACCESS_TOKENS_UPDATE` may call it (`401` for a missing,
    wrong or derived read token, `403` for an ungranted named token). It is refused with `409`
-   while a check is staged or running, or while a control run (an upgrade, say) reports `started`,
+   while a check is staged or running, while an upgrade or a `POST /update` intent is staged, or while a
+   control run reports `started`,
    and with `429` plus `retry_after` inside 60 seconds of the last check. The root oneshot keeps
    its own root-owned 60-second stamp and records `throttled` for a request that reaches it
    sooner, whatever the receiver admitted, so a compromised receiver cannot make the rig dial out
