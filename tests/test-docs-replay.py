@@ -190,7 +190,7 @@ class Sequence(unittest.TestCase):
         self.root = Path(__file__).resolve().parent.parent
         self.guest = Mock()
         self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-        self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 19 +
+        self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 21 +
                                       ["a" * 64 + "\n", "backups/rigforge-backup-20261117-010203.tar.gz\n"] +
                                       [""] * 9)
         self.config = json.dumps({
@@ -205,7 +205,7 @@ class Sequence(unittest.TestCase):
             replay(self.root, self.guest, self.config)
         commands = recipes(self.root)
         scripts = [call.args[0] for call in self.guest.run.call_args_list]
-        self.assertEqual(len(scripts), 31)
+        self.assertEqual(len(scripts), 33)
         self.assertIn("mktemp -d /opt/rigforge-docs.XXXXXX", scripts[0])
         self.assertNotIn("/tmp", scripts[0])
         self.assertTrue(scripts[1].endswith(commands["clone"]))
@@ -221,24 +221,26 @@ class Sequence(unittest.TestCase):
                               (18, f"git fetch --quiet origin {self.CANDIDATE}"),
                               (19, f"E2E_EXPECTED_HEAD={self.CANDIDATE}"), (19, "check.sh upgraded"),
                               (19, "E2E_CONTROL_TOKEN="),
-                              (20, "sha256sum config.json"), (21, "backup --yes"),
-                              (23, "restore --yes backups/rigforge-backup-20261117-010203.tar.gz"),
-                              (24, "E2E_RESTORED_CONFIG_SHA256=" + "a" * 64),
-                              (25, "uninstall --yes"), (26, " removed "),
-                              (28, "RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh"), (29, " appliance ")):
+                              (20, commands["setup"]), (21, "check.sh reapplied"),
+                              (21, f"E2E_EXPECTED_HEAD={self.CANDIDATE}"), (21, "E2E_CONTROL_TOKEN="),
+                              (22, "sha256sum config.json"), (23, "backup --yes"),
+                              (25, "restore --yes backups/rigforge-backup-20261117-010203.tar.gz"),
+                              (26, "E2E_RESTORED_CONFIG_SHA256=" + "a" * 64),
+                              (27, "uninstall --yes"), (28, " removed "),
+                              (30, "RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh"), (31, " appliance ")):
             with self.subTest(marker=marker):
                 self.assertIn(marker, scripts[index])
         self.assertEqual([call.args[0] for call in self.guest.reboot.call_args_list],
-                         [commands["reboot"], commands["reboot"]])
+                         [commands["reboot"]] * 3)
 
     def test_bad_digest_or_archive_path_stops_before_restore(self):
         for digest, archive, stop in (
-                ("not-a-digest", "backups/rigforge-backup-20261117-010203.tar.gz", 21),
-                ("a" * 64, "backups/untrusted.tar.gz", 22)):
+                ("not-a-digest", "backups/rigforge-backup-20261117-010203.tar.gz", 23),
+                ("a" * 64, "backups/untrusted.tar.gz", 24)):
             with self.subTest(archive=archive):
                 self.guest.reset_mock()
                 self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-                self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 19 +
+                self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 21 +
                                               [digest + "\n", archive + "\n"])
                 with patch("builtins.print"), self.assertRaisesRegex(ReplayError, "digest|archive"):
                     replay(self.root, self.guest, self.config)

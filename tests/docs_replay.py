@@ -191,6 +191,10 @@ def replay(root, guest, config):
               "sudo ./rigforge.sh upgrade\n", timeout=2400)
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} upgraded {args}\n", timeout=900)
     print("PASS: remote upgrade from the previous release to the candidate kept shares landing", flush=True)
+    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600)
+    guest.reboot(commands["reboot"])
+    guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} reapplied {args}\n", timeout=900)
+    print("PASS: the candidate's setup re-run reserved HugePages through GRUB and survived a reboot", flush=True)
     digest = guest.run(f"cd {quoted}/rigforge\nsha256sum config.json | awk '{{print $1}}'\n").strip()
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ReplayError("config digest is unreadable")

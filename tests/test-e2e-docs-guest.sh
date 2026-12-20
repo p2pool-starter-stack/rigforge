@@ -209,31 +209,41 @@ rmdir "$T586/state/installed-boot-id"
 assert_rc "an unexpected command failure aborts the verifier" "$abort_rc" 1
 assert_contains "an unexpected abort names its line on stdout" "$abort_out" "e2e-docs-guest: command failed at line "
 : >"$T586/curl-count"
+CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present
+assert_rc "guest verifier proves reboot autostart, pool, shares, API and nft state" "$?" 0
+: >"$T586/curl-count"
+HEAD40="$(printf 'a%.0s' {1..40})"
 hp_run() {
-    CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present 2>&1
+    CASE_PHASE=reapplied guest586 FAKE_INSTALLED=1 FAKE_PEER=present E2E_EXPECTED_HEAD="$HEAD40" 2>&1
 }
+same_boot="$(hp_run)"
+assert_contains "reapplied fails when the guest did not reboot after the candidate setup" "$same_boot" "e2e-docs-guest: guest did not reboot after the candidate setup"
+printf 'boot-reapplied\n' >"$T586/boot-id"
+bad_head="$(CASE_PHASE=reapplied guest586 FAKE_INSTALLED=1 FAKE_PEER=present E2E_EXPECTED_HEAD="$(printf 'b%.0s' {1..40})" 2>&1)"
+assert_contains "reapplied fails when the checkout is not at the candidate commit" "$bad_head" "e2e-docs-guest: checkout is not at the candidate commit"
+: >"$T586/curl-count"
 hp_out="$(hp_run)"
-assert_contains "installed fails when GRUB defaults carry no HugePages reservation" "$hp_out" "e2e-docs-guest: GRUB defaults carry no HugePages reservation"
+assert_contains "reapplied fails when GRUB defaults carry no HugePages reservation" "$hp_out" "e2e-docs-guest: GRUB defaults carry no HugePages reservation"
 assert_eq_586 "the HugePages marker reports the defaults shape, no drop-ins, no flags and the live shape" "$(grep '^e2e-docs-guest: hugepages' <<<"$hp_out")" "e2e-docs-guest: hugepages grub defaults cmdline: quiet
 e2e-docs-guest: hugepages config flagged=0 total=0 live cmdline: root quiet"
 printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet hugepagesz=2M hugepages=1168 secret=hunter2"\n' >"$T586/grub"
 hp_out="$(hp_run)"
-assert_contains "installed fails when the generated GRUB config carries no HugePages reservation" "$hp_out" "e2e-docs-guest: generated GRUB config carries no HugePages reservation"
+assert_contains "reapplied fails when the generated GRUB config carries no HugePages reservation" "$hp_out" "e2e-docs-guest: generated GRUB config carries no HugePages reservation"
 mkdir -p "$T586/grub.d" && : >"$T586/grub.d/50-cloudimg-settings.cfg"
 printf '%s\n' "linux /boot/vmlinuz root=UUID=abc ro hugepagesz=2M hugepages=1168" >"$T586/grub.cfg"
 hp_out="$(hp_run)"
-assert_contains "installed fails when the booted command line carries no HugePages reservation" "$hp_out" "e2e-docs-guest: the booted kernel command line carries no HugePages reservation"
+assert_contains "reapplied fails when the booted command line carries no HugePages reservation" "$hp_out" "e2e-docs-guest: the booted kernel command line carries no HugePages reservation"
 assert_eq_586 "the HugePages marker lists drop-in names and masks values" "$(grep '^e2e-docs-guest: hugepages' <<<"$hp_out")" "e2e-docs-guest: hugepages grub defaults cmdline: quiet hugepagesz=N hugepages=N _
 e2e-docs-guest: hugepages grub drop-in 50-cloudimg-settings.cfg
 e2e-docs-guest: hugepages config flagged=1 total=0 live cmdline: root quiet"
 case "$hp_out" in *hunter2* | *abc*) bad "the HugePages marker never echoes values" "leaked" ;; *) ok "the HugePages marker never echoes values" ;; esac
 printf 'root=fixture quiet hugepagesz=2M hugepages=1168\n' >"$T586/cmdline"
 hp_out="$(hp_run)"
-assert_contains "installed fails when no 2 MiB HugePages are reserved" "$hp_out" "e2e-docs-guest: no 2 MiB HugePages are reserved after the setup reboot"
+assert_contains "reapplied fails when no 2 MiB HugePages are reserved" "$hp_out" "e2e-docs-guest: no 2 MiB HugePages are reserved after the candidate setup reboot"
 printf '1168\n' >"$T586/hugepages-2m"
 : >"$T586/curl-count"
-CASE_PHASE=installed guest586 FAKE_INSTALLED=1 FAKE_PEER=present
-assert_rc "guest verifier proves reboot autostart, pool, shares, API, nft and HugePages state" "$?" 0
+CASE_PHASE=reapplied guest586 FAKE_INSTALLED=1 FAKE_PEER=present E2E_EXPECTED_HEAD="$HEAD40"
+assert_rc "guest verifier proves the candidate setup re-run: mining, API, nft and the HugePages reservation after a reboot" "$?" 0
 printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >"$T586/grub"
 printf 'generated grub fixture\n' >"$T586/grub.cfg"
 printf 'root=fixture quiet\n' >"$T586/cmdline"

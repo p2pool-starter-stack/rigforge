@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 usage() {
-    echo "usage: $0 <baseline|dry-run-check|installed|allowlist-refuse|allowlist-accept|control-apply|control-revert|upgrade-leg|upgraded|restored|appliance|removed> <clone-root> <state-dir>" >&2
+    echo "usage: $0 <baseline|dry-run-check|installed|allowlist-refuse|allowlist-accept|control-apply|control-revert|upgrade-leg|upgraded|reapplied|restored|appliance|removed> <clone-root> <state-dir>" >&2
     exit 2
 }
 
@@ -446,14 +446,9 @@ phase_installed() {
     _assert_nft_table_present
     _assert_accepted_shares
     _assert_read_only_api
-    _assert_hugepages_and_grub
 }
 
-phase_upgraded() {
-    [ -d "$BASELINE" ] || fail "baseline is missing"
-    [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "expected candidate commit is missing"
-    [ "$(git -C "$CLONE_ROOT" rev-parse HEAD)" = "$EXPECTED_HEAD" ] || fail "checkout is not at the candidate commit"
-    [ -s "$CLONE_ROOT/VERSION" ] || fail "candidate VERSION is missing"
+_assert_candidate_mining() {
     _assert_enabled_active
     read_live_config
     _assert_donation_zero_config
@@ -461,6 +456,24 @@ phase_upgraded() {
     _assert_nft_table_present
     _assert_accepted_shares
     _assert_read_only_api
+}
+
+phase_upgraded() {
+    [ -d "$BASELINE" ] || fail "baseline is missing"
+    [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "expected candidate commit is missing"
+    [ "$(git -C "$CLONE_ROOT" rev-parse HEAD)" = "$EXPECTED_HEAD" ] || fail "checkout is not at the candidate commit"
+    [ -s "$CLONE_ROOT/VERSION" ] || fail "candidate VERSION is missing"
+    _assert_candidate_mining
+}
+
+phase_reapplied() {
+    [ -d "$BASELINE" ] || fail "baseline is missing"
+    [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "expected candidate commit is missing"
+    [ "$(git -C "$CLONE_ROOT" rev-parse HEAD)" = "$EXPECTED_HEAD" ] || fail "checkout is not at the candidate commit"
+    [ -f "$STATE_DIR/installed-boot-id" ] || fail "installed state is missing"
+    [ "$(cat "$BOOT_ID_FILE")" != "$(cat "$STATE_DIR/installed-boot-id")" ] || fail "guest did not reboot after the candidate setup"
+    _assert_candidate_mining
+    _assert_hugepages_and_grub
 }
 
 _control_curl() {
@@ -743,7 +756,7 @@ _assert_hugepages_and_grub() {
     }
     [ "$(hugepages_total)" -gt 0 ] 2>/dev/null || {
         _hugepages_grub_marker
-        fail "no 2 MiB HugePages are reserved after the setup reboot"
+        fail "no 2 MiB HugePages are reserved after the candidate setup reboot"
     }
 }
 
@@ -824,6 +837,7 @@ control-apply) phase_control_apply ;;
 control-revert) phase_control_revert ;;
 upgrade-leg) phase_upgrade_leg ;;
 upgraded) phase_upgraded ;;
+reapplied) phase_reapplied ;;
 restored) phase_restored ;;
 appliance) phase_appliance ;;
 removed) phase_removed ;;
