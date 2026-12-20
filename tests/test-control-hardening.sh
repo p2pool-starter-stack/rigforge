@@ -154,7 +154,9 @@ late_hook() {
 }
 take_case late : late_hook
 [ "$(head -1 "$TAKE/out")" = 2222222222222222 ]
-[ -e "$TAKE/spool/pending-3333333333333333.json" ] && [ ! -e "$TAKE/changes/3333333333333333.json" ] && [ ! -e "$TAKE/changes/2222222222222222.json" ]
+[ -e "$TAKE/spool/pending-3333333333333333.json" ]
+[ ! -e "$TAKE/changes/3333333333333333.json" ]
+[ ! -e "$TAKE/changes/2222222222222222.json" ]
 forge_seed() {
     printf '{"DONATION":9}' >"$TAKE/spool/$(printf 'pending-zz\npending-3333333333333333.json')"
     mkdir "$TAKE/spool/pending-5555555555555555.json"
@@ -163,4 +165,5 @@ forge_seed() {
 }
 take_case forge forge_seed
 [ "$(head -1 "$TAKE/out")" = 2222222222222222 ]
-[ ! -e "$TAKE/changes/3333333333333333.json" ] && [ ! -e "$TAKE/changes/2222222222222222.json" ]
+[ ! -e "$TAKE/changes/3333333333333333.json" ]
+[ ! -e "$TAKE/changes/2222222222222222.json" ]
