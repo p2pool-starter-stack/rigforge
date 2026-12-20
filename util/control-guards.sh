@@ -131,3 +131,145 @@ control_restart() {
 
 # shellcheck source=util/control-release.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-release.sh"
+
+_control_update_verdict() {
+    local f="${RIGFORGE_PITHEAD_DIR:-/data/pithead}/rig-update.json" row
+    UPDATE_V_STATE="" UPDATE_V_FROM="" UPDATE_V_TO="" UPDATE_V_TS=0
+    [ -f "$f" ] && [ ! -L "$f" ] || return 1
+    row=$(head -c 65536 "$f" 2>/dev/null | jq -r 'select(type == "object") | [(.state | if type == "string" and test("^(pending|refused|updated|rolled_back)$") then . else "" end), (.from | if type == "string" and test("^[0-9]{1,6}(\\.[0-9]{1,6}){2}$") then . else "" end), (.to | if type == "string" and test("^[0-9]{1,6}(\\.[0-9]{1,6}){2}$") then . else "" end), (.ts | if type == "number" and . >= 0 and . < 1e12 then floor else 0 end)] | join("|")' 2>/dev/null) || return 1
+    [ -n "$row" ] || return 1
+    IFS='|' read -r UPDATE_V_STATE UPDATE_V_FROM UPDATE_V_TO UPDATE_V_TS <<<"$row"
+    [ -n "$UPDATE_V_STATE" ]
+}
+
+_control_update_obj() {
+    jq -nc --arg s "$UPDATE_V_STATE" --arg f "$UPDATE_V_FROM" --arg t "$UPDATE_V_TO" '{state: $s, from: (if $f == "" then null else $f end), to: (if $t == "" then null else $t end)}'
+}
+
+_control_update_settle() {
+    local f="$1" row cid to tries="${CONTROL_UPDATE_SETTLE_TRIES:-24}" i=0
+    [ -f "$f" ] && [ ! -L "$f" ] || return 0
+    row=$(head -c 65536 "$f" 2>/dev/null | jq -r 'select(type == "object" and .status == "started" and (.update | type == "object") and .update.state == "pending") | [(.change_id // ""), (.update.to // "")] | join("|")' 2>/dev/null) || return 0
+    IFS='|' read -r cid to <<<"$row"
+    [[ "$cid" =~ ^[0-9a-f]{16}$ ]] && [[ "$to" =~ ^[0-9]{1,6}(\.[0-9]{1,6}){2}$ ]] || return 0
+    while :; do
+        if ! _control_update_verdict || [ "$UPDATE_V_TO" != "$to" ]; then
+            _control_status "$f" failed "$cid" "" "the image updater's record no longer matches this update; check this rig" ""
+            warn "control-update: $cid — the image updater's record does not match the update that was pending."
+            return 0
+        fi
+        case "$UPDATE_V_STATE" in
+        updated)
+            RIGFORGE_CONTROL_UPDATE=$(_control_update_obj) _control_status "$f" applied "$cid" "" "" ""
+            log "control-update: $cid applied — this rig now runs v$to."
+            return 0
+            ;;
+        rolled_back)
+            RIGFORGE_CONTROL_UPDATE=$(_control_update_obj) _control_status "$f" rolled_back "$cid" "" "the updated image did not come up and the bootloader fell back; this rig runs the previous version" ""
+            warn "control-update: $cid rolled back — the updated image never came up."
+            return 0
+            ;;
+        pending) ;;
+        *)
+            _control_status "$f" failed "$cid" "" "the image updater's record no longer matches this update; check this rig" ""
+            return 0
+            ;;
+        esac
+        i=$((i + 1))
+        [ "$i" -lt "$tries" ] || {
+            warn "control-update: $cid — the image updater has not settled the update yet."
+            return 0
+        }
+        sleep "${CONTROL_UPDATE_SETTLE_SLEEP:-5}"
+    done
+}
+
+_control_update_incomplete() {
+    if [ -z "${RIGFORGE_CONTROL_TERMINAL_WRITTEN:-}" ] && [ "${#RIGFORGE_CONTROL_RUN[@]}" -eq 4 ] && _control_update_verdict && [ "$UPDATE_V_STATE" = pending ] && [ "$UPDATE_V_TS" -ge "${UPDATE_START:-0}" ]; then
+        RIGFORGE_CONTROL_UPDATE=$(_control_update_obj) _control_status "${RIGFORGE_CONTROL_RUN[0]}" started "${RIGFORGE_CONTROL_RUN[1]}" "" "the image updater verified the update and is rebooting this rig; the verdict is recorded after the boot" ""
+        RIGFORGE_CONTROL_TERMINAL_WRITTEN=1
+    fi
+    _control_run_incomplete
+}
+
+_control_update_handoff() {
+    local dir="${RIGFORGE_PITHEAD_DIR:-/data/pithead}" limit="${CONTROL_UPDATE_TIMEOUT:-9000}" rc=0 fresh=""
+    local -a args=()
+    [ -z "$1" ] || args+=(--tag "$1")
+    [ -z "$2" ] || args+=(--max-version "$2")
+    UPDATE_START=$(date +%s)
+    (cd "$dir" && timeout "$limit" ./pithead rig-update install ${args[@]+"${args[@]}"}) >&2 || rc=$?
+    if _control_update_verdict && [ "$UPDATE_V_TS" -ge "$UPDATE_START" ]; then fresh=1; fi
+    UPDATE_RC=$rc UPDATE_FRESH=$fresh UPDATE_LIMIT=$limit
+}
+
+control_update() {
+    [ "$OS_TYPE" != "Linux" ] && error "control-update is driven by the rigforge-control-update.path unit and is Linux-only."
+    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" status cid staged acc tag="" coord="" dir="${RIGFORGE_PITHEAD_DIR:-/data/pithead}"
+    # shellcheck disable=SC2034
+    RIGFORGE_CONTROL_VERB=update
+    status="$state/update-status.json"
+    _control_update_settle "$status"
+    _control_spool_claim "$state/spool" update "$status" "" "could not secure staged update (processing directory, move, or symlink)"
+    [ -n "$staged" ] || return 0
+    if ! [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
+        rm -f -- "$staged" "$RIGFORGE_CONTROL_ACTIVE"
+        warn "control-update: refused a staged update with a malformed change id."
+        return 0
+    fi
+    # shellcheck disable=SC2034
+    RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "" "the update run ended before recording an outcome (aborted or killed); check this rig's journal (journalctl -u rigforge-control-update)")
+    trap _control_update_incomplete EXIT
+    acc=$(stat -c %Y "$staged" 2>/dev/null) || acc=""
+    if jq -e 'type == "object" and ((keys - ["tag", "coordinator_version"]) | length) == 0 and all(.[]; type == "string")' "$staged" >/dev/null 2>&1; then
+        tag=$(jq -r '.tag // ""' "$staged" 2>/dev/null) || tag="?"
+        coord=$(jq -r '.coordinator_version // ""' "$staged" 2>/dev/null) || coord="?"
+    else
+        tag="?"
+    fi
+    rm -f "$staged"
+    if [ "$tag" = "?" ] || { [ -n "$tag" ] && ! [[ "$tag" =~ ^v[0-9]{1,6}(\.[0-9]{1,6}){2}$ ]]; } || { [ -n "$coord" ] && ! [[ "$coord" =~ ^[0-9]{1,6}(\.[0-9]{1,6}){2}$ ]]; }; then
+        _control_status "$status" rejected "$cid" "" "refused: the staged update request was malformed; nothing was changed" ""
+        warn "control-update: $cid refused — malformed."
+    elif ! [[ "$acc" =~ ^[0-9]+$ ]] || [ $(($(date +%s) - acc)) -gt 600 ]; then
+        _control_status "$status" rejected "$cid" "" "refused: the update request expired after waiting more than 600 seconds; nothing was requested" ""
+        warn "control-update: $cid refused — expired."
+    elif [ "${RIGFORGE_APPLIANCE:-0}" != 1 ]; then
+        _control_status "$status" rejected "$cid" "" "refused: this rig is not an appliance image; update it with the git upgrade path (control_upgrade); nothing was changed" ""
+        warn "control-update: $cid refused — not an appliance image."
+    elif ! [ -f "$dir/pithead" ] || ! [ -x "$dir/pithead" ]; then
+        _control_status "$status" rejected "$cid" "" "this appliance image carries no pithead updater; nothing was updated" ""
+        warn "control-update: $cid refused — no image updater at the appliance path."
+    else
+        _control_status "$status" started "$cid" "" "" ""
+        log "control-update: $cid handing off to the image updater (tag ${tag:-latest})..."
+        _control_update_handoff "$tag" "$coord"
+        _control_update_finish "$status" "$cid"
+    fi
+    trap - EXIT
+    _control_run_incomplete
+    # shellcheck disable=SC2034
+    RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=() RIGFORGE_CONTROL_ACTIVE=""
+    return 0
+}
+
+_control_update_finish() {
+    local status="$1" cid="$2" rc="$UPDATE_RC" obj=""
+    [ -z "$UPDATE_FRESH" ] || obj=$(_control_update_obj)
+    if [ "$rc" -eq 124 ]; then
+        _control_status "$status" failed "$cid" "" "the image updater did not finish within $UPDATE_LIMIT seconds; check this rig's journal (journalctl -u rigforge-control-update)" ""
+    elif [ -n "$UPDATE_FRESH" ] && [ "$UPDATE_V_STATE" = pending ]; then
+        local why="the image updater verified the update and is rebooting this rig; the verdict is recorded after the boot"
+        [ "$rc" -eq 0 ] || why="the image updater wrote the update but did not confirm the reboot; reboot this rig to boot it; the verdict is recorded after the boot"
+        RIGFORGE_CONTROL_UPDATE="$obj" _control_status "$status" started "$cid" "" "$why" ""
+        RIGFORGE_CONTROL_TERMINAL_WRITTEN=1
+        log "control-update: $cid handed off; the verdict is recorded after the reboot."
+    elif [ "$rc" -eq 0 ]; then
+        _control_status "$status" failed "$cid" "" "the image updater finished without recording a pending update; check this rig's journal (journalctl -u rigforge-control-update)" ""
+    elif [ -n "$UPDATE_FRESH" ] && [ "$UPDATE_V_STATE" = refused ]; then
+        RIGFORGE_CONTROL_UPDATE="$obj" _control_status "$status" rejected "$cid" "" "the image updater refused the update (exit $rc); its reason is in this rig's journal (journalctl -u rigforge-control-update); nothing was changed" ""
+    else
+        _control_status "$status" failed "$cid" "" "the image updater refused the update (exit $rc); its reason is in this rig's journal (journalctl -u rigforge-control-update); nothing was changed" ""
+    fi
+    warn "control-update: $cid finished (exit $rc)."
+}
