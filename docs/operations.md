@@ -1024,7 +1024,7 @@ How a change flows:
    fast path's whole effect *is* that re-render, so recording the change as applied would leave the
    rig on a cadence the operator never chose, with nothing to detect it. The recorded `reason` names
    the watchdog rather than the hashrate, which in that case never dropped.
-4. `GET :8082/status` returns the last change's outcome (`applied` / `rejected` / `rolled_back` / `failed`, with
+4. `GET :8082/status` returns the last change's outcome (`applied` / `rejected` / `rolled_back` / `failed` / `superseded`, with
    `source: "control"`, the changed keys, the backup path, and a `warnings[]` for any change that
    touched thermal protection). Every response also carries a derived `age_seconds` next to its own
    `applied_at`/`accepted_at` stamp, computed fresh on each request (never stored), so a record read
@@ -1033,8 +1033,8 @@ How a change flows:
    :8082/status?change_id=<16hex>` returns a **specific** change's outcome (or `404`) so a concurrent
    change can't steal your confirmation (#255) — while a change is still in flight (steps 2/3 above)
    it reads `pending` instead (#344); a change superseded by a newer one before the oneshot ever
-   reaches it is left `pending` forever rather than guessed into a fake outcome, its growing
-   `age_seconds` the signal something didn't finish. A claimed run that dies mid-apply — `error()`'s
+   reaches it is recorded as terminal `superseded`, with a `reason` naming the change that
+   replaced it, and its `pending` marker is cleared (#817). A claimed run that dies mid-apply — `error()`'s
    bare `exit 1` reachable throughout `apply()`, or a `TimeoutStartSec` kill — instead records a
    terminal `failed` naming the loss: an EXIT floor arms the moment the change is claimed, since the
    spool entry is already consumed and nothing else will re-drive it (#509). The new effective config
