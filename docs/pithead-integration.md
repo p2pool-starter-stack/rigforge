@@ -240,6 +240,8 @@ Which token a stack must hold depends only on what it reads:
 | XMRig's own `:8080/1/summary` (the stock Pithead probe) | **`ACCESS_TOKEN`, the master.** XMRig takes exactly one `http.access-token`, so a named entry is not accepted there. |
 | The enriched sister feed on `:8081` | `ACCESS_TOKEN` **or** any named `ACCESS_TOKENS` entry — raw, or that same token's derived read bearer. |
 | The writable control path on `:8082` | `ACCESS_TOKEN` **or** any named `ACCESS_TOKENS` entry, raw (derived read bearers are rejected here, as always). |
+| `GET :8082/update/status` | `ACCESS_TOKEN` **or** a named entry listed in `ACCESS_TOKENS_UPDATE`; a named entry without that grant gets `403`, a wrong or derived read token `401`, and over 20 requests a minute from one source, 40 across the rig, or 30 across all named tokens, `429` ([operations](operations.md)). |
+| `POST :8082/update` | Same update-scope grant as `GET /update/status`; a second request while one is staged or running gets `409`. The body is strict JSON with only the optional `tag` and `coordinator_version` fields; see [Operations › control path](operations.md). |
 
 Stack-side this needs no new Pithead setting: `workers.list[].token` is already per worker per stack,
 so each stack simply carries the value you gave it. A stack whose probe still hits `:8080` directly

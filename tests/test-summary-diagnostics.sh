@@ -26,6 +26,7 @@ assert_eq "summary diagnostics: malformed JSON sanitized" "$(summary_diag_case '
 assert_eq "summary diagnostics: multiple records refused" "$(summary_diag_case '[]' '{} {}')" 'network-summary: {"json_valid":false}'
 # Exercise phase wiring and keep the original failing assertion fatal.
 (
+    source "$ROOT/tests/e2e-wait.sh"
     eval "$(sed -n '/^phase_network()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
     HERE="$ROOT" PITHEAD_URL=pool.invalid:3333
     phase() { :; }
@@ -40,7 +41,7 @@ assert_eq "summary diagnostics: multiple records refused" "$(summary_diag_case '
     }
     api8080() { printf '{"hashrate":{}}'; }
     api8081() { printf '{"rigforge":{"xmrig_api":"unreachable"}}'; }
-    phase_api_allowlist() { :; }
+    phase_api_allowlist_row() { :; }
     ok() { :; }
     bad() {
         printf 'FAIL:%s\n' "$1"
@@ -54,6 +55,7 @@ assert_rc "summary diagnostics: wire failure remains fatal" "$rc" 1
 assert_contains "summary diagnostics: phase emits observations before failure" "$(cat "$SANDBOX/summary-diag-phase")" 'network-summary:'
 assert_contains "summary diagnostics: original failing row retained" "$(cat "$SANDBOX/summary-diag-phase")" 'FAIL:sister summary lacks valid metadata or its XMRig key superset differs'
 (
+    source "$ROOT/tests/e2e-wait.sh"
     eval "$(sed -n '/^phase_network()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
     HERE="$ROOT" PITHEAD_URL=pool.invalid:3333
     phase() { :; }
@@ -72,7 +74,7 @@ assert_contains "summary diagnostics: original failing row retained" "$(cat "$SA
         echo x >>"$SANDBOX/settle-polls"
         if [ "$(wc -l <"$SANDBOX/settle-polls")" -lt 4 ]; then printf '{"generated_at":"2026-01-01T00:00:00Z","rigforge":{"xmrig_api":"unreachable"}}'; else printf '{"hashrate":{},"generated_at":"2026-01-01T00:00:00Z","rigforge":{}}'; fi
     }
-    phase_api_allowlist() { :; }
+    phase_api_allowlist_row() { :; }
     ok() { printf 'OK:%s\n' "$1"; }
     bad() { printf 'FAIL:%s\n' "$1"; }
     phase_network

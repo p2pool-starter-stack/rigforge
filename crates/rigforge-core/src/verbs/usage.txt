@@ -1,0 +1,62 @@
+RigForge — provision and maintain an XMRig mining worker.
+
+Usage: $0 [command]
+
+Most days you only need the first group; the rest are grouped below. Full guide: docs/operations.md
+
+Day to day:
+  apply      re-read config.json, regenerate the XMRig config, and restart (no rebuild; --dry-run: preview)
+  upgrade    redeploy after checking out a new release: rebuild + restart if the pinned XMRig changed ('--check' just reports whether a newer RigForge release exists; --no-root-guard: accept a code tree a non-root user can write, and record that for remote upgrades)
+  doctor     check worker health (doctor --json: machine report on stdout, human report on stderr)
+  logs       follow the live miner logs
+  status     live summary (hashrate, pool, uptime, shares) + whether the miner is running
+  start      start the miner (systemd on Linux, a background process on macOS) [alias: up]
+  stop       stop the miner [alias: down]
+  restart    restart the miner
+
+Tuning:
+  tune       measure the fastest XMRig knobs and keep them. Live re-tunes against the running miner:
+             '--now' (= '--short') a quick pass that keeps the best prefetch mode, '--now --long' a full
+             all-knob live sweep (= '--live'). Offline: plain 'tune' (or '--bench') sweeps every knob on
+             the whole machine — fastest/cleanest, but rx/0 only. '--confirm' A/B-checks the winner live
+             before keeping it. '--efficiency' optimizes hashrate-per-watt (default '--perf' = raw H/s),
+             '--history' shows the current tuning + recent runs, '--clear' resets
+  bench      verify a one-off XMRig benchmark; '--submit' publishes and verifies an ID, '--verify ID' checks one
+  stress     Linux stability check after BIOS changes; '--minutes N' (default 30), reports peak temperature
+  autotune   alias of 'tune --now' (and the verb the scheduled timer runs); turn on the schedule with
+             autotune:"performance"|"efficiency" in config.json
+  watchdog   one health check: restart a wedged miner (alive but 0 H/s, two strikes), enforce
+             max_temp_c (stop above it, start 5°C below). Schedule it with watchdog:"enabled"
+             in config.json — the timer runs it every watchdog_interval_min minutes
+  bios       guided, resumable walk-through of the BIOS/UEFI changes for your hardware (XMP/EXPO,
+             SMT, PBO/Eco-Mode; '--efficiency' picks the low-power set). Detects state, hands you a
+             board-specific checklist, and re-verifies what took after the reboot. RigForge never
+             writes BIOS itself
+
+Provision & lifecycle:
+  setup      (default) provision the worker: dependencies, build, kernel tuning, service (--dry-run: preview the plan, no sudo; --no-root-guard: accept a code tree a non-root user can write, and record that for remote upgrades)
+  uninstall  remove the service and revert all system changes (add -y|--yes to skip the prompt)
+  enable     start the miner automatically (boot on Linux, login on macOS)
+  disable    don't start the miner automatically
+
+Backup:
+  backup     save config.json + tuning to a timestamped archive in ./backups
+  restore    restore config.json + tuning from a backup archive: restore [-y|--yes] <archive>
+
+Info:
+  msr-apply  (internal) apply the CPU's MSR preset as root — run by the miner unit's
+             ExecStartPre when miner_user is set (the unprivileged miner can't write MSRs)
+  api-refresh (internal) recompute the sister API's response files — driven every 15s by the
+             rigforge-api-refresh systemd timer ("api": "enabled" in config.json)
+  control-apply (internal) persist + apply a config change staged by the control server — run by
+             the rigforge-control-apply.path unit ("control": "enabled" in config.json)
+  control-restart (internal) restart the miner for a restart staged by the control server — run by
+             the rigforge-control-restart.path unit ("control": "enabled" in config.json)
+  control-upgrade (internal) fetch + redeploy a newer RigForge release staged by the control server —
+             run by the rigforge-control-upgrade.path unit ("control_upgrade": "enabled" in config.json)
+  support-bundle  collect doctor/version/configs/log-tail into a redacted tarball for bug reports
+  completion print a bash/zsh tab-completion script: completion bash|zsh
+  version    print the RigForge version  (-v, --version)
+  help       show this help              (-h, --help)
+
+Re-running 'setup' is idempotent: it skips the recompile when the pinned XMRig is already built.

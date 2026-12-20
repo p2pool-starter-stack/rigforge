@@ -101,7 +101,7 @@ if [ "${1:-}" = --case ]; then
     }
     phase_control() {
         phase control
-        passes 7
+        passes 16
         (ok subprocess-assertion)
     }
     phase_access_tokens() {

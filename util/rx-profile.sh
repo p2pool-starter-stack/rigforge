@@ -28,8 +28,53 @@ _rx_probe_reap() {
     rm -rf "$2"
 }
 
+_rx_expand_cpus() {
+    local part lo hi i out=","
+    local IFS=,
+    for part in $1; do
+        lo=${part%-*}
+        hi=${part#*-}
+        for ((i = 10#$lo; i <= 10#$hi; i++)); do out+="$i,"; done
+    done
+    printf '%s' "$out"
+}
+
+_rx_service_cpus() {
+    local prop v cpu cur keep have="" seen=0
+    command -v systemctl >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1 || return 0
+    for prop in EffectiveCPUs AllowedCPUs CPUAffinity; do
+        v=$(systemctl show "${SERVICE_NAME:-xmrig}.service" -p "$prop" --value 2>/dev/null) || continue
+        v=${v//[[:space:]]/,}
+        while [[ $v == *,,* ]]; do v=${v//,,/,}; done
+        v=${v#,}
+        v=${v%,}
+        [ -n "$v" ] || continue
+        if ! [[ $v =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || ! taskset -c "$v" true 2>/dev/null; then
+            warn "Ignoring $prop='$v' reported for ${SERVICE_NAME:-xmrig}.service: not a usable CPU list, so it is not used to pin the thread probe."
+            continue
+        fi
+        cur=$(_rx_expand_cpus "$v")
+        seen=$((seen + 1))
+        if [ "$seen" -eq 1 ]; then
+            have=$cur
+            continue
+        fi
+        keep=","
+        for cpu in ${cur//,/ }; do
+            case "$have" in *",$cpu,"*) keep+="$cpu," ;; esac
+        done
+        have=$keep
+    done
+    have=${have#,}
+    have=${have%,}
+    if [ -z "$have" ] && [ "$seen" -gt 1 ]; then
+        warn "No CPU is in every list systemd reports for ${SERVICE_NAME:-xmrig}.service; the thread probe stays unpinned."
+    fi
+    printf '%s' "$have"
+}
+
 _rx_probe_auto() {
-    local bin sinkdir sink pid deadline arr="" oldtrap
+    local bin sinkdir sink pid deadline arr="" oldtrap cpus commas pin=()
     bin="$WORKER_ROOT/xmrig/build/xmrig"
     case "$PWD" in "$WORKER_ROOT/xmrig/build" | "$WORKER_ROOT/xmrig.new/build") [ -f "$PWD/xmrig" ] && [ -x "$PWD/xmrig" ] && bin="$PWD/xmrig" ;; esac
     { [ "${OS_TYPE:-}" = Linux ] && [ -x "$bin" ] && command -v jq >/dev/null 2>&1; } || return 2
@@ -43,7 +88,9 @@ _rx_probe_auto() {
         return 1
     }
     chmod 600 "$sink"
-    "$bin" --config "$sink" </dev/null >"$sinkdir/out.log" 2>&1 &
+    cpus=$(_rx_service_cpus)
+    [ -z "$cpus" ] || pin=(taskset -c "$cpus")
+    "${pin[@]+"${pin[@]}"}" "$bin" --config "$sink" </dev/null >"$sinkdir/out.log" 2>&1 &
     pid=$!
     oldtrap=$(trap -p INT TERM HUP)
     # shellcheck disable=SC2064
@@ -60,7 +107,16 @@ _rx_probe_auto() {
     _rx_probe_reap "$pid" "$sinkdir"
     trap - INT TERM HUP
     [ -z "$oldtrap" ] || eval "$oldtrap"
-    [ -n "$arr" ] && printf '%s' "$arr"
+    [ -n "$arr" ] || return 1
+    if [ -n "$cpus" ]; then
+        commas=${cpus//[^,]/}
+        arr=$(jq -c --argjson n "$((${#commas} + 1))" --argjson set "[$cpus]" '
+            def aff: if type == "array" then (.[1] // -1) else . end;
+            def unpin: if type == "array" then [.[0], -1] else -1 end;
+            (map(select(aff as $a | $set | index($a) != null))) as $in
+            | ($in + (map(select(aff as $a | $set | index($a) == null) | unpin))) | .[:$n]' <<<"$arr") || return 1
+    fi
+    printf '%s' "$arr"
 }
 
 _rx_ensure_auto() {
