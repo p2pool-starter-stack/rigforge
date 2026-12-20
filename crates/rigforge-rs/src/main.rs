@@ -2,12 +2,15 @@
 
 mod backup_cmd;
 mod fetch_cmd;
+mod restore_cmd;
+mod support_cmd;
+mod support_collect;
 
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{IsTerminal, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rigforge_core::verbs::{self, Context};
@@ -30,7 +33,10 @@ fn main() -> ExitCode {
         .filter(|l| !l.is_empty())
         .unwrap_or_else(|| home.clone());
     let args: Vec<Vec<u8>> = rest.into_iter().map(OsStringExt::into_vec).collect();
-    if args.first().is_some_and(|verb| verb == b"backup") {
+    if args
+        .first()
+        .is_some_and(|verb| verb == b"backup" || verb == b"restore")
+    {
         let state = std::env::var_os("RIGFORGE_STATE")
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| home.clone());
@@ -44,15 +50,22 @@ fn main() -> ExitCode {
                 no_color.as_deref().map(OsStrExt::as_bytes),
             ),
         };
-        return backup_cmd::run(&env, args.get(1..).unwrap_or_default());
+        let rest = args.get(1..).unwrap_or_default();
+        if args.first().is_some_and(|verb| verb == b"restore") {
+            return restore_cmd::run(&env, rest);
+        }
+        return backup_cmd::run(&env, rest);
     }
-    let needs_version = args.first().is_some_and(|verb| {
-        matches!(verb.as_slice(), b"version" | b"--version" | b"-v")
-            && args.get(1).is_none_or(Vec::is_empty)
-    });
+    let support = args.first().is_some_and(|verb| verb == b"support-bundle");
+    let needs_version = support
+        || args.first().is_some_and(|verb| {
+            matches!(verb.as_slice(), b"version" | b"--version" | b"-v")
+                && args.get(1).is_none_or(Vec::is_empty)
+        });
     let version_file = if needs_version {
-        match read_version_file(PathBuf::from(lib)) {
+        match read_version_file(PathBuf::from(&lib)) {
             Ok(text) => text,
+            Err(()) if support => None,
             Err(()) => {
                 let _ = writeln!(std::io::stderr(), "rigforge-rs: cannot read VERSION");
                 return ExitCode::FAILURE;
@@ -71,7 +84,22 @@ fn main() -> ExitCode {
         color,
         version_file: version_file.as_deref(),
     };
-    let Some(outcome) = verbs::run(&ctx, &args) else {
+    let state = std::env::var_os("RIGFORGE_STATE")
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| PathBuf::from(&home), PathBuf::from);
+    let outcome = if support {
+        let script = std::env::var_os("RIGFORGE_SCRIPT")
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| Path::new(&lib).join("rigforge.sh"), PathBuf::from);
+        let paths = support_cmd::Paths {
+            script: &script,
+            state: &state,
+        };
+        Some(support_cmd::run(&ctx, &paths, &args))
+    } else {
+        verbs::run(&ctx, &args)
+    };
+    let Some(outcome) = outcome else {
         let _ = writeln!(
             std::io::stderr(),
             "rigforge-rs: this verb is not implemented natively; run it through rigforge.sh"

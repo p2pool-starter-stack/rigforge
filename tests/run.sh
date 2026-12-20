@@ -40,7 +40,7 @@ trap 'rc=$?
     fi
     exit "$rc"' EXIT
 export RIGFORGE_CONTROL_LOCK="$SANDBOX/control.lock" RIGFORGE_REVISION_KEY="$SANDBOX/revision-key"
-command -v python3 >/dev/null 2>&1 && { python3 "$ROOT/tests/test-thread-profile.py" && assert_rc "XMRig thread profile regression (#588)" 0 0 || bad "XMRig thread profile regression (#588)" "python suite failed"; } || echo "  SKIP: python3 not present (kcov container); the thread-profile suite runs in the other CI jobs"
+command -v python3 >/dev/null 2>&1 && { python3 "$ROOT/tests/test-thread-profile.py" && python3 "$ROOT/tests/test-thread-profile-e2e.py" && assert_rc "XMRig thread profile regression (#588)" 0 0 || bad "XMRig thread profile regression (#588)" "python suite failed"; } || echo "  SKIP: python3 not present (kcov container); the thread-profile suite runs in the other CI jobs"
 bash "$ROOT/tests/test-suite-liveness.sh"
 assert_rc "aggregate suite liveness regression (#549)" "$?" 0
 for _t in xmrig-overlay thread-placement xmrig-logging config-ownership feed-identity grub-edit token-error-text worker-root-owned; do bash "$ROOT/tests/test-$_t.sh" "$SCRIPT" || FAIL=$((FAIL + 1)); done
@@ -7011,7 +7011,7 @@ if [ -z "$sbt_stage" ]; then
     bad "support-bundle leak-test setup (#353)" "mktemp was never logged — the wrapper stub isn't wired correctly"
 else
     assert_rc "support-bundle with a failing tar exits nonzero (sanity: the abort really happened)" "$sbt_rc" "1"
-    assert_eq "support-bundle's EXIT trap removed the staging tempdir after the abort (#353)" "$([ -d "$sbt_stage" ] && echo leaked || echo clean)" "clean"
+    assert_eq "support-bundle removed every mktemp path (staging dir and partial archive) after the abort (#353)" "$(while IFS= read -r p; do if [ -e "$p" ] || [ -L "$p" ]; then echo "leaked: $p"; fi; done <"$SBT/mktemp.log")" ""
 fi
 
 echo "== unit: VERSION is SemVer (#3) =="
@@ -8843,7 +8843,7 @@ PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-upgrade.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-restart.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-fetch-proxy.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-package-mode.sh"
-
+source "$ROOT/tests/test-log-redact.sh"
 echo "== unit: e2e-real git calls survive a nested sudo (#401) =="
 assert_eq "e2e-real callers snapshot four service states and hide bearer argv" "$(printf '%s|%s|%s|%s' "$(grep -c '^    _snapshot_control_state$' "$ROOT/tests/e2e-real.sh")" "$(grep -Ec 'systemctl is-(active|enabled).*&& CTL_.*=1' "$ROOT/tests/e2e-real.sh")" "$(grep -Ec 'curl .*Authorization: Bearer' "$ROOT/tests/e2e-real.sh")" "$(grep -Ec '(auth|_auth)=\(' "$ROOT/tests/e2e-real.sh")")" "2|4|0|0"
 bare_e2e_git=$(grep -nE 'git -C "\$HERE"' "$ROOT/tests/e2e-real.sh" | grep -v 'safe\.directory' || true)
@@ -8856,14 +8856,14 @@ bash_ckeys="$(grep -oE 'CONTROL_WRITABLE_KEYS="[^"]*"' "$SCRIPT" | head -1 | sed
 py_ckeys="$(grep -oE 'WRITABLE = \{[^}]*\}' "$ROOT/util/control-server.py" | grep -oE '"[a-zA-Z_]+"' | tr -d '"' | sort | tr '\n' ' ')"
 assert_eq "control writable-keys match across rigforge.sh + control-server.py (#236)" "$bash_ckeys" "$py_ckeys"
 echo "== black-box: the control server (#236) =="
-bash "$ROOT/tests/test-control-revocation.sh" && ok "receiver revocation fails closed (#626)" || bad "receiver revocation fails closed (#626)" "regression failed"
+bash "$ROOT/tests/test-control-revocation.sh" && bash "$ROOT/tests/test-control-release.sh" && ok "receiver revocation fails closed (#626) and a release re-keys the rig (#681)" || bad "receiver revocation (#626) or release (#681) regression failed" "regression failed"
 if ! command -v python3 >/dev/null 2>&1; then
     echo "  SKIP: python3 not present (kcov container) — the control-server wire suite runs in the other CI jobs"
 else
     python3 -m py_compile "$ROOT/util/control-server.py" && ok "control-server.py compiles" || bad "control-server.py does not compile" ""
     python3 "$ROOT/tests/test-control-spool-cap.py" "$ROOT/util/control-server.py" && python3 -I "$ROOT/tests/test-control-input.py" "$ROOT/util/control-server.py" && ok "control spool stays capped under concurrent staging (#478) and the receiver refuses non-ASCII digits, NaN, Infinity and deep nesting (#821)" || bad "control spool cap (#478) or receiver input validation (#821) failed" ""
-    python3 "$ROOT/tests/test-control-restart.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update-check.py" "$ROOT/util/control-server.py" && ok "control restart (#874) and update-check (#700) verbs: scope, refusals, single-flight, rate limit and unchanged apply" || bad "control restart (#874) or update-check (#700) verb failed" ""
-    python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && ok "control update scope, failed-auth rate limit and single-flight guard (#699)" || bad "control update groundwork failed (#699)" ""
+    python3 "$ROOT/tests/test-control-restart.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-release.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update-check.py" "$ROOT/util/control-server.py" && ok "control update-check verb (#700); control restart verb: scope, single-flight, rate limit and unchanged apply (#874); control release verb: control-token-only scope, old and derived tokens refused after the re-key (#681)" || bad "control restart (#874) or release (#681) verb failed" ""
+    python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update-status.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update.py" "$ROOT/util/control-server.py" && bash "$ROOT/tests/test-control-scope-config.sh" "$SCRIPT" "$ROOT" "$(mktemp -d "$SANDBOX/scc.XXXXXX")" >/dev/null && ok "control update scope, failed-auth and request rate limits, single-flight guard, GET /update/status, POST /update staging and scope-list validation (#699, #955, #956)" || bad "control update scope, limits, status or POST /update failed (#699, #955, #956)" ""
     CSRV="$(mktemp -d "$SANDBOX/csrv.XXXXXX")"
     mkdir -p "$CSRV/state"
     CTOK="tok-ctl1"
@@ -9000,6 +9000,29 @@ else
     assert_eq "POST /upgrade missing version -> 400 (#308)" "$(hc -X POST "$U2/upgrade" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"DONATION":2}')" "400"
     kill "$CSRV2_PID" 2>/dev/null || true
     wait "$CSRV2_PID" 2>/dev/null || true
+    CSRV3="$(mktemp -d "$SANDBOX/csrv3.XXXXXX")"
+    mkdir -p "$CSRV3/state"
+    printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s", "ACCESS_TOKENS":{"bench":"%s"}, "ACCESS_TOKENS_UPDATE":["bench"], "tor_socks5":"127.0.0.1:9050" }\n' "$CTOK" "$CBTOK" >"$CSRV3/config.json"
+    CPORT3=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
+    RIGFORGE_VERSION=1.19.0 python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT3" "$CSRV3/state" "$CSRV3/config.json" &
+    CSRV3_PID=$!
+    U3="http://127.0.0.1:$CPORT3"
+    cup3=0
+    _poll_up -H "Authorization: Bearer $CTOK" "$U3/status" && cup3=1
+    assert_eq "update control server comes up" "$cup3" "1"
+    assert_eq "POST /update unauthed -> 401 (#956)" "$(hc -X POST "$U3/update" -H 'Content-Type: application/json' -d '{}')" "401"
+    assert_eq "POST /update extra field -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.20.0","url":"https://example.invalid/x"}')" "400"
+    assert_eq "POST /update URL tag -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"https://example.invalid/v1.20.0"}')" "400"
+    assert_eq "POST /update equal to running -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.19.0"}')" "400"
+    assert_eq "POST /update below running -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.9.0"}')" "400"
+    assert_eq "POST /update above coordinator -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v2.0.0","coordinator_version":"1.20.0"}')" "400"
+    assert_eq "POST /update nothing staged by refusals (#956)" "$(ls "$CSRV3/state/spool"/*-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
+    ubody3="$(curl -sS --max-time 5 -X POST "$U3/update" -H "Authorization: Bearer $CBTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.20.0","coordinator_version":"v1.20.0"}' 2>/dev/null)"
+    assert_contains "POST /update well-formed -> accepted (#956)" "$ubody3" '"status": "accepted"'
+    assert_eq "update staged as update-*.json (#956)" "$(ls "$CSRV3/state/spool"/update-*.json 2>/dev/null | wc -l | tr -d ' ')" "1"
+    assert_eq "POST /update while staged -> 409 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.21.0"}')" "409"
+    kill "$CSRV3_PID" 2>/dev/null || true
+    wait "$CSRV3_PID" 2>/dev/null || true
     # Fail closed: a config with no ACCESS_TOKEN must make the WRITABLE path refuse everyone.
     printf '{ "pools":[{"url":"h:3333"}] }\n' >"$CSRV/config.json"
     python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT" "$CSRV/state" "$CSRV/config.json" &
@@ -9146,53 +9169,7 @@ EOF
     assert_contains "a fully-traversable path returns cleanly (#362)" "$out2" "rc=0"
 fi
 source "$ROOT/tests/test-e2e-apt-prereqs.sh"
-echo "== unit: e2e-pithead dashboard leg — hardened curl + no vacuous offline pass (#390/#466) =="
-DC_SRC="$(sed -n '/^dash_curl()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
-PD_SRC="$(sed -n '/^phase_dashboard()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
-DDIR="$(mktemp -d "$SANDBOX/dash390.XXXXXX")"
-mkdir -p "$DDIR/bin"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$DC_ARGS"\n' >"$DDIR/bin/curl"
-chmod +x "$DDIR/bin/curl"
-out="$( (
-    eval "$DC_SRC"
-    export DC_ARGS="$DDIR/args.with"
-    E2E_DASH_URL="http://stack-host/api/state" E2E_DASH_AUTH="probe:pw" PATH="$DDIR/bin:$PATH" dash_curl >/dev/null
-    export DC_ARGS="$DDIR/args.without"
-    E2E_DASH_URL="http://stack-host/api/state" E2E_DASH_AUTH="" PATH="$DDIR/bin:$PATH" dash_curl >/dev/null
-) 2>&1)"
-assert_contains "dash_curl follows redirects + accepts the stack cert (#390)" "$(cat "$DDIR/args.with")" "-kLfsS"
-assert_contains "dash_curl presents basic-auth creds when E2E_DASH_AUTH is set (#390)" "$(cat "$DDIR/args.with")" "probe:pw"
-assert_absent "dash_curl sends no -u when E2E_DASH_AUTH is empty (#390)" "$(cat "$DDIR/args.without")" "probe:pw"
-pd_run() { # <dash_curl-body> -> phase_dashboard transcript with stubbed collaborators
-    (
-        eval "$PD_SRC"
-        eval "dash_curl() { $1; }"
-        phase() { :; }
-        skip() { printf 'SKIP %s\n' "$1"; }
-        ok() { printf 'OK %s\n' "$1"; }
-        bad() { printf 'BAD %s\n' "$1"; }
-        sleep() { :; }
-        RIGFORGE=true E2E_DASH_URL="http://stack-host/api/state" E2E_DROPOFF_TIMEOUT=1 phase_dashboard
-    ) 2>&1
-}
-out="$(pd_run 'printf '\''{"workers":[],"energy":{"per_worker":[{"name":"%s"}]}}'\'' "$(hostname)"')"
-assert_contains "never-visible worker reads as a failure (#390)" "$out" "BAD worker"
-assert_contains "offline check is skipped when visibility never held (#390)" "$out" "SKIP offline check skipped"
-assert_absent "no vacuous offline pass on a never-visible worker (#390)" "$out" "became offline within"
-out="$(pd_run 'if [ ! -f "'"$DDIR"'/seen" ]; then touch "'"$DDIR"'/seen"; printf '\''{"workers":[{"name":"%s","status":"online"}]}'\'' "$(hostname)"; else printf '\''{"workers":[{"name":"%s","status":"offline"}],"energy":{"per_worker":[{"name":"%s"}]}}'\'' "$(hostname)" "$(hostname)"; fi')"
-assert_contains "visible worker passes the visibility check (#390)" "$out" "OK worker"
-assert_contains "stopped worker measured offline before expiry (#466)" "$out" "OK stopped worker became offline"
-for invalid in '' '{' '{}' '{"workers":"bad"}' '{"workers":[null]}' '{"workers":[42]}' '{"workers":[{}]}' '{"workers":[{"name":"x"}]}' '{"workers":[{"name":42,"status":"online"}]}' '{"workers":[{"name":"x","status":42}]}' '{"workers":[{"name":"x","status":"paused"}]}'; do
-    out="$(pd_run "printf '%s' '$invalid'")"
-    assert_contains "invalid dashboard payload fails closed (#464)" "$out" "BAD dashboard returned no valid workers array"
-    assert_absent "invalid dashboard payload never proves offline (#466)" "$out" "OK stopped worker became offline"
-done
-out="$(pd_run 'if [ ! -f "'"$DDIR"'/valid-then-absent" ]; then touch "'"$DDIR"'/valid-then-absent"; printf '\''{"workers":[{"name":"%s","status":"online"}]}'\'' "$(hostname)"; else printf '\''{"workers":[],"energy":{"per_worker":[{"name":"%s"}]}}'\'' "$(hostname)"; fi')"
-assert_contains "historical-only worker cannot impersonate offline (#466)" "$out" "BAD worker did not become offline"
-assert_absent "historical-only worker never proves offline (#466)" "$out" "OK stopped worker became offline"
-out="$(pd_run 'if [ ! -f "'"$DDIR"'/valid-then-malformed" ]; then touch "'"$DDIR"'/valid-then-malformed"; printf '\''{"workers":[{"name":"%s","status":"online"}]}'\'' "$(hostname)"; else printf '\''{"workers":[null,{"name":"%s","status":"offline"}]}'\'' "$(hostname)"; fi')"
-assert_contains "malformed member blocks exact-target offline (#466)" "$out" "BAD worker did not become offline"
-assert_absent "malformed transition never proves offline (#466)" "$out" "OK stopped worker became offline"
+source "$ROOT/tests/test-e2e-dashboard.sh"
 source "$ROOT/tests/test-e2e-gate-fail-closed.sh"
 source "$ROOT/tests/test-e2e-hammer.sh"
 echo "== unit: rig_lock — the shared-rig flock (#183) =="

@@ -38,6 +38,12 @@ null
 true
 {bad
 {"http":"str"}
+
+{} {}
+{"ACCESS_TOKEN":"first1"} {"pools":[{"user":"4AbCdefGHiJklMnOpQrStUvWxYz0123456789ABCD","pass":"p"}]}
+{} 5
+5 {}
+{"http":"str"} {}
 DOCS
 }
 

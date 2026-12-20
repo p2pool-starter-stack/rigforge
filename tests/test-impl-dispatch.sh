@@ -229,6 +229,7 @@ cat >"$D/probe.sh" <<'PROBE'
 printf 'argv0=%s\n' "$(ps -o args= -p $$ | cut -d' ' -f1)"
 printf 'argc=%s\n' "$#"
 for a in "$@"; do printf 'arg=%s\n' "$a"; done
+printf 'script=%s\n' "$RIGFORGE_SCRIPT"
 printf 'home=%s\nxv=%s\nxc=%s\napp=%s\nclk=%s\n' "$RIGFORGE_HOME" "$XMRIG_VERSION" "$XMRIG_COMMIT" "$RIGFORGE_APPLIANCE" "$MIN_CLOCK_PCT"
 echo to-stderr >&2
 exit 7
@@ -247,6 +248,7 @@ check "exec replaced the shell" "" "$(printf '%s' "$out" | grep returned || true
 has "exec -a passes the name the script was called by" "argv0=stand-in-name" "$out"
 has "the argv is passed unchanged" "$(printf 'argc=2\narg=first\narg=second word')" "$out"
 has "RIGFORGE_HOME is the script directory" "home=$T" "$out"
+has "RIGFORGE_SCRIPT names the script that handed over" "script=$T/rigforge.sh" "$out"
 check "the four load-time values equal the sourced shell's" "$want" "$(printf '%s\n' "$out" | grep -E '^(xv|xc|app|clk)=')"
 out=$(RIGFORGE_HOME="$D/home" RIGFORGE_IMPL=rust RIGFORGE_BIN="$shell_bin" bash -c 'source "$1"; _IMPL_NATIVE_VERBS="$2"; _impl_handover "$2"' x "$T/rigforge.sh" "$D/probe.sh" 2>/dev/null)
 has "an explicit RIGFORGE_HOME is passed on" "home=$D/home" "$out"

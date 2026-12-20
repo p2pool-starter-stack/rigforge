@@ -44,3 +44,5 @@ graphify-out/
 /bin/rigforge-rs
 /tests/perf-baselines/*.json
 /tests/perf-baselines/*.history.jsonl
+/released-token
+/released-token.*

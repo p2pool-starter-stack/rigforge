@@ -2,7 +2,8 @@
 # kind: section = a run.sh '== ... ==' header; sourced = a suite sourced into run.sh; chained = a suite run as a subprocess by run.sh; make = a suite run by 'make test-suite' after run.sh.
 # stream passes: tick lines run.sh printed for the unit in one run (sections and sourced suites partition them; a sourced suite keeps the ticks of its own assertions only). standalone passes: a chained or make suite's own count when run alone; '-' = it needs run.sh's fixtures or failed on the generating host. See docs/dev/suite-profile.md.
 section	(preamble)	run.sh	(preamble)	58	-
-chained	tests/test-thread-profile.py	run.sh	(preamble)	-	18
+chained	tests/test-thread-profile.py	run.sh	(preamble)	-	26
+chained	tests/test-thread-profile-e2e.py	run.sh	(preamble)	-	8
 chained	tests/test-suite-liveness.sh	run.sh	(preamble)	-	12
 chained	tests/test-xmrig-overlay.sh	run.sh	(preamble)	-	81
 chained	tests/test-thread-placement.sh	run.sh	(preamble)	-	78
@@ -234,21 +235,27 @@ sourced	tests/test-control-upgrade.sh	run.sh	unit: control_apply orchestration +
 sourced	tests/test-control-restart.sh	run.sh	unit: control_apply orchestration + rollback (#236)	32	-
 sourced	tests/test-fetch-proxy.sh	run.sh	unit: control_apply orchestration + rollback (#236)	101	-
 sourced	tests/test-package-mode.sh	run.sh	unit: control_apply orchestration + rollback (#236)	30	-
+sourced	tests/test-log-redact.sh	run.sh	unit: control_apply orchestration + rollback (#236)	158	-
 section	unit: e2e-real git calls survive a nested sudo (#401)	run.sh	unit: e2e-real git calls survive a nested sudo (#401)	3	-
 section	unit: control writable-keys drift guard — bash vs python (#236)	run.sh	unit: control writable-keys drift guard — bash vs python (#236)	1	-
 section	black-box: the control server (#236)	run.sh	black-box: the control server (#236)	75	-
 chained	tests/test-control-revocation.sh	run.sh	black-box: the control server (#236)	-	1
+chained	tests/test-control-release.sh	run.sh	black-box: the control server (#236)	-	23
 chained	tests/test-control-spool-cap.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-input.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-restart.py	run.sh	black-box: the control server (#236)	-	-
+chained	tests/test-control-release.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-update-check.py	run.sh	black-box: the control server (#236)	-	-
 chained	tests/test-control-update-scope.py	run.sh	black-box: the control server (#236)	-	-
+chained	tests/test-control-update-status.py	run.sh	black-box: the control server (#236)	-	-
+chained	tests/test-control-update.py	run.sh	black-box: the control server (#236)	-	-
+chained	tests/test-control-scope-config.sh	run.sh	black-box: the control server (#236)	-	-
 section	unit: e2e-real perf record gate (#214/#267)	run.sh	unit: e2e-real perf record gate (#214/#267)	14	-
 section	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	5	-
 sourced	tests/test-e2e-apt-prereqs.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	10	-
-section	unit: e2e-pithead dashboard leg — hardened curl + no vacuous offline pass (#390/#466)	run.sh	unit: e2e-pithead dashboard leg — hardened curl + no vacuous offline pass (#390/#466)	34	-
-sourced	tests/test-e2e-gate-fail-closed.sh	run.sh	unit: e2e-pithead dashboard leg — hardened curl + no vacuous offline pass (#390/#466)	152	-
-sourced	tests/test-e2e-hammer.sh	run.sh	unit: e2e-pithead dashboard leg — hardened curl + no vacuous offline pass (#390/#466)	16	-
+sourced	tests/test-e2e-dashboard.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	58	-
+sourced	tests/test-e2e-gate-fail-closed.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	153	-
+sourced	tests/test-e2e-hammer.sh	run.sh	unit: require_traversable_checkout — DynamicUser traversal pre-flight (#362)	16	-
 section	unit: rig_lock — the shared-rig flock (#183)	run.sh	unit: rig_lock — the shared-rig flock (#183)	24	-
 section	contract guard: wire-shape fixtures (#351)	run.sh	contract guard: wire-shape fixtures (#351)	10	-
 sourced	tests/test-randomx-mode.sh	run.sh	contract guard: wire-shape fixtures (#351)	-	-

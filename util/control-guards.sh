@@ -219,3 +219,6 @@ control_update_check() {
         warn "control-update-check: $cid failed — $UPDATE_CHECK_FAIL."
     fi
 }
+
+# shellcheck source=util/control-release.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-release.sh"

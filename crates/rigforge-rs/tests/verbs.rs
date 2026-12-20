@@ -169,6 +169,8 @@ fn the_binary_is_really_the_one_that_runs_in_rust_mode() {
         "--help",
         "completion",
         "backup",
+        "restore",
+        "support-bundle",
     ] {
         let out = run(&t, "rust", stand_in.as_os_str(), &strs(&[verb, "bash"]));
         assert_eq!(
@@ -194,6 +196,8 @@ fn the_binary_is_really_the_one_that_runs_in_rust_mode() {
             "backup",
             "completion",
             "help",
+            "restore",
+            "support-bundle",
             "version"
         ]
     );

@@ -68,6 +68,7 @@ pub const UNITS: [(&str, &[&str]); 17] = [
             "SYSTEMD_DIR",
             "NFT_PATH",
             "RIGFORGE_APPLIANCE",
+            "RIGFORGE_VERSION",
         ],
     ),
     (

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod backup;
+pub mod bundle;
 pub mod echo;
 pub mod emit;
 pub mod error;
@@ -10,6 +11,7 @@ pub mod limits;
 pub mod num;
 pub mod ops;
 pub mod redact;
+pub mod restore;
 pub mod sha256;
 pub mod text;
 pub mod unit;

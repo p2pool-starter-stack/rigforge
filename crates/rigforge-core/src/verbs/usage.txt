@@ -52,8 +52,7 @@ Info:
              the rigforge-control-apply.path unit ("control": "enabled" in config.json)
   control-restart (internal) restart the miner for a restart staged by the control server — run by
              the rigforge-control-restart.path unit ("control": "enabled" in config.json)
-  control-update-check (internal) read the release channel for an update check staged by the
-             control server — run by the rigforge-control-update-check.path unit ("control": "enabled")
+  control-update-check (internal) read the release channel for a staged update check (path unit)
   control-upgrade (internal) fetch + redeploy a newer RigForge release staged by the control server —
              run by the rigforge-control-upgrade.path unit ("control_upgrade": "enabled" in config.json)
   support-bundle  collect doctor/version/configs/log-tail into a redacted tarball for bug reports
