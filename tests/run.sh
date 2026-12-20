@@ -8908,7 +8908,7 @@ else
     python3 -m py_compile "$ROOT/util/control-server.py" && ok "control-server.py compiles" || bad "control-server.py does not compile" ""
     python3 "$ROOT/tests/test-control-spool-cap.py" "$ROOT/util/control-server.py" && python3 -I "$ROOT/tests/test-control-input.py" "$ROOT/util/control-server.py" && ok "control spool stays capped under concurrent staging (#478) and the receiver refuses non-ASCII digits, NaN, Infinity and deep nesting (#821)" || bad "control spool cap (#478) or receiver input validation (#821) failed" ""
     python3 "$ROOT/tests/test-control-restart.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-release.py" "$ROOT/util/control-server.py" && ok "control restart verb: scope, single-flight, rate limit and unchanged apply (#874); control release verb: control-token-only scope, old and derived tokens refused after the re-key (#681)" || bad "control restart (#874) or release (#681) verb failed" ""
-    python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update-status.py" "$ROOT/util/control-server.py" && bash "$ROOT/tests/test-control-scope-config.sh" "$SCRIPT" "$ROOT" "$(mktemp -d "$SANDBOX/scc.XXXXXX")" >/dev/null && ok "control update scope, failed-auth and request rate limits, single-flight guard, GET /update/status and scope-list validation (#699, #955)" || bad "control update scope, limits or status failed (#699, #955)" ""
+    python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update-status.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update.py" "$ROOT/util/control-server.py" && bash "$ROOT/tests/test-control-scope-config.sh" "$SCRIPT" "$ROOT" "$(mktemp -d "$SANDBOX/scc.XXXXXX")" >/dev/null && ok "control update scope, failed-auth and request rate limits, single-flight guard, GET /update/status, POST /update staging and scope-list validation (#699, #955, #956)" || bad "control update scope, limits, status or POST /update failed (#699, #955, #956)" ""
     CSRV="$(mktemp -d "$SANDBOX/csrv.XXXXXX")"
     mkdir -p "$CSRV/state"
     CTOK="tok-ctl1"
@@ -9045,6 +9045,29 @@ else
     assert_eq "POST /upgrade missing version -> 400 (#308)" "$(hc -X POST "$U2/upgrade" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"DONATION":2}')" "400"
     kill "$CSRV2_PID" 2>/dev/null || true
     wait "$CSRV2_PID" 2>/dev/null || true
+    CSRV3="$(mktemp -d "$SANDBOX/csrv3.XXXXXX")"
+    mkdir -p "$CSRV3/state"
+    printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s", "ACCESS_TOKENS":{"bench":"%s"}, "ACCESS_TOKENS_UPDATE":["bench"], "tor_socks5":"127.0.0.1:9050" }\n' "$CTOK" "$CBTOK" >"$CSRV3/config.json"
+    CPORT3=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
+    RIGFORGE_VERSION=1.19.0 python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT3" "$CSRV3/state" "$CSRV3/config.json" &
+    CSRV3_PID=$!
+    U3="http://127.0.0.1:$CPORT3"
+    cup3=0
+    _poll_up -H "Authorization: Bearer $CTOK" "$U3/status" && cup3=1
+    assert_eq "update control server comes up" "$cup3" "1"
+    assert_eq "POST /update unauthed -> 401 (#956)" "$(hc -X POST "$U3/update" -H 'Content-Type: application/json' -d '{}')" "401"
+    assert_eq "POST /update extra field -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.20.0","url":"https://example.invalid/x"}')" "400"
+    assert_eq "POST /update URL tag -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"https://example.invalid/v1.20.0"}')" "400"
+    assert_eq "POST /update equal to running -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.19.0"}')" "400"
+    assert_eq "POST /update below running -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.9.0"}')" "400"
+    assert_eq "POST /update above coordinator -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v2.0.0","coordinator_version":"1.20.0"}')" "400"
+    assert_eq "POST /update nothing staged by refusals (#956)" "$(ls "$CSRV3/state/spool"/*-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
+    ubody3="$(curl -sS --max-time 5 -X POST "$U3/update" -H "Authorization: Bearer $CBTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.20.0","coordinator_version":"v1.20.0"}' 2>/dev/null)"
+    assert_contains "POST /update well-formed -> accepted (#956)" "$ubody3" '"status": "accepted"'
+    assert_eq "update staged as update-*.json (#956)" "$(ls "$CSRV3/state/spool"/update-*.json 2>/dev/null | wc -l | tr -d ' ')" "1"
+    assert_eq "POST /update while staged -> 409 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.21.0"}')" "409"
+    kill "$CSRV3_PID" 2>/dev/null || true
+    wait "$CSRV3_PID" 2>/dev/null || true
     # Fail closed: a config with no ACCESS_TOKEN must make the WRITABLE path refuse everyone.
     printf '{ "pools":[{"url":"h:3333"}] }\n' >"$CSRV/config.json"
     python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT" "$CSRV/state" "$CSRV/config.json" &

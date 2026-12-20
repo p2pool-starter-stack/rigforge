@@ -822,7 +822,7 @@ How a change flows:
    **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
    within 60 seconds, every request from that address gets `429` until its oldest failure ages out
    of the window, and each failure is logged to the journal with the source address (never the
-   token). Update-scoped routes (`GET /update/status` today; `POST /update-check` joins them with
+   token). Update-scoped routes (`GET /update/status` and `POST /update`; `POST /update-check` joins them with
    #700) accept only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`:
    a missing, wrong or derived read token gets `401`, an ungranted named token `403`, and a request
    that would start an update while one is staged or running `409`. `/upgrade` keeps its current
@@ -873,6 +873,22 @@ How a change flows:
    contains a configured token, in any letter case, is `null`, so a token never comes back even
    when it looks like a change id or a version. With no call, the rig makes no update-related
    request and runs no timer: the receiver only reads a file.
+
+   **Update intent (#956).** `POST :8082/update` stages an update intent for the root applier and
+   returns `202` with a change id; the receiver downloads and verifies nothing itself, and the
+   applier revalidates the staged intent before acting on it. The body is strict JSON carrying only
+   the optional `tag` and `coordinator_version` fields: a non-object body, any unknown field, or any
+   URL, host or path gets `400`. A `tag` must be a bare release tag of the form `vX.Y.Z`, which
+   resolves only to the fixed RigForge release host, and `coordinator_version` must be a version of
+   the form `X.Y.Z`. With `tag` absent the target defaults to latest. A target equal to or below
+   the running version (taken from `RIGFORGE_VERSION`, rendered into the control unit from
+   `VERSION` at `apply` time) or above `coordinator_version`, compared semantically, gets `400`
+   with a reason. On a DIY rig — no appliance Tor posture and no `tor_socks5` in `config.json` —
+   the route is refused with `403` and a reason naming the git `/upgrade` path as the DIY route.
+   Single flight is receiver-side and applier-side together: a second `POST /update` while an
+   `update-*.json` intent is staged or an update is running gets `409`, and the applier's control
+   lock claims the staged intent so the two cannot disagree. An accepted intent is staged as
+   `update-*.json` in the spool, counted in the same 20-request queue cap as the other verbs.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the
