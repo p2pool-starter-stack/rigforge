@@ -43,8 +43,12 @@ if [ "$(uname -s)" = Linux ]; then
         grep -q '^SUMMARY.control-arm.api-refresh.' "$OUT.stdout" && ok "summary covers api-refresh" || bad "summary covers api-refresh" "no api-refresh summary line"
         grep -q $'^SUMMARY\tcontrol-arm\tversion\t' "$OUT.stdout" && ok "summary covers the version start-up proxy" || bad "summary covers the version start-up proxy" "no version summary line"
         grep -q $'^SUMMARY\tcontrol-arm\tstatus\t' "$OUT.stdout" && ok "summary covers status" || bad "summary covers status" "no status summary line"
-        grep -q $'^SUMMARY\tcontrol-arm\tdoctor --json\t' "$OUT.stdout" || bad "summary covers doctor --json" "no doctor summary line"
-        grep -q $'^SUMMARY\tcontrol-arm\tapply --dry-run\t' "$OUT.stdout" || bad "summary covers apply --dry-run" "no apply summary line"
+        grep -q $'^SUMMARY\tcontrol-arm\tdoctor --json\t' "$OUT.stdout" && ok "summary covers doctor --json" || bad "summary covers doctor --json" "no doctor summary line"
+        grep -q $'^SUMMARY\tcontrol-arm\tapply --dry-run\t' "$OUT.stdout" && ok "summary covers apply --dry-run" || bad "summary covers apply --dry-run" "no apply summary line"
+        grep -q $'^SUMMARY\tcontrol-arm\tapply --dry-run\t' "$OUT" && ok "the --out file carries the summary lines" || bad "the --out file carries the summary lines" "no SUMMARY row in the raw file"
+        if [ -x /usr/bin/time ]; then
+            awk -F'\t' '$1 == "control-arm" && $2 == "version" && $6 + 0 < 1 { bad = 1 } END { exit bad }' "$OUT" && ok "peak RSS is measured with GNU time" || bad "peak RSS is measured with GNU time" "no RSS recorded"
+        fi
         [ "$(awk -F'\t' '$1 == "control-arm" && $2 == "api-refresh" { n++ } END { print n + 0 }' "$OUT")" = 2 ] && ok "two measured api-refresh reps recorded" || bad "two measured api-refresh reps recorded" "raw row count differs"
         grep -q $'^commit\tcontrol-arm\t' "$OUT" && ok "raw output records the measured commit" || bad "raw output records the measured commit" "no commit line"
         awk -F'\t' '$1 == "control-arm" && $2 == "api-refresh" && $3 != 0 { bad = 1 } END { exit bad }' "$OUT" && ok "measured api-refresh ticks succeed" || bad "measured api-refresh ticks succeed" "a tick returned non-zero"
@@ -56,6 +60,26 @@ if [ "$(uname -s)" = Linux ]; then
         cat "$OUT.stdout" >&2
     fi
     rm -rf "$(dirname "$OUT")"
+    OUT2="$(mktemp -d)/two.tsv"
+    if bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 2 --warmup 0 --script "$ROOT/rigforge.sh" --label a --script "$ROOT/rigforge.sh" --label b --out "$OUT2" >/dev/null 2>&1; then
+        [ "$(grep -c $'^commit\t' "$OUT2")" = 2 ] && ok "each arm's commit is recorded" || bad "each arm's commit is recorded" "commit lines differ from arms"
+        [ "$(awk -F'\t' 'NR > 2 && $1 != "commit" && $1 != "arm" && $1 != "SUMMARY" { print $1; exit }' "$OUT2")" != "" ] && ok "two arms interleave" || bad "two arms interleave" "no rows"
+        first="$(awk -F'\t' '$1 == "a" || $1 == "b" { print $1 }' "$OUT2" | awk 'BEGIN { n = 0 } { s = s $1 } END { print s }')"
+        case "$first" in
+        a* | b*) ok "both arms ran in each repetition" ;;
+        *) bad "both arms ran in each repetition" "$first" ;;
+        esac
+    else
+        bad "two-arm run completes" "script failed"
+    fi
+    rm -rf "$(dirname "$OUT2")"
+    GD="$(mktemp -d)"
+    git -C "$GD" init -q && git -C "$GD" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x
+    clean="$(_measure_commit "$GD")"
+    printf x >"$GD/f"
+    dirty="$(_measure_commit "$GD")"
+    [ "$dirty" = "$clean-dirty" ] && ok "a dirty tree is marked in the recorded commit" || bad "a dirty tree is marked in the recorded commit" "$clean vs $dirty"
+    rm -rf "$GD"
 fi
 
 printf 'measure-refresh-baseline: %d passed, %d failed\n' "$PASS" "$FAIL"

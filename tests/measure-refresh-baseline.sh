@@ -35,52 +35,81 @@ _measure_spread() {
     awk -v lo="$lo" -v hi="$hi" 'BEGIN { printf "%.3f", hi - lo }'
 }
 
+_measure_env() {
+    local fixture="$1" path="$2"
+    shift 2
+    PATH="$path" \
+        RIGFORGE_HOME="$fixture/rig" RIGFORGE_API_DATA="$fixture/rig/data" \
+        RIGFORGE_CONTROL_STATE="$fixture/rig/ctl" RIGFORGE_REVISION_KEY="$fixture/rig/revkey" \
+        RIGFORGE_CONFIG_META="$fixture/rig/meta.json" \
+        MEMINFO="$fixture/no-hw/meminfo" MSR_MODULE_DIR="$fixture/no-hw/msr-module" \
+        GOVERNOR_FILE="$fixture/no-hw/governor" HUGEPAGES_1G_NR="$fixture/no-hw/nr_1g" \
+        HUGEPAGES_1G_DIR="$fixture/no-hw/hugepages1G" CPUFREQ_MAX="$fixture/no-hw/cpufreq_max" \
+        CPU_SYSFS="$fixture/no-hw/cpu" RAPL_DIR="$fixture/no-hw/powercap" DMI_DIR="$fixture/no-hw/dmi" \
+        SMT_CONTROL="$fixture/no-hw/smt" LOCKDOWN_FILE="$fixture/no-hw/lockdown" \
+        NODE_SYSFS="$fixture/no-hw/node" THERMAL_ZONE="$fixture/no-hw/thermal" \
+        HWMON_DIR="$fixture/no-hw/hwmon" CPUINFO="$fixture/no-hw/cpuinfo" \
+        DMIDECODE="$fixture/no-hw/dmidecode-absent" RDMSR_BIN="$fixture/no-hw/rdmsr-absent" \
+        RIGFORGE_MAC_FILE="$fixture/no-hw/mac" RIGFORGE_CPUINFO="$fixture/no-hw/cpuinfo-identity" \
+        "$@"
+}
+
+_measure_verb_args() {
+    case "$2" in
+    "doctor --json") printf '%s\n' "$1" doctor --json ;;
+    "apply --dry-run") printf '%s\n' "$1" apply --dry-run ;;
+    *) printf '%s\n' "$1" "$2" ;;
+    esac
+}
+
+_measure_spawns() {
+    local script="$1" verb="$2" fixture="$3"
+    local -a args
+    mapfile -t args < <(_measure_verb_args "$script" "$verb")
+    : >"$fixture/spawns.log"
+    _measure_env "$fixture" "$fixture/bin:$fixture/realbin:$PATH" bash "${args[@]}" </dev/null >/dev/null 2>&1
+    wc -l <"$fixture/spawns.log" | tr -d ' '
+    grep -c '^jq$' "$fixture/spawns.log" || true
+}
+
 _measure_one() {
-    local script="$1" label="$2" verb="$3" shift_cache="$4" fixture="$5" log="$6" out_dir="$7"
-    local result
-    : >"$log"
+    local script="$1" label="$2" verb="$3" cache="$4" fixture="$5"
+    local result counts spawns jq_count
+    local -a args
+    mapfile -t args < <(_measure_verb_args "$script" "$verb")
     result="$(
-        PATH="$fixture/bin:$fixture/realbin:$PATH" \
-            RIGFORGE_HOME="$fixture/rig" RIGFORGE_API_DATA="$fixture/rig/data" \
-            RIGFORGE_CONTROL_STATE="$fixture/rig/ctl" RIGFORGE_REVISION_KEY="$fixture/rig/revkey" \
-            RIGFORGE_CONFIG_META="$fixture/rig/meta.json" \
-            MEMINFO="$fixture/no-hw/meminfo" MSR_MODULE_DIR="$fixture/no-hw/msr-module" \
-            GOVERNOR_FILE="$fixture/no-hw/governor" HUGEPAGES_1G_NR="$fixture/no-hw/nr_1g" \
-            HUGEPAGES_1G_DIR="$fixture/no-hw/hugepages1G" CPUFREQ_MAX="$fixture/no-hw/cpufreq_max" \
-            CPU_SYSFS="$fixture/no-hw/cpu" RAPL_DIR="$fixture/no-hw/powercap" DMI_DIR="$fixture/no-hw/dmi" \
-            SMT_CONTROL="$fixture/no-hw/smt" LOCKDOWN_FILE="$fixture/no-hw/lockdown" \
-            NODE_SYSFS="$fixture/no-hw/node" THERMAL_ZONE="$fixture/no-hw/thermal" \
-            HWMON_DIR="$fixture/no-hw/hwmon" CPUINFO="$fixture/no-hw/cpuinfo" \
-            DMIDECODE="$fixture/no-hw/dmidecode-absent" RDMSR_BIN="$fixture/no-hw/rdmsr-absent" \
-            RIGFORGE_MAC_FILE="$fixture/no-hw/mac" RIGFORGE_CPUINFO="$fixture/no-hw/cpuinfo-identity" \
-            python3 - "$script" "$verb" "$out_dir" "$shift_cache" <<'PYEOF'
+        _measure_env "$fixture" "$fixture/realbin:$PATH" \
+            python3 - "$fixture/rss" "${args[@]}" <<'PYEOF'
+import os
 import resource
 import subprocess
 import sys
 import time
 
-script, verb, out_dir, shift_cache = sys.argv[1:5]
+rss_file = sys.argv[1]
+args = ["bash"] + sys.argv[2:]
+timer = os.path.exists("/usr/bin/time")
+if timer:
+    args = ["/usr/bin/time", "-f", "%M", "-o", rss_file] + args
 start = time.monotonic()
-args = [script, verb] if verb != "doctor --json" else [script, "doctor", "--json"]
-if verb == "apply --dry-run":
-    args = [script, "apply", "--dry-run"]
 proc = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                       stdin=subprocess.DEVNULL)
 wall = time.monotonic() - start
 usage = resource.getrusage(resource.RUSAGE_CHILDREN)
 cpu = usage.ru_utime + usage.ru_stime
-print(f"rc={proc.returncode}\twall_s={wall:.3f}\tcpu_s={cpu:.3f}\tpeak_rss_kib={usage.ru_maxrss}")
+rss = -1
+if timer:
+    try:
+        rss = int(open(rss_file).read().split()[-1])
+    except (OSError, ValueError, IndexError):
+        rss = -1
+print(f"{proc.returncode}\t{wall:.3f}\t{cpu:.3f}\t{rss}")
 PYEOF
     )" || return 1
-    local rc wall cpu rss spawns jq_count f_rc f_wall f_cpu f_rss
-    IFS=$'\t' read -r f_rc f_wall f_cpu f_rss <<<"$result"
-    rc="${f_rc#rc=}"
-    wall="${f_wall#wall_s=}"
-    cpu="${f_cpu#cpu_s=}"
-    rss="${f_rss#peak_rss_kib=}"
-    spawns="$(wc -l <"$log" | tr -d ' ')"
-    jq_count="$(grep -c '^jq$' "$log" || true)"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$verb" "$rc" "$wall" "$cpu" "$rss" "$spawns" "$jq_count" "$shift_cache"
+    counts="$(_measure_spawns "$script" "$verb" "$fixture")"
+    spawns="$(printf '%s\n' "$counts" | sed -n 1p)"
+    jq_count="$(printf '%s\n' "$counts" | sed -n 2p)"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$verb" "$result" "$spawns" "$jq_count" "$cache"
 }
 
 _measure_setup_fixture() {
@@ -90,7 +119,7 @@ _measure_setup_fixture() {
     for _c in systemctl journalctl dmidecode ip lscpu; do printf '#!/bin/sh\nexit 1\n' >"$root/realbin/$_c"; done
     chmod +x "$root/realbin"/*
     local _c _real
-    for _c in jq tr cat dirname basename awk sed head tail cut grep egrep date mv rm mkdir id uname sha256sum shasum getconf wc sort uniq readlink stat touch tee cp ln mktemp sleep xargs find ls nproc hostname env flock curl systemctl journalctl dmidecode ip lscpu; do
+    for _c in jq tr cat dirname basename awk sed head tail cut grep egrep date mv rm mkdir id uname sha256sum shasum getconf wc sort uniq readlink stat touch tee cp ln mktemp sleep xargs find ls nproc hostname env flock seq timeout openssl bc nft ss ps pgrep curl systemctl journalctl dmidecode ip lscpu; do
         _real="$(PATH="$root/realbin:$PATH" command -v "$_c" 2>/dev/null)" || continue
         printf '#!/bin/sh\necho %s >>"%s"\nexec "%s" "$@"\n' "$_c" "$root/spawns.log" "$_real" >"$root/bin/$_c"
         chmod +x "$root/bin/$_c"
@@ -104,6 +133,18 @@ _measure_setup_fixture() {
     local i
     for i in $(seq 1 20); do printf '{"change_id":"c%s","status":"applied","reason":null}' "$i" >"$root/rig/ctl/changes/c$i.json"; done
     printf '%s\n' "$root"
+}
+
+_measure_commit() {
+    local dir="$1" sha
+    sha="$(git -C "$dir" rev-parse HEAD 2>/dev/null)" || {
+        printf 'unknown\n'
+        return 0
+    }
+    if [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
+        sha="$sha-dirty"
+    fi
+    printf '%s\n' "$sha"
 }
 
 _measure_drop_caches() {
@@ -181,39 +222,45 @@ _measure_main() {
     local -a verbs=("version" "api-refresh" "status" "doctor --json" "apply --dry-run")
     local raw="$tmp/raw.tsv"
     printf 'arm\tverb\trc\twall_s\tcpu_s\tpeak_rss_kib\tspawns\tjq_spawns\tcache\n' >"$raw"
-    {
-        local rep verb idx
-        for ((rep = 0; rep < warmup + reps; rep++)); do
-            for idx in "${!scripts[@]}"; do
-                for verb in "${verbs[@]}"; do
-                    [ "$rep" -lt "$warmup" ] || [ "$cold" -eq 0 ] || _measure_drop_caches || return 1
-                    local row
-                    row="$(_measure_one "${scripts[$idx]}" "${labels[$idx]}" "$verb" "$cache" "$fixture" "$fixture/spawns.log" "$fixture/rig/data")" || return 1
-                    if [ "$rep" -ge "$warmup" ]; then printf '%s\n' "$row" >>"$raw"; fi
-                done
+    local rep k j row
+    local n_arms="${#scripts[@]}" n_verbs="${#verbs[@]}"
+    for ((rep = 0; rep < warmup + reps; rep++)); do
+        for ((k = 0; k < n_arms; k++)); do
+            local idx=$(((k + rep) % n_arms))
+            for ((j = 0; j < n_verbs; j++)); do
+                local verb="${verbs[$(((j + rep) % n_verbs))]}"
+                [ "$rep" -lt "$warmup" ] || [ "$cold" -eq 0 ] || _measure_drop_caches || return 1
+                row="$(_measure_one "${scripts[$idx]}" "${labels[$idx]}" "$verb" "$cache" "$fixture")" || return 1
+                if [ "$rep" -ge "$warmup" ]; then printf '%s\n' "$row" >>"$raw"; fi
             done
         done
-    } >"$tmp/summary.tsv"
-    local arm verb
+    done
+    local arm verb rss_note
+    : >"$tmp/summary.tsv"
     for arm in "${labels[@]}"; do
         for verb in "${verbs[@]}"; do
             awk -F'\t' -v a="$arm" -v v="$verb" 'NR == 1 { next } $1 == a && $2 == v { print $4, $5, $6, $7, $8 }' "$raw" >"$tmp/vals"
             [ -s "$tmp/vals" ] || continue
             local -a walls=() cpus=() rsses=() spawn_counts=() jq_counts=()
-            while read -r w c r s j; do
+            while read -r w c r s jc; do
                 walls+=("$w")
                 cpus+=("$c")
                 rsses+=("$r")
                 spawn_counts+=("$s")
-                jq_counts+=("$j")
+                jq_counts+=("$jc")
             done <"$tmp/vals"
-            printf 'SUMMARY\t%s\t%s\t%s\twall_s median=%.3f spread=%.3f (min %.3f max %.3f) cpu_s median=%.3f spread=%.3f (min %.3f max %.3f) peak_rss_kib median=%s spread=%s (min %s max %s) spawns median=%s spread=%s (min %s max %s) jq_spawns median=%s\n' \
+            if [ "$(_measure_min "${rsses[@]}")" -lt 0 ]; then
+                rss_note="peak_rss_kib unavailable (needs /usr/bin/time)"
+            else
+                rss_note="$(printf 'peak_rss_kib median=%s spread=%s (min %s max %s)' "$(_measure_median "${rsses[@]}")" "$(_measure_spread "${rsses[@]}")" "$(_measure_min "${rsses[@]}")" "$(_measure_max "${rsses[@]}")")"
+            fi
+            printf 'SUMMARY\t%s\t%s\t%s\twall_s median=%.3f spread=%.3f (min %.3f max %.3f) cpu_s median=%.3f spread=%.3f (min %.3f max %.3f) %s spawns median=%s spread=%s (min %s max %s) jq_spawns median=%s\n' \
                 "$arm" "$verb" "$cache" \
                 "$(_measure_median "${walls[@]}")" "$(_measure_spread "${walls[@]}")" "$(_measure_min "${walls[@]}")" "$(_measure_max "${walls[@]}")" \
                 "$(_measure_median "${cpus[@]}")" "$(_measure_spread "${cpus[@]}")" "$(_measure_min "${cpus[@]}")" "$(_measure_max "${cpus[@]}")" \
-                "$(_measure_median "${rsses[@]}")" "$(_measure_spread "${rsses[@]}")" "$(_measure_min "${rsses[@]}")" "$(_measure_max "${rsses[@]}")" \
+                "$rss_note" \
                 "$(_measure_median "${spawn_counts[@]}")" "$(_measure_spread "${spawn_counts[@]}")" "$(_measure_min "${spawn_counts[@]}")" "$(_measure_max "${spawn_counts[@]}")" \
-                "$(_measure_median "${jq_counts[@]}")"
+                "$(_measure_median "${jq_counts[@]}")" >>"$tmp/summary.tsv"
         done
     done
     if [ -n "$out" ]; then
@@ -221,7 +268,7 @@ _measure_main() {
         {
             local i
             for i in "${!scripts[@]}"; do
-                printf 'commit\t%s\t%s\n' "${labels[$i]}" "$(git -C "$(dirname "${scripts[$i]}")" rev-parse HEAD 2>/dev/null || printf 'unknown')"
+                printf 'commit\t%s\t%s\n' "${labels[$i]}" "$(_measure_commit "$(dirname "${scripts[$i]}")")"
             done
             cat "$raw"
             cat "$tmp/summary.tsv"
