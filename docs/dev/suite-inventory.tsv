@@ -213,6 +213,7 @@ section	black-box: install_api server/timer enable/disable (#99/#164)	run.sh	bla
 section	unit: api-refresh produces the response files (#99/#164)	run.sh	unit: api-refresh produces the response files (#99/#164)	28	-
 sourced	tests/test-api-refresh-liveness.sh	run.sh	unit: api-refresh produces the response files (#99/#164)	47	-
 chained	tests/test-api-refresh-spawns.sh	run.sh	unit: api-refresh produces the response files (#99/#164)	-	110
+chained	tests/test-measure-refresh-baseline.sh	run.sh	unit: api-refresh produces the response files (#99/#164)	-	9
 chained	tests/test-tune-files-regular.sh	run.sh	unit: api-refresh produces the response files (#99/#164)	-	15
 section	black-box: the persistent api server (#164, the xmrig model)	run.sh	black-box: the persistent api server (#164, the xmrig model)	26	-
 section	black-box: api-server IPv6 dual-stack bind (#243)	run.sh	black-box: api-server IPv6 dual-stack bind (#243)	3	-

@@ -131,6 +131,11 @@ def replay(root, guest, config):
     guest.reboot(commands["reboot"])
     guest.run(f"{check} installed {args}\n", timeout=600)
     print("PASS: reboot autostart, donation, pool, shares and read-only API", flush=True)
+    measured = guest.run(
+        f"cd {quoted}/rigforge\nbash tests/measure-refresh-baseline.sh "
+        "--reps 3 --warmup 1 --label kvm-guest", timeout=300)
+    print(measured, flush=True)
+    print("PASS: refresh baseline measured in the KVM guest", flush=True)
     guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh uninstall --yes\n", timeout=120)
     guest.reboot(commands["reboot"])
     guest.run(f"{check} removed {args}\n")

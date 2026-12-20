@@ -476,9 +476,21 @@ summary() {
     printf '0 failed\n'
 }
 
+phase_refresh_baseline() {
+    phase "refresh-baseline — measure one api-refresh tick and the status, doctor and apply verbs on a fixture (#704)"
+    local out
+    out="$(mktemp -d)/refresh-baseline.tsv"
+    if bash "$HERE/tests/measure-refresh-baseline.sh" --reps 5 --warmup 1 --label control-arm --out "$out"; then
+        ok "refresh baseline measured on this rig-class host"
+    else
+        bad "refresh baseline measured on this rig-class host" "measurement script failed"
+    fi
+    rm -rf "$(dirname "$out")"
+}
+
 proof_preflight "${1:-all}"
 require_preflight "$@"
-[ "${1:-all}" = all ] || declare -F "phase_${1//-/_}" >/dev/null || die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|selftest|all)"
+[ "${1:-all}" = all ] || declare -F "phase_${1//-/_}" >/dev/null || die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|refresh-baseline|selftest|all)"
 replay_lock "${1:-all}"
 
 snapshot_config
@@ -498,13 +510,14 @@ control-replay-thermal | control-replay-pools) phase_control_replay "${1##*-}" ;
 access-tokens) phase_access_tokens ;;
 shared-host) phase_shared_host ;;
 thread-profile) phase_thread_profile ;;
+refresh-baseline) phase_refresh_baseline ;;
 all)
     for run_phase in phase_connect phase_worker_api phase_api_impact phase_network phase_stratum_auth phase_dashboard phase_dev_fee phase_control phase_access_tokens; do
         "$run_phase"
         [ "$FAIL" -eq 0 ] || break
     done
     ;;
-*) die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|selftest|all)" ;;
+*) die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|refresh-baseline|selftest|all)" ;;
 esac
 _cleanup || bad "pre-test config/runtime restoration failed; snapshot retained at $SAVED_CFG"
 trap - EXIT
