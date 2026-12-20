@@ -11,56 +11,75 @@ script did not exist.
 ## Method
 
 One fixture, the same inputs in every arm: two pools, 20 control outcome
-files, a stubbed XMRig API, and `systemctl`, `journalctl`, `dmidecode`, `ip`
-and `lscpu` stubbed to fail, so no host state leaks in. Each run measures
-wall time, user plus system CPU time, peak resident set of the largest
-waited-for child, and the count of external programs started through a PATH
-of logging wrappers (including the `jq` subset). Arms are interleaved
-repetition by repetition, one warm-up repetition is discarded, and at least
-five measured repetitions are reported as median with spread (max minus min).
-The default cache state is warm: the fixture files exist before the warm-up
-and the page cache is not dropped. `--cold` drops the page cache before each
-measured repetition and needs root; no cold run is claimed here. CPU time and
-peak RSS come from child resource accounting, so peak RSS is the largest
-single child's peak, not a sum over the tree.
+files, a stubbed XMRig API and executable, and `systemctl`, `journalctl`,
+`dmidecode`, `ip` and `lscpu` stubbed to fail, so no host state leaks in.
+Each (arm, verb) repetition is two runs of the same command. The timed run
+has no wrappers on `PATH` and reports wall time, user plus system CPU time
+and peak resident set. The counting run puts logging wrappers on `PATH` and
+reports how many programs from a fixed list of 50-odd names (`jq`, `tr`,
+`awk`, `sed`, `grep`, `date`, `curl`, `seq`, `timeout`, `openssl` and so on)
+were started. The count is a lower bound: a program outside the list, or one
+called by absolute path, is not counted. Wrapping costs one extra `sh` per
+program, which is why the timed run does not use it.
 
-The verbs measured are `version` (script parse and start-up, almost no
-spawns), `api-refresh`, `status`, `doctor --json` and `apply --dry-run`. The
-fixture carries a stub XMRig executable so `apply --dry-run` plans the apply
-instead of stopping at the missing build. `doctor --json` exits 1 on the
-fixture because it reports findings; it still runs to completion. The control
-arm is the tree after #818 (one `jq` pass for plain config keys, `${k,,}`
-instead of `tr`, one control-history build, one tail pass); the baseline arm
-is its parent, `069c359`. Both run in one interleaved session through
-`--script`/`--label` pairs, and the raw file records the commit of each arm.
+Arms are interleaved repetition by repetition, and both the arm order and
+the verb order rotate each repetition so no arm always runs first. One
+warm-up repetition is discarded and at least five measured repetitions are
+reported as median with spread (max minus min). The default cache state is
+warm: the fixture exists before the warm-up and the page cache is not
+dropped. `--cold` drops the page cache before every measured run and needs
+root; no cold run is claimed here. Peak RSS is the `%M` of GNU
+`/usr/bin/time` around the verb, so it is the largest process in the
+verb's tree and not the measuring harness; a host without `/usr/bin/time`
+reports it as unavailable. CPU time is the harness's child accounting and
+includes `time` itself, well under a millisecond. The raw file records the
+commit of each arm, with `-dirty` when its tree had uncommitted changes.
+
+The verbs are `version` (script parse and start-up, almost no spawns),
+`api-refresh`, `status`, `doctor --json` and `apply --dry-run`. `doctor
+--json` exits 1 on the fixture because it reports findings; it still runs
+to completion. Three arms run in one session through `--script`/`--label`
+pairs: `pre-818` is `069c359`, the parent of #818; `post-818` is `1743689`,
+the merge of the cheap shell fix of #818 (one `jq` pass for plain config
+keys, `${k,,}` instead of `tr`, one control-history build, one tail pass),
+which is the control arm; `develop` is the tree this change was measured
+on, to show nothing since has moved the numbers.
 
 ## Fixture run, container (this script)
 
 Raw rows: `results/refresh-fixture-container.tsv`. A Linux container on an
 otherwise idle 8-core host, warm cache, 7 measured repetitions after 1
-discarded warm-up, arms interleaved. Median (spread = max minus min).
+discarded warm-up, three arms interleaved. Median, with the spread in
+brackets.
 
-| Verb | Arm | Wall s | CPU s | Peak RSS KiB | Programs started | of which `jq` |
+| Verb | Arm | Wall s (spread) | CPU s (spread) | Peak RSS KiB | Counted programs | of which `jq` |
 |---|---|---|---|---|---|---|
-| `api-refresh` | pre-#818 | 0.631 (0.029) | 0.702 (0.032) | 12032 | 257 | 120 |
-| `api-refresh` | control, #818 | 0.239 (0.007) | 0.282 (0.008) | 12048 | 88 | 52 |
-| `status` | pre-#818 | 0.477 | 0.504 | 12076 | 183 | 80 |
-| `status` | control, #818 | 0.145 | 0.159 | 12024 | 41 | 32 |
-| `apply --dry-run` | pre-#818 | 0.501 | 0.531 | 12084 | 198 | 84 |
-| `apply --dry-run` | control, #818 | 0.174 | 0.189 | 12060 | 56 | 36 |
-| `doctor --json` | pre-#818 | 0.220 | 0.230 | 12076 | 85 | 38 |
-| `doctor --json` | control, #818 | 0.202 | 0.212 | 12084 | 68 | 38 |
-| `version` | pre-#818 | 0.053 | 0.055 | 12060 | 18 | n/a |
-| `version` | control, #818 | 0.032 | 0.033 | 12052 | 3 | n/a |
+| `api-refresh` | pre-818 | 0.519 (0.111) | 0.573 (0.017) | 7668 | 257 | 120 |
+| `api-refresh` | post-818 | 0.204 (0.017) | 0.234 (0.012) | 7676 | 88 | 52 |
+| `api-refresh` | develop | 0.210 (0.022) | 0.240 (0.013) | 7956 | 88 | 52 |
+| `status` | pre-818 | 0.401 (0.033) | 0.425 (0.013) | 6928 | 183 | 80 |
+| `status` | post-818 | 0.124 (0.008) | 0.135 (0.008) | 6908 | 41 | 32 |
+| `status` | develop | 0.131 (0.009) | 0.143 (0.009) | 7176 | 41 | 32 |
+| `apply --dry-run` | pre-818 | 0.425 (0.017) | 0.453 (0.018) | 7656 | 198 | 84 |
+| `apply --dry-run` | post-818 | 0.148 (0.152) | 0.162 (0.008) | 7632 | 56 | 36 |
+| `apply --dry-run` | develop | 0.153 (0.006) | 0.168 (0.016) | 7964 | 56 | 36 |
+| `doctor --json` | pre-818 | 0.189 (0.015) | 0.195 (0.008) | 6784 | 86 | 38 |
+| `doctor --json` | post-818 | 0.167 (0.011) | 0.175 (0.007) | 6908 | 69 | 38 |
+| `doctor --json` | develop | 0.175 (0.009) | 0.180 (0.010) | 7036 | 69 | 38 |
+| `version` | pre-818 | 0.044 (0.005) | 0.046 (0.003) | 6748 | 18 | 0 |
+| `version` | post-818 | 0.028 (0.004) | 0.028 (0.004) | 6888 | 3 | 0 |
+| `version` | develop | 0.031 (0.003) | 0.032 (0.003) | 7172 | 3 | 0 |
 
-The cheap shell fix cuts a refresh tick from 257 to 88 programs and from 0.70
-to 0.28 CPU-seconds (about 2.5 times), and `status` and `apply --dry-run` by
-about 3 times. `doctor --json` barely moves because its spawns were not the
-ones #818 removed. Peak RSS is flat at about 12 MiB: it is the largest single
-process the verb starts, which is the Bash interpreter, so the shell's memory
-is not what a port would save.
+The cheap shell fix cuts a refresh tick from 257 to 88 counted programs and
+from 0.57 to 0.23 CPU-seconds (about 2.4 times), `status` by about 3 times
+and `apply --dry-run` by about 2.8 times. `doctor --json` moves only about
+10% because its spawns were mostly not the ones #818 removed. `develop` is
+within noise of the post-#818 arm on every verb. Peak RSS is about 7 MiB for
+every arm and verb: the largest process a verb starts is the Bash
+interpreter, so memory is not where a port would save anything on the shell
+side; a compiled replacement's own peak is a separate measurement.
 
-## Baseline and control arm (container, from #847)
+## Earlier baseline and control arm (container, from #847)
 
 Interleaved in one container session, medians of 45 idle ticks and 32 ticks
 under four busy loops. Ratios are the point; the machine was busy, so read
@@ -97,18 +116,18 @@ contention with the miner and is not comparable to the fixture numbers.
 ## Interpreter startup versus spawns
 
 `version` loads and parses the script and starts almost nothing, so it is the
-start-up floor. On the control arm a tick costs 0.282 CPU-seconds against
-0.033 for `version`: about 12% is interpreter start-up and parse, about 88%
-is the work after it, which is 88 started programs (52 of them `jq`) plus the
-shell's own string work. Before #818 the floor was 0.055 of 0.702, about 8%.
-The script times whole verbs, not individual spawns, so it cannot split the
-88% between `jq`, the other programs and in-shell work; the `jq` count is the
-only per-program figure it reports.
+start-up floor. On the post-#818 arm a tick costs 0.234 CPU-seconds against
+0.028 for `version`: about 12% is interpreter start-up and parse, and about
+88% is the work after it, which is 88 counted programs (52 of them `jq`) plus
+the shell's own string work. Before #818 the floor was 0.046 of 0.573, about
+8%. The script times whole verbs, not individual spawns, so it cannot split
+that 88% between `jq`, the other programs and in-shell work; the `jq` count
+is the only per-program figure it reports.
 
 ## Daily cost
 
-At one tick per 15 seconds there are 5,760 ticks a day. On the fixture the control arm costs
-0.282 CPU-seconds per tick, about 27 CPU-minutes a day, against 67 for the
-pre-#818 arm; but a mining rig's real cost
-includes contention with the miner, which only the rig-class run measures.
-No hashrate impact is claimed by this report.
+At one tick per 15 seconds there are 5,760 ticks a day. On the fixture the
+post-#818 arm costs 0.234 CPU-seconds per tick, about 22 CPU-minutes a day,
+against about 55 for the pre-#818 arm. A mining rig's real cost includes
+contention with the miner, which only the rig-class run measures. No
+hashrate impact is claimed by this report.

@@ -1,124 +1,124 @@
 commit	pre-818	069c359daeeb616c7712ba5e6350b9f845fd3b77
 commit	post-818	17436892eb551b70349eacc939f0df1f07868f3a
-commit	develop	7d114264d4e312c3955b650ab427c8435cf7eb95-dirty
+commit	develop	6b8c9b945a0ae7f15a3464b2f97f2a86191fa3b6
 arm	verb	rc	wall_s	cpu_s	peak_rss_kib	spawns	jq_spawns	cache
-post-818	api-refresh	0	0.220	0.245	7704	88	52	warm
-post-818	status	0	0.136	0.139	6928	41	32	warm
-post-818	doctor --json	1	0.195	0.187	6908	69	38	warm
-post-818	apply --dry-run	0	0.170	0.173	7696	56	36	warm
-post-818	version	0	0.028	0.029	6948	3	0	warm
-develop	api-refresh	0	0.252	0.254	7960	88	52	warm
-develop	status	0	0.138	0.145	7116	41	32	warm
-develop	doctor --json	1	0.181	0.180	7016	69	38	warm
-develop	apply --dry-run	0	0.177	0.166	7984	56	36	warm
-develop	version	0	0.033	0.033	7064	3	0	warm
-pre-818	api-refresh	0	0.558	0.582	7776	257	120	warm
-pre-818	status	0	0.464	0.467	6788	183	80	warm
-pre-818	doctor --json	1	0.192	0.194	6764	86	38	warm
-pre-818	apply --dry-run	0	0.475	0.484	7440	198	84	warm
-pre-818	version	0	0.046	0.047	6676	18	0	warm
-develop	status	0	0.141	0.145	7184	41	32	warm
-develop	doctor --json	1	0.179	0.182	6984	69	38	warm
-develop	apply --dry-run	0	0.152	0.167	7964	56	36	warm
-develop	version	0	0.035	0.032	6856	3	0	warm
-develop	api-refresh	0	0.224	0.246	7956	88	52	warm
-pre-818	status	0	0.403	0.436	6768	183	80	warm
-pre-818	doctor --json	1	0.186	0.192	6800	86	38	warm
-pre-818	apply --dry-run	0	0.436	0.456	7444	198	84	warm
-pre-818	version	0	0.047	0.048	6792	18	0	warm
-pre-818	api-refresh	0	0.547	0.591	7616	257	120	warm
-post-818	status	0	0.132	0.140	6888	41	32	warm
-post-818	doctor --json	1	0.170	0.175	6876	69	38	warm
-post-818	apply --dry-run	0	0.159	0.165	7508	56	36	warm
-post-818	version	0	0.034	0.030	6808	3	0	warm
-post-818	api-refresh	0	0.211	0.235	7600	88	52	warm
-pre-818	doctor --json	1	0.199	0.202	6604	86	38	warm
-pre-818	apply --dry-run	0	0.444	0.456	7560	198	84	warm
-pre-818	version	0	0.047	0.045	6828	18	0	warm
-pre-818	api-refresh	0	0.548	0.575	7420	257	120	warm
-pre-818	status	0	0.645	0.424	6952	183	80	warm
-post-818	doctor --json	1	0.183	0.184	6812	69	38	warm
-post-818	apply --dry-run	0	0.147	0.161	7616	56	36	warm
-post-818	version	0	0.030	0.028	6860	3	0	warm
-post-818	api-refresh	0	0.221	0.252	7500	88	52	warm
-post-818	status	0	0.131	0.130	6940	41	32	warm
-develop	doctor --json	1	0.356	0.186	7124	69	38	warm
-develop	apply --dry-run	0	0.150	0.166	7996	56	36	warm
-develop	version	0	0.034	0.033	7100	3	0	warm
-develop	api-refresh	0	0.210	0.242	7940	88	52	warm
-develop	status	0	0.125	0.139	7072	41	32	warm
-post-818	apply --dry-run	0	0.145	0.157	7676	56	36	warm
-post-818	version	0	0.027	0.027	6908	3	0	warm
-post-818	api-refresh	0	0.200	0.234	7588	88	52	warm
-post-818	status	0	0.126	0.136	6920	41	32	warm
-post-818	doctor --json	1	0.174	0.178	6824	69	38	warm
-develop	apply --dry-run	0	0.154	0.165	7984	56	36	warm
-develop	version	0	0.035	0.033	7024	3	0	warm
-develop	api-refresh	0	0.220	0.238	7796	88	52	warm
-develop	status	0	0.129	0.143	7180	41	32	warm
-develop	doctor --json	1	0.173	0.182	7092	69	38	warm
-pre-818	apply --dry-run	0	0.424	0.459	7684	198	84	warm
-pre-818	version	0	0.050	0.047	6788	18	0	warm
-pre-818	api-refresh	0	0.531	0.575	7720	257	120	warm
-pre-818	status	0	0.387	0.423	6900	183	80	warm
-pre-818	doctor --json	1	0.415	0.197	6828	86	38	warm
-develop	version	0	0.032	0.032	7172	3	0	warm
-develop	api-refresh	0	0.211	0.239	7972	88	52	warm
-develop	status	0	0.135	0.143	6996	41	32	warm
-develop	doctor --json	1	0.177	0.181	6952	69	38	warm
-develop	apply --dry-run	0	0.152	0.168	7852	56	36	warm
+post-818	api-refresh	0	0.204	0.231	7516	88	52	warm
+post-818	status	0	0.123	0.135	6872	41	32	warm
+post-818	doctor --json	1	0.167	0.175	6908	69	38	warm
+post-818	apply --dry-run	0	0.148	0.160	7632	56	36	warm
+post-818	version	0	0.027	0.028	6888	3	0	warm
+develop	api-refresh	0	0.225	0.244	7956	88	52	warm
+develop	status	0	0.131	0.144	7192	41	32	warm
+develop	doctor --json	1	0.167	0.174	7076	69	38	warm
+develop	apply --dry-run	0	0.153	0.165	7952	56	36	warm
+develop	version	0	0.030	0.030	7116	3	0	warm
+pre-818	api-refresh	0	0.519	0.578	7640	257	120	warm
+pre-818	status	0	0.402	0.436	6856	183	80	warm
+pre-818	doctor --json	1	0.179	0.192	6812	86	38	warm
+pre-818	apply --dry-run	0	0.428	0.442	7728	198	84	warm
+pre-818	version	0	0.045	0.047	6776	18	0	warm
+develop	status	0	0.132	0.147	7172	41	32	warm
+develop	doctor --json	1	0.171	0.178	7084	69	38	warm
+develop	apply --dry-run	0	0.158	0.175	8048	56	36	warm
+develop	version	0	0.032	0.033	7172	3	0	warm
+develop	api-refresh	0	0.210	0.235	7984	88	52	warm
+pre-818	status	0	0.401	0.424	6904	183	80	warm
+pre-818	doctor --json	1	0.193	0.197	6624	86	38	warm
+pre-818	apply --dry-run	0	0.427	0.453	7560	198	84	warm
 pre-818	version	0	0.044	0.045	6560	18	0	warm
-pre-818	api-refresh	0	0.539	0.582	7708	257	120	warm
-pre-818	status	0	0.397	0.423	6912	183	80	warm
-pre-818	doctor --json	1	0.186	0.195	6700	86	38	warm
-pre-818	apply --dry-run	0	0.430	0.446	7700	198	84	warm
-post-818	version	0	0.028	0.028	6916	3	0	warm
-post-818	api-refresh	0	0.210	0.241	7472	88	52	warm
-post-818	status	0	0.126	0.137	6928	41	32	warm
-post-818	doctor --json	1	0.169	0.173	6928	69	38	warm
-post-818	apply --dry-run	0	0.149	0.163	7708	56	36	warm
-pre-818	api-refresh	0	0.541	0.576	7760	257	120	warm
-pre-818	status	0	0.390	0.422	6856	183	80	warm
-pre-818	doctor --json	1	0.196	0.193	6832	86	38	warm
-pre-818	apply --dry-run	0	0.427	0.453	7732	198	84	warm
-pre-818	version	0	0.046	0.044	6748	18	0	warm
-post-818	api-refresh	0	0.203	0.232	7716	88	52	warm
-post-818	status	0	0.124	0.133	6948	41	32	warm
-post-818	doctor --json	1	0.174	0.171	6948	69	38	warm
-post-818	apply --dry-run	0	0.148	0.160	7708	56	36	warm
-post-818	version	0	0.028	0.028	6676	3	0	warm
-develop	api-refresh	0	0.216	0.235	7952	88	52	warm
-develop	status	0	0.126	0.138	7144	41	32	warm
-develop	doctor --json	1	0.167	0.176	7068	69	38	warm
-develop	apply --dry-run	0	0.147	0.161	7960	56	36	warm
-develop	version	0	0.032	0.032	7248	3	0	warm
-post-818	status	0	0.127	0.136	6804	41	32	warm
-post-818	doctor --json	1	0.166	0.174	6948	69	38	warm
-post-818	apply --dry-run	0	0.152	0.163	7620	56	36	warm
-post-818	version	0	0.030	0.029	6876	3	0	warm
-post-818	api-refresh	0	0.203	0.226	7448	88	52	warm
-develop	status	0	0.127	0.138	7156	41	32	warm
-develop	doctor --json	1	0.168	0.176	7036	69	38	warm
-develop	apply --dry-run	0	0.150	0.163	7800	56	36	warm
-develop	version	0	0.031	0.032	7132	3	0	warm
-develop	api-refresh	0	0.211	0.243	8080	88	52	warm
-pre-818	status	0	0.410	0.429	6680	183	80	warm
-pre-818	doctor --json	1	0.189	0.195	6776	86	38	warm
-pre-818	apply --dry-run	0	0.414	0.444	7552	198	84	warm
-pre-818	version	0	0.045	0.045	6832	18	0	warm
-pre-818	api-refresh	0	0.524	0.573	7568	257	120	warm
-SUMMARY	pre-818	version	warm	wall_s median=0.046 spread=0.006 (min 0.044 max 0.050) cpu_s median=0.045 spread=0.004 (min 0.044 max 0.048) peak_rss_kib median=6788 spread=272.000 (min 6560 max 6832) spawns median=18 spread=0.000 (min 18 max 18) jq_spawns median=0
-SUMMARY	pre-818	api-refresh	warm	wall_s median=0.541 spread=0.034 (min 0.524 max 0.558) cpu_s median=0.576 spread=0.018 (min 0.573 max 0.591) peak_rss_kib median=7708 spread=356.000 (min 7420 max 7776) spawns median=257 spread=0.000 (min 257 max 257) jq_spawns median=120
-SUMMARY	pre-818	status	warm	wall_s median=0.403 spread=0.258 (min 0.387 max 0.645) cpu_s median=0.424 spread=0.045 (min 0.422 max 0.467) peak_rss_kib median=6856 spread=272.000 (min 6680 max 6952) spawns median=183 spread=0.000 (min 183 max 183) jq_spawns median=80
-SUMMARY	pre-818	doctor --json	warm	wall_s median=0.192 spread=0.229 (min 0.186 max 0.415) cpu_s median=0.195 spread=0.010 (min 0.192 max 0.202) peak_rss_kib median=6776 spread=228.000 (min 6604 max 6832) spawns median=86 spread=0.000 (min 86 max 86) jq_spawns median=38
-SUMMARY	pre-818	apply --dry-run	warm	wall_s median=0.430 spread=0.061 (min 0.414 max 0.475) cpu_s median=0.456 spread=0.040 (min 0.444 max 0.484) peak_rss_kib median=7560 spread=292.000 (min 7440 max 7732) spawns median=198 spread=0.000 (min 198 max 198) jq_spawns median=84
-SUMMARY	post-818	version	warm	wall_s median=0.028 spread=0.007 (min 0.027 max 0.034) cpu_s median=0.028 spread=0.003 (min 0.027 max 0.030) peak_rss_kib median=6876 spread=272.000 (min 6676 max 6948) spawns median=3 spread=0.000 (min 3 max 3) jq_spawns median=0
-SUMMARY	post-818	api-refresh	warm	wall_s median=0.210 spread=0.021 (min 0.200 max 0.221) cpu_s median=0.235 spread=0.026 (min 0.226 max 0.252) peak_rss_kib median=7588 spread=268.000 (min 7448 max 7716) spawns median=88 spread=0.000 (min 88 max 88) jq_spawns median=52
-SUMMARY	post-818	status	warm	wall_s median=0.127 spread=0.012 (min 0.124 max 0.136) cpu_s median=0.136 spread=0.010 (min 0.130 max 0.140) peak_rss_kib median=6928 spread=144.000 (min 6804 max 6948) spawns median=41 spread=0.000 (min 41 max 41) jq_spawns median=32
-SUMMARY	post-818	doctor --json	warm	wall_s median=0.174 spread=0.029 (min 0.166 max 0.195) cpu_s median=0.175 spread=0.016 (min 0.171 max 0.187) peak_rss_kib median=6908 spread=136.000 (min 6812 max 6948) spawns median=69 spread=0.000 (min 69 max 69) jq_spawns median=38
-SUMMARY	post-818	apply --dry-run	warm	wall_s median=0.149 spread=0.025 (min 0.145 max 0.170) cpu_s median=0.163 spread=0.016 (min 0.157 max 0.173) peak_rss_kib median=7676 spread=200.000 (min 7508 max 7708) spawns median=56 spread=0.000 (min 56 max 56) jq_spawns median=36
-SUMMARY	develop	version	warm	wall_s median=0.033 spread=0.004 (min 0.031 max 0.035) cpu_s median=0.032 spread=0.001 (min 0.032 max 0.033) peak_rss_kib median=7100 spread=392.000 (min 6856 max 7248) spawns median=3 spread=0.000 (min 3 max 3) jq_spawns median=0
-SUMMARY	develop	api-refresh	warm	wall_s median=0.216 spread=0.042 (min 0.210 max 0.252) cpu_s median=0.242 spread=0.019 (min 0.235 max 0.254) peak_rss_kib median=7956 spread=284.000 (min 7796 max 8080) spawns median=88 spread=0.000 (min 88 max 88) jq_spawns median=52
-SUMMARY	develop	status	warm	wall_s median=0.129 spread=0.016 (min 0.125 max 0.141) cpu_s median=0.143 spread=0.007 (min 0.138 max 0.145) peak_rss_kib median=7144 spread=188.000 (min 6996 max 7184) spawns median=41 spread=0.000 (min 41 max 41) jq_spawns median=32
-SUMMARY	develop	doctor --json	warm	wall_s median=0.177 spread=0.189 (min 0.167 max 0.356) cpu_s median=0.181 spread=0.010 (min 0.176 max 0.186) peak_rss_kib median=7036 spread=172.000 (min 6952 max 7124) spawns median=69 spread=0.000 (min 69 max 69) jq_spawns median=38
-SUMMARY	develop	apply --dry-run	warm	wall_s median=0.152 spread=0.030 (min 0.147 max 0.177) cpu_s median=0.166 spread=0.007 (min 0.161 max 0.168) peak_rss_kib median=7964 spread=196.000 (min 7800 max 7996) spawns median=56 spread=0.000 (min 56 max 56) jq_spawns median=36
+pre-818	api-refresh	0	0.519	0.567	7704	257	120	warm
+post-818	status	0	0.126	0.134	6908	41	32	warm
+post-818	doctor --json	1	0.172	0.176	6800	69	38	warm
+post-818	apply --dry-run	0	0.299	0.168	7584	56	36	warm
+post-818	version	0	0.028	0.028	6692	3	0	warm
+post-818	api-refresh	0	0.202	0.232	7712	88	52	warm
+pre-818	doctor --json	1	0.194	0.199	6720	86	38	warm
+pre-818	apply --dry-run	0	0.414	0.447	7656	198	84	warm
+pre-818	version	0	0.043	0.044	6788	18	0	warm
+pre-818	api-refresh	0	0.623	0.579	7668	257	120	warm
+pre-818	status	0	0.414	0.435	6928	183	80	warm
+post-818	doctor --json	1	0.171	0.176	6912	69	38	warm
+post-818	apply --dry-run	0	0.156	0.160	7732	56	36	warm
+post-818	version	0	0.030	0.031	7004	3	0	warm
+post-818	api-refresh	0	0.219	0.243	7600	88	52	warm
+post-818	status	0	0.122	0.133	6944	41	32	warm
+develop	doctor --json	1	0.176	0.173	7084	69	38	warm
+develop	apply --dry-run	0	0.153	0.159	7632	56	36	warm
+develop	version	0	0.031	0.031	7112	3	0	warm
+develop	api-refresh	0	0.206	0.239	7976	88	52	warm
+develop	status	0	0.131	0.141	7064	41	32	warm
+post-818	apply --dry-run	0	0.153	0.163	7600	56	36	warm
+post-818	version	0	0.028	0.028	6892	3	0	warm
+post-818	api-refresh	0	0.204	0.234	7660	88	52	warm
+post-818	status	0	0.124	0.136	6880	41	32	warm
+post-818	doctor --json	1	0.169	0.177	6952	69	38	warm
+develop	apply --dry-run	0	0.156	0.172	7900	56	36	warm
+develop	version	0	0.031	0.032	7180	3	0	warm
+develop	api-refresh	0	0.218	0.248	7948	88	52	warm
+develop	status	0	0.134	0.143	7180	41	32	warm
+develop	doctor --json	1	0.175	0.183	7024	69	38	warm
+pre-818	apply --dry-run	0	0.431	0.456	7452	198	84	warm
+pre-818	version	0	0.045	0.046	6696	18	0	warm
+pre-818	api-refresh	0	0.513	0.573	7692	257	120	warm
+pre-818	status	0	0.385	0.425	6716	183	80	warm
+pre-818	doctor --json	1	0.185	0.195	6836	86	38	warm
+develop	version	0	0.030	0.031	7176	3	0	warm
+develop	api-refresh	0	0.203	0.236	7960	88	52	warm
+develop	status	0	0.131	0.141	7100	41	32	warm
+develop	doctor --json	1	0.170	0.180	7036	69	38	warm
+develop	apply --dry-run	0	0.153	0.172	8012	56	36	warm
+pre-818	version	0	0.043	0.045	6748	18	0	warm
+pre-818	api-refresh	0	0.512	0.570	7692	257	120	warm
+pre-818	status	0	0.386	0.428	6936	183	80	warm
+pre-818	doctor --json	1	0.189	0.194	6784	86	38	warm
+pre-818	apply --dry-run	0	0.425	0.448	7700	198	84	warm
+post-818	version	0	0.026	0.027	6848	3	0	warm
+post-818	api-refresh	0	0.206	0.238	7828	88	52	warm
+post-818	status	0	0.130	0.141	6916	41	32	warm
+post-818	doctor --json	1	0.163	0.170	6956	69	38	warm
+post-818	apply --dry-run	0	0.147	0.163	7648	56	36	warm
+pre-818	api-refresh	0	0.527	0.572	7640	257	120	warm
+pre-818	status	0	0.407	0.423	6980	183	80	warm
+pre-818	doctor --json	1	0.188	0.191	6800	86	38	warm
+pre-818	apply --dry-run	0	0.416	0.460	7400	198	84	warm
+pre-818	version	0	0.044	0.046	6856	18	0	warm
+post-818	api-refresh	0	0.202	0.236	7756	88	52	warm
+post-818	status	0	0.124	0.135	6944	41	32	warm
+post-818	doctor --json	1	0.161	0.173	6896	69	38	warm
+post-818	apply --dry-run	0	0.147	0.162	7500	56	36	warm
+post-818	version	0	0.027	0.028	6712	3	0	warm
+develop	api-refresh	0	0.212	0.243	7844	88	52	warm
+develop	status	0	0.125	0.138	7184	41	32	warm
+develop	doctor --json	1	0.175	0.183	6940	69	38	warm
+develop	apply --dry-run	0	0.152	0.168	7964	56	36	warm
+develop	version	0	0.033	0.033	7164	3	0	warm
+post-818	status	0	0.127	0.141	6800	41	32	warm
+post-818	doctor --json	1	0.164	0.173	6904	69	38	warm
+post-818	apply --dry-run	0	0.147	0.162	7756	56	36	warm
+post-818	version	0	0.029	0.029	6944	3	0	warm
+post-818	api-refresh	0	0.202	0.233	7676	88	52	warm
+develop	status	0	0.132	0.146	7176	41	32	warm
+develop	doctor --json	1	0.176	0.182	6976	69	38	warm
+develop	apply --dry-run	0	0.154	0.168	8000	56	36	warm
+develop	version	0	0.032	0.033	7212	3	0	warm
+develop	api-refresh	0	0.207	0.240	7956	88	52	warm
+pre-818	status	0	0.381	0.423	6944	183	80	warm
+pre-818	doctor --json	1	0.191	0.197	6780	86	38	warm
+pre-818	apply --dry-run	0	0.422	0.456	7716	198	84	warm
+pre-818	version	0	0.048	0.046	6656	18	0	warm
+pre-818	api-refresh	0	0.541	0.584	7568	257	120	warm
+SUMMARY	pre-818	version	warm	wall_s median=0.044 spread=0.005 (min 0.043 max 0.048) cpu_s median=0.046 spread=0.003 (min 0.044 max 0.047) peak_rss_kib median=6748 spread=296.000 (min 6560 max 6856) spawns median=18 spread=0.000 (min 18 max 18) jq_spawns median=0
+SUMMARY	pre-818	api-refresh	warm	wall_s median=0.519 spread=0.111 (min 0.512 max 0.623) cpu_s median=0.573 spread=0.017 (min 0.567 max 0.584) peak_rss_kib median=7668 spread=136.000 (min 7568 max 7704) spawns median=257 spread=0.000 (min 257 max 257) jq_spawns median=120
+SUMMARY	pre-818	status	warm	wall_s median=0.401 spread=0.033 (min 0.381 max 0.414) cpu_s median=0.425 spread=0.013 (min 0.423 max 0.436) peak_rss_kib median=6928 spread=264.000 (min 6716 max 6980) spawns median=183 spread=0.000 (min 183 max 183) jq_spawns median=80
+SUMMARY	pre-818	doctor --json	warm	wall_s median=0.189 spread=0.015 (min 0.179 max 0.194) cpu_s median=0.195 spread=0.008 (min 0.191 max 0.199) peak_rss_kib median=6784 spread=212.000 (min 6624 max 6836) spawns median=86 spread=0.000 (min 86 max 86) jq_spawns median=38
+SUMMARY	pre-818	apply --dry-run	warm	wall_s median=0.425 spread=0.017 (min 0.414 max 0.431) cpu_s median=0.453 spread=0.018 (min 0.442 max 0.460) peak_rss_kib median=7656 spread=328.000 (min 7400 max 7728) spawns median=198 spread=0.000 (min 198 max 198) jq_spawns median=84
+SUMMARY	post-818	version	warm	wall_s median=0.028 spread=0.004 (min 0.026 max 0.030) cpu_s median=0.028 spread=0.004 (min 0.027 max 0.031) peak_rss_kib median=6888 spread=312.000 (min 6692 max 7004) spawns median=3 spread=0.000 (min 3 max 3) jq_spawns median=0
+SUMMARY	post-818	api-refresh	warm	wall_s median=0.204 spread=0.017 (min 0.202 max 0.219) cpu_s median=0.234 spread=0.012 (min 0.231 max 0.243) peak_rss_kib median=7676 spread=312.000 (min 7516 max 7828) spawns median=88 spread=0.000 (min 88 max 88) jq_spawns median=52
+SUMMARY	post-818	status	warm	wall_s median=0.124 spread=0.008 (min 0.122 max 0.130) cpu_s median=0.135 spread=0.008 (min 0.133 max 0.141) peak_rss_kib median=6908 spread=144.000 (min 6800 max 6944) spawns median=41 spread=0.000 (min 41 max 41) jq_spawns median=32
+SUMMARY	post-818	doctor --json	warm	wall_s median=0.167 spread=0.011 (min 0.161 max 0.172) cpu_s median=0.175 spread=0.007 (min 0.170 max 0.177) peak_rss_kib median=6908 spread=156.000 (min 6800 max 6956) spawns median=69 spread=0.000 (min 69 max 69) jq_spawns median=38
+SUMMARY	post-818	apply --dry-run	warm	wall_s median=0.148 spread=0.152 (min 0.147 max 0.299) cpu_s median=0.162 spread=0.008 (min 0.160 max 0.168) peak_rss_kib median=7632 spread=256.000 (min 7500 max 7756) spawns median=56 spread=0.000 (min 56 max 56) jq_spawns median=36
+SUMMARY	develop	version	warm	wall_s median=0.031 spread=0.003 (min 0.030 max 0.033) cpu_s median=0.032 spread=0.003 (min 0.030 max 0.033) peak_rss_kib median=7172 spread=100.000 (min 7112 max 7212) spawns median=3 spread=0.000 (min 3 max 3) jq_spawns median=0
+SUMMARY	develop	api-refresh	warm	wall_s median=0.210 spread=0.022 (min 0.203 max 0.225) cpu_s median=0.240 spread=0.013 (min 0.235 max 0.248) peak_rss_kib median=7956 spread=140.000 (min 7844 max 7984) spawns median=88 spread=0.000 (min 88 max 88) jq_spawns median=52
+SUMMARY	develop	status	warm	wall_s median=0.131 spread=0.009 (min 0.125 max 0.134) cpu_s median=0.143 spread=0.009 (min 0.138 max 0.147) peak_rss_kib median=7176 spread=128.000 (min 7064 max 7192) spawns median=41 spread=0.000 (min 41 max 41) jq_spawns median=32
+SUMMARY	develop	doctor --json	warm	wall_s median=0.175 spread=0.009 (min 0.167 max 0.176) cpu_s median=0.180 spread=0.010 (min 0.173 max 0.183) peak_rss_kib median=7036 spread=144.000 (min 6940 max 7084) spawns median=69 spread=0.000 (min 69 max 69) jq_spawns median=38
+SUMMARY	develop	apply --dry-run	warm	wall_s median=0.153 spread=0.006 (min 0.152 max 0.158) cpu_s median=0.168 spread=0.016 (min 0.159 max 0.175) peak_rss_kib median=7964 spread=416.000 (min 7632 max 8048) spawns median=56 spread=0.000 (min 56 max 56) jq_spawns median=36
