@@ -1,0 +1,31 @@
+commit	control-arm	cc954050c8b47b103ed8e2aa8ca81a3a2a587ed4
+arm	verb	rc	wall_s	cpu_s	peak_rss_kib	spawns	jq_spawns	cache
+control-arm	api-refresh	0	0.660	0.728	9984	88	52	warm
+control-arm	status	0	0.421	0.438	9516	41	32	warm
+control-arm	doctor --json	1	0.631	0.570	9544	69	38	warm
+control-arm	apply --dry-run	0	0.480	0.519	9528	57	36	warm
+control-arm	version	0	0.109	0.107	8448	3	0	warm
+control-arm	status	0	0.412	0.438	9516	41	32	warm
+control-arm	doctor --json	1	0.742	0.566	9440	69	38	warm
+control-arm	apply --dry-run	0	0.485	0.520	9216	57	36	warm
+control-arm	version	0	0.107	0.108	9216	3	0	warm
+control-arm	api-refresh	0	0.677	0.747	8952	88	52	warm
+control-arm	doctor --json	1	0.752	0.576	9216	69	38	warm
+control-arm	apply --dry-run	0	0.507	0.527	9216	57	36	warm
+control-arm	version	0	0.110	0.107	9216	3	0	warm
+control-arm	api-refresh	0	0.690	0.761	9468	88	52	warm
+control-arm	status	0	0.421	0.443	9492	41	32	warm
+control-arm	apply --dry-run	0	0.493	0.527	9216	57	36	warm
+control-arm	version	0	0.107	0.107	9216	3	0	warm
+control-arm	api-refresh	0	0.683	0.753	9216	88	52	warm
+control-arm	status	0	0.413	0.436	9516	41	32	warm
+control-arm	doctor --json	1	0.644	0.572	9548	69	38	warm
+control-arm	version	0	0.110	0.107	8448	3	0	warm
+control-arm	api-refresh	0	0.686	0.741	9984	88	52	warm
+control-arm	status	0	0.429	0.451	9492	41	32	warm
+control-arm	doctor --json	1	0.741	0.571	9440	69	38	warm
+SUMMARY	control-arm	version	warm	wall_s median=0.109 spread=0.003 (min 0.107 max 0.110) cpu_s median=0.107 spread=0.001 (min 0.107 max 0.108) peak_rss_kib median=9216 spread=768.000 (min 8448 max 9216) spawns median=3 spread=0.000 (min 3 max 3) jq_spawns median=0
+SUMMARY	control-arm	api-refresh	warm	wall_s median=0.683 spread=0.030 (min 0.660 max 0.690) cpu_s median=0.747 spread=0.033 (min 0.728 max 0.761) peak_rss_kib median=9468 spread=1032.000 (min 8952 max 9984) spawns median=88 spread=0.000 (min 88 max 88) jq_spawns median=52
+SUMMARY	control-arm	status	warm	wall_s median=0.421 spread=0.017 (min 0.412 max 0.429) cpu_s median=0.438 spread=0.015 (min 0.436 max 0.451) peak_rss_kib median=9516 spread=24.000 (min 9492 max 9516) spawns median=41 spread=0.000 (min 41 max 41) jq_spawns median=32
+SUMMARY	control-arm	doctor --json	warm	wall_s median=0.741 spread=0.121 (min 0.631 max 0.752) cpu_s median=0.571 spread=0.010 (min 0.566 max 0.576) peak_rss_kib median=9440 spread=332.000 (min 9216 max 9548) spawns median=69 spread=0.000 (min 69 max 69) jq_spawns median=38
+SUMMARY	control-arm	apply --dry-run	warm	wall_s median=0.493 spread=0.027 (min 0.480 max 0.507) cpu_s median=0.527 spread=0.008 (min 0.519 max 0.527) peak_rss_kib median=9216 spread=768.000 (min 9216 max 9984) spawns median=57 spread=0.000 (min 57 max 57) jq_spawns median=36

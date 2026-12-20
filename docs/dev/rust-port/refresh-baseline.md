@@ -104,14 +104,30 @@ when the job completes.
 
 ## Rig-class host
 
-Pending: a `rigforge/tier4-e2e` job with `--phases refresh-baseline` on the
-head of this change measures the same five verbs on a borrowed rig-class host
-(five measured repetitions, one warm-up, warm cache). The raw output and the
-job id are recorded here when the job completes. Earlier rig readings from
-the #704 audit (a 96-thread host mining on every thread, systemd CPU
-accounting over 40 runs) put one pre-#818 tick at a mean of 2.54 CPU-seconds,
-about 17% of one core at one run per 15 seconds; that figure includes
-contention with the miner and is not comparable to the fixture numbers.
+Raw rows: `results/refresh-rig-class.tsv`, from `rigforge/tier4-e2e` job 5331
+at `cc95405` (phase `refresh-baseline`, passed). A borrowed rig-class host,
+single arm (the tree under test, which contains #818), warm cache, 5 measured
+repetitions after 1 discarded warm-up, fixture inputs, the miner not running
+on the fixture. Median, with the spread in brackets.
+
+| Verb | Wall s | CPU s | Peak RSS KiB | Counted programs | of which `jq` |
+|---|---|---|---|---|---|
+| `version` | 0.109 (0.003) | 0.107 (0.001) | 9216 | 3 | 0 |
+| `api-refresh` | 0.683 (0.030) | 0.747 (0.033) | 9468 | 88 | 52 |
+| `status` | 0.421 (0.017) | 0.438 (0.015) | 9516 | 41 | 32 |
+| `doctor --json` | 0.741 (0.121) | 0.571 (0.010) | 9440 | 69 | 38 |
+| `apply --dry-run` | 0.493 (0.027) | 0.527 (0.008) | 9216 | 57 | 36 |
+
+The counted programs match the container run, as they should for the same
+code and inputs; the time is about 3 times the container's per verb, so the
+rig's cores are slower per process start. The start-up floor is 0.107 of
+0.747 CPU-seconds, about 14% of a tick, close to the container's 12%. A
+tick costs 0.75 CPU-seconds here, about 72 CPU-minutes a day at one tick per
+15 seconds, on an idle fixture; it is not the mining-time figure. The earlier
+audit reading (a 96-thread host mining on every thread, systemd CPU accounting
+over 40 runs) put one pre-#818 tick at a mean of 2.54 CPU-seconds, about 17%
+of one core; that figure includes contention with the miner and is not
+comparable to the fixture numbers. The pre-#818 arm was not run on the rig.
 
 ## Interpreter startup versus spawns
 
