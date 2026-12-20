@@ -1376,16 +1376,15 @@ _stop_control_receiver() {
 install_control() (
     [ "$OS_TYPE" == "Linux" ] || return 0
     trap 'rc=$?; if [ "$rc" -ne 0 ]; then _stop_control_receiver || true; fi; exit "$rc"' EXIT
-    local svc="$SYSTEMD_DIR/rigforge-control.service" asvc="$SYSTEMD_DIR/rigforge-control-apply.service" apath="$SYSTEMD_DIR/rigforge-control-apply.path"
+    local svc="$SYSTEMD_DIR/rigforge-control.service" n
     local usvc="$SYSTEMD_DIR/rigforge-control-upgrade.service" upath="$SYSTEMD_DIR/rigforge-control-upgrade.path"
-    local rsvc="$SYSTEMD_DIR/rigforge-control-restart.service" rpath="$SYSTEMD_DIR/rigforge-control-restart.path"
     _stop_control_receiver || return 1
     if [ "${CONTROL_MODE:-disabled}" = "disabled" ]; then
         local u units=()
         for u in rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path; do [ ! -f "$SYSTEMD_DIR/$u" ] || units+=("$u"); done
         if [ "${#units[@]}" -gt 0 ]; then
             sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now "${units[@]}" 2>/dev/null || return 1
-            sudo rm -f "$svc" "$asvc" "$apath" "$usvc" "$upath" "$rsvc" "$rpath" && sudo systemctl daemon-reload 2>/dev/null || return 1
+            sudo rm -f "$svc" "$usvc" "$upath" "$SYSTEMD_DIR"/rigforge-control-{apply,restart}.{service,path} && sudo systemctl daemon-reload 2>/dev/null || return 1
             log "Writable control path disabled."
         fi
         return 0
@@ -1395,14 +1394,12 @@ install_control() (
     CONTROL_BIND="$CONTROL_BIND" CONTROL_PORT="$CONTROL_PORT" SCRIPT_DIR="$(_lib_dir)" RIGFORGE_STATE="$(_state_dir)" API_PORT="${API_PORT:-8081}" SYSTEMD_DIR="$SYSTEMD_DIR" NFT_PATH="$(command -v nft || echo /usr/sbin/nft)" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" RIGFORGE_VERSION="$(tr -d '[:space:]' <"$(_lib_dir)/VERSION" 2>/dev/null || echo unknown)" \
         envsubst '$CONTROL_BIND $CONTROL_PORT $SCRIPT_DIR $RIGFORGE_STATE $API_PORT $SYSTEMD_DIR $NFT_PATH $RIGFORGE_APPLIANCE $RIGFORGE_VERSION' \
         <"$(_lib_dir)/systemd/rigforge-control.service.template" | sudo tee "$svc" >/dev/null || return 1
-    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" \
-        envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
-        <"$(_lib_dir)/systemd/rigforge-control-apply.service.template" | _unit_split_env | sudo tee "$asvc" >/dev/null || return 1
-    sudo tee "$apath" <"$(_lib_dir)/systemd/rigforge-control-apply.path.template" >/dev/null || return 1
-    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" \
-        envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' \
-        <"$(_lib_dir)/systemd/rigforge-control-restart.service.template" | _unit_split_env | sudo tee "$rsvc" >/dev/null || return 1
-    sudo tee "$rpath" <"$(_lib_dir)/systemd/rigforge-control-restart.path.template" >/dev/null || return 1
+    for n in apply restart; do
+        RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" \
+            envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' \
+            <"$(_lib_dir)/systemd/rigforge-control-$n.service.template" | _unit_split_env | sudo tee "$SYSTEMD_DIR/rigforge-control-$n.service" >/dev/null || return 1
+        sudo tee "$SYSTEMD_DIR/rigforge-control-$n.path" <"$(_lib_dir)/systemd/rigforge-control-$n.path.template" >/dev/null || return 1
+    done
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
         RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" \
             envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
