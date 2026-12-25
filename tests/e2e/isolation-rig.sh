@@ -51,6 +51,11 @@ git -c "http.proxy=socks5h://$S5" clone -q https://github.com/p2pool-starter-sta
 assert_eq "proxied clone of the rig's own checkout" "$([ -f "$WORK/rigforge.sh" ] && echo y || echo n)" "y"
 assert_eq "origin is an https URL" "$(git -C "$WORK" remote get-url origin)" "https://github.com/p2pool-starter-stack/rigforge.git"
 git config --global --add safe.directory '*'
+if [ -f /opt/rigforge-rs ]; then
+    install -d -m 755 "$WORK/bin"
+    install -m 755 /opt/rigforge-rs "$WORK/bin/rigforge-rs"
+    assert_eq "the static binary installed in the rig reports its version" "$("$WORK/bin/rigforge-rs" --version | cut -d' ' -f1)" "rigforge-rs"
+fi
 
 mkdir -p /etc/modules-load.d /etc/default /etc/systemd/system /etc/security "$STUBS"
 : >/etc/fstab
@@ -109,6 +114,18 @@ assert_rc "upgrade --check exits 0" "$?" "0"
 assert_contains "upgrade --check reaches the release API through the proxy" "$out" "A newer RigForge is available: 99.0.0"
 assert_eq "upgrade --check went through the proxy" "$(grew "$before")" "y"
 
+if [ -f /opt/rigforge-rs ]; then
+    echo "== rust mode: the fetch layer runs through the binary and never falls back =="
+    assert_eq "the selection is rust" "${RIGFORGE_IMPL:-}" "rust"
+    mv "$WORK/bin/rigforge-rs" "$WORK/bin/rigforge-rs.off"
+    before="$(upstream_hits)"
+    out="$(rf upgrade --check)"
+    mv "$WORK/bin/rigforge-rs.off" "$WORK/bin/rigforge-rs"
+    assert_contains "without the binary the fetch fails closed, not made by the shell" "$out" "through tor_socks5 (no direct fallback)"
+    assert_eq "without the binary the release check found nothing" "$(printf %s "$out" | grep -c "A newer RigForge")" "0"
+    assert_eq "nothing reached the upstream without the binary" "$(upstream_hits)" "$before"
+fi
+
 echo "== setup clones the pinned XMRig through the proxy =="
 before="$(upstream_hits)"
 out="$(rf setup --no-root-guard)"
@@ -121,7 +138,7 @@ assert_contains "the built source is the pinned one" "$(cat "$WORK/data-home/wor
 
 echo "== local upgrade with an XMRig pin change =="
 before="$(upstream_hits)"
-out="$(export XMRIG_VERSION=viso2 XMRIG_COMMIT="$PIN_viso2" && rf upgrade)"
+out="$(export RIGFORGE_TEST_OVERRIDES=1 XMRIG_VERSION=viso2 XMRIG_COMMIT="$PIN_viso2" && rf upgrade)"
 rc=$?
 assert_rc "upgrade with a changed pin exits 0" "$rc" "0"
 [ "$rc" = 0 ] || tail_out "$out"
@@ -160,7 +177,7 @@ before="$(upstream_hits)"
 out="$(rf upgrade --check)"
 assert_rc "upgrade --check with the proxy down exits 0" "$?" "0"
 assert_contains "upgrade --check with the proxy down says so" "$out" "through tor_socks5 (no direct fallback)"
-out="$(export XMRIG_VERSION=viso1 XMRIG_COMMIT="$PIN_viso1" && rf upgrade)"
+out="$(export RIGFORGE_TEST_OVERRIDES=1 XMRIG_VERSION=viso1 XMRIG_COMMIT="$PIN_viso1" && rf upgrade)"
 rc=$?
 assert_eq "upgrade with the proxy down fails instead of going direct" "$([ "$rc" -ne 0 ] && echo failed || echo succeeded)" "failed"
 assert_contains "the live source is untouched by the failed upgrade" "$(cat "$WORK/data-home/worker/xmrig/src/donate.h" 2>/dev/null)" "kBuild = 3"

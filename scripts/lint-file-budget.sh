@@ -69,6 +69,7 @@ is_exempt() {
     *.md) return 0 ;;
     *.json) return 0 ;;
     Cargo.lock | */Cargo.lock) return 0 ;;
+    crates/*/tests/golden/*.tsv) return 0 ;;
     *) return 1 ;;
     esac
 }
@@ -198,8 +199,21 @@ check_monotonic() {
             "monotonic-ceiling check. Set FILE_BUDGET_REQUIRE_BASE=1 to make this fatal (CI does)." >&2
         return 0
     fi
+    local fork
+    fork=$(git merge-base HEAD "$base" 2>/dev/null || true)
+    if [ -z "$fork" ]; then
+        if [ "${FILE_BUDGET_REQUIRE_BASE:-0}" = 1 ]; then
+            echo "file-budget: FAIL — no merge base between HEAD and $base is reachable (shallow" \
+                "history?), and FILE_BUDGET_REQUIRE_BASE=1. Fetch enough history to include the" \
+                "branch point (actions/checkout fetch-depth: 0, or git fetch --unshallow)." >&2
+            return 1
+        fi
+        echo "file-budget: NOTE — no merge base between HEAD and $base is reachable; skipping the" \
+            "monotonic-ceiling check. Fetch full history or set FILE_BUDGET_REQUIRE_BASE=1." >&2
+        return 0
+    fi
     [ -f "$BUDGET_FILE" ] || return 0
-    old_lines=$(git show "$base:$BUDGET_FILE" 2>/dev/null | parse_budget || true)
+    old_lines=$(git show "$fork:$BUDGET_FILE" 2>/dev/null | parse_budget || true)
     new_lines=$(parse_budget <"$BUDGET_FILE")
 
     # count_lines is this gate's own counter (not wc -l, which undercounts a file with no trailing

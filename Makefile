@@ -1,8 +1,10 @@
-.PHONY: help test test-suite test-e2e test-e2e-macos smoke coverage e2e-real e2e-pithead e2e-docs-replay lint lint-topology lint-file-budget lint-env-docs fmt lint-yaml lint-md lint-links lint-all lint-actions dev-setup ci check rust-check rust-fmt rust-clippy rust-test rust-deny rust-musl rust-msrv
+.PHONY: help test test-suite test-suite-parallel test-suite-manifest-compare test-e2e test-e2e-macos smoke coverage e2e-real e2e-pithead e2e-docs-replay lint lint-topology lint-file-budget lint-env-docs fmt lint-yaml lint-md lint-links lint-all lint-actions dev-setup ci check rust-check rust-goldens rust-mutants rust-fmt rust-clippy rust-test rust-deny rust-musl rust-version rust-msrv
 
 MUSL_TARGET ?= x86_64-unknown-linux-musl
 
 SHELL_FILES = $(shell git ls-files '*.sh')
+
+export RIGFORGE_TEST_OVERRIDES := 1
 
 YAML_FILES = $(shell git ls-files '*.yml' '*.yaml')
 MD_FILES = $(shell git ls-files '*.md')
@@ -14,8 +16,8 @@ help: ## List the available targets
 
 test: lint test-suite ## Lint + the dependency-free suite (runs on macOS or Linux, no Docker)
 
-test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simulated
-	bash tests/run.sh
+test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simulated (RIGFORGE_SUITE_PROFILE=1 prints per-section seconds to stderr)
+	$(if $(RIGFORGE_SUITE_PROFILE),python3 tests/suite-profile.py -- )bash tests/run.sh
 	bash tests/test-doctor-json.sh
 	bash tests/test-contract-credentials.sh
 	bash tests/test-access-token-readiness.sh
@@ -23,8 +25,14 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-staged-rebuild.sh
 	bash tests/test-package-upgrade.sh
 	bash tests/test-dependabot-coverage.sh
+	bash tests/test-security-backlog-expiry.sh
 	bash tests/test-codeql-workflow.sh
 	bash tests/test-tool-pin-watch.sh
+	bash tests/test-xmrig-bump.sh
+	bash tests/test-osv-file-issue.sh
+	bash tests/test-file-security-issue.sh
+	bash tests/test-workflow-contract.sh
+	bash tests/test-stock-home-report.sh
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/test-docs-replay.py
 	bash tests/test-api-allowlist-probe.sh
 	bash tests/test-e2e-docs-guest.sh
@@ -34,10 +42,34 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-worker-proof.sh
 	bash tests/test-coverage-cache.sh
 	bash tests/test-revision-key.sh
+	bash tests/test-state-lib.sh
 	bash tests/test-homebrew-formula.sh
+	bash tests/test-e2e-gate.sh
+	bash tests/manifest-selftest.sh
+	bash tests/test-release-bundle.sh
+	bash tests/test-impl-dispatch.sh
+	bash tests/test-fetch-native.sh
+	bash tests/test-env-override-gate.sh
+	python3 tests/test-server-deadline.py
+	bash tests/test-build-deb.sh
+	bash tests/test-apt-retry.sh
+	bash tests/test-verify-channel.sh
+	bash tests/test-suite-inventory.sh
+	bash tests/test-suite-inventory-generate.sh
+	bash tests/test-suite-profile.sh
+	bash tests/test-suite-manifest.sh
+	bash tests/test-proof-manifest.sh
+	bash tests/test-suite-parallel.sh
+
+test-suite-parallel: ## The same suite in two isolated workers (opt-in; serial test-suite stays the kcov path); per-worker timings are printed
+	python3 tests/suite-parallel.py
+
+test-suite-manifest-compare: ## Run the whole suite serially and in two workers and fail unless their manifests match (opt-in, about 15 minutes; see docs/dev/suite-manifest.md)
+	bash tests/suite-manifest-compare.sh
 
 test-e2e: ## Full end-to-end run in disposable Linux containers (needs Docker)
 	bash tests/e2e/linux.sh
+	bash tests/test-deb-install.sh
 
 e2e-docs-replay: ## Replay documented setup and two reboots in an explicitly supplied disposable KVM guest
 	python3 tests/docs_replay.py
@@ -108,6 +140,12 @@ check: lint-all test-suite ## Everything: lint-all, the suite, and the Rust gate
 
 rust-check: rust-fmt rust-clippy rust-test rust-deny rust-musl rust-msrv ## Every Rust gate (needs the pinned toolchain from rust-toolchain.toml and cargo-deny)
 
+rust-goldens: ## regenerate the jq 1.7.1 goldens and fail on any difference (needs jq 1.7.1; loud skip otherwise)
+	@if [ "$$(jq --version 2>/dev/null)" = jq-1.7.1 ]; then bash scripts/make-goldens.sh jq && git diff --exit-code -- crates/rigforge-core/tests/golden && test -z "$$(git ls-files --others --exclude-standard crates/rigforge-core/tests/golden)"; else echo "jq 1.7.1 unavailable — skipped the golden regeneration check (CI runs it)"; fi
+
+rust-mutants: ## apply every row of tests/rust/mutants.tsv to a scratch copy and require a red run (slow; needs cargo)
+	@if command -v cargo >/dev/null 2>&1; then bash scripts/rust-mutants.sh tests/rust/mutants.tsv; else echo "cargo unavailable — skipped the mutation check"; fi
+
 rust-fmt: ## cargo fmt --all -- --check
 	cargo fmt --all -- --check
 
@@ -121,12 +159,20 @@ rust-deny: ## cargo deny check (advisories, licenses, bans, sources) from deny.t
 	@command -v cargo-deny >/dev/null 2>&1 || { echo "cargo-deny is not installed (see rust.yml for the pinned version)" >&2; exit 1; }
 	cargo deny check advisories licenses bans sources
 
-rust-musl: ## --locked release build for MUSL_TARGET (default x86_64) and assert the binary is statically linked
+rust-musl: ## --locked release build for MUSL_TARGET (default x86_64) and assert the binary is statically linked and stripped
 	cargo build --release --locked --target $(MUSL_TARGET) -p rigforge-rs
 	@command -v readelf >/dev/null 2>&1 || { echo "readelf is not installed (binutils)" >&2; exit 1; }
 	@bin=target/$(MUSL_TARGET)/release/rigforge-rs; readelf -h "$$bin" >/dev/null || exit 1; \
 	if readelf -lW "$$bin" | grep -q INTERP || readelf -dW "$$bin" | grep -q NEEDED; then echo "$$bin is not statically linked" >&2; exit 1; fi; \
-	echo "$$bin is statically linked"
+	if readelf -SW "$$bin" | grep -q '\.symtab'; then echo "$$bin is not stripped" >&2; exit 1; fi; \
+	echo "$$bin is statically linked and stripped"
+
+rust-version: ## assert the musl binary for MUSL_TARGET (default x86_64) reports the repository VERSION
+	@bin=target/$(MUSL_TARGET)/release/rigforge-rs; want="rigforge-rs $$(tr -d '[:space:]' <VERSION)"; \
+	if [ ! -x "$$bin" ]; then echo "$$bin missing; run make rust-musl first" >&2; exit 1; fi; \
+	got="$$($$bin --version)"; \
+	if [ "$$got" != "$$want" ]; then echo "$$bin reports '$$got'; expected '$$want'" >&2; exit 1; fi; \
+	echo "$$bin reports $$got"
 
 rust-msrv: ## rust-version in Cargo.toml must equal the pinned toolchain's major.minor, and the workspace must build with it
 	@want=$$(sed -n 's/^rust-version = "\(.*\)"$$/\1/p' Cargo.toml); have=$$(sed -n 's/^channel = "\([0-9]*\.[0-9]*\)\.[0-9]*"$$/\1/p' rust-toolchain.toml); \

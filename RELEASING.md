@@ -39,7 +39,7 @@ promoted to `main` and tagged. The steps below build the release commit on `deve
    sudo bash tests/e2e-real.sh control     # the writable control path (#236) against real systemd: enable, POST a change, poll to applied, revert
    sudo bash tests/e2e-real.sh upgrade     # the remote-upgrade chain (#308/#322) with REAL git: noop + refused-tag rollback legs, plus a mandatory forward leg that auto-derives the previous real release tag -> current and proves it, then reverts (skip with a reason: E2E_UPGRADE_SKIP_REASON="...")
    sudo bash tests/e2e-real.sh watchdog    # the thermal-hold path (#349) against the real sensor and real systemd: lowers max_temp_c below the live reading, runs the verb once, asserts the stop + hold marker + journal evidence, restores on every exit path (skips explicitly when no temperature reading is available)
-   sudo E2E_PERF_GATE=1 E2E_PERF_HISTORY=<history.jsonl> bash tests/e2e-real.sh perf   # offline bench; prints JSON keyed by hardware class and fails on a regression vs that history (drop E2E_PERF_GATE=1 to only report)
+   sudo E2E_PERF_MODE=gate E2E_PERF_HISTORY=<history.jsonl> bash tests/e2e-real.sh perf   # offline bench; prints JSON keyed by hardware class and fails when the result leaves the history band (report mode without E2E_PERF_MODE=gate)
    sudo bash tests/e2e-real.sh teardown    # uninstall + assert a clean revert
    ```
 
@@ -55,8 +55,11 @@ promoted to `main` and tagged. The steps below build the release commit on `deve
    Both gates carry the standardized performance checks (see `tests/README.md` › Performance
    testing): `e2e-real`'s `perf` phase emits JSON keyed by hardware class and compares the offline
    bench against the history you pass in `E2E_PERF_HISTORY`, and `e2e-pithead`'s `api-impact` phase
-   proves the sister API doesn't shave live hashrate. Report mode is the default and never fails on a
-   regression; run the release gate with `E2E_PERF_GATE=1`, and investigate any drop before tagging.
+   proves the sister API doesn't shave live hashrate. The phase's mode is the `E2E_PERF_MODE` field
+   (`report` default, never failing; `gate` fails the phase when the result leaves the median of the
+   class's last 5 history results ± 3×MAD, and reports `insufficient history` below 5 results, so a
+   rig that is not the gated hardware is never judged); run the release gate with
+   `E2E_PERF_MODE=gate`, and investigate any `REGRESSION` before tagging.
 
    Each phase must report `E2E-REAL (<phase>): PASS`. This proves a release bundle actually
    builds, tunes, and hashes on real hardware, which the suites can't since they all stub XMRig.
@@ -182,10 +185,18 @@ Pushing the tag triggers the release pipeline
 ([`.github/workflows/release.yml`](./.github/workflows/release.yml)), which:
 
 - verifies the tagged commit is on `main` and that the tag matches `VERSION` (the build fails otherwise),
+- builds the release binaries with `make rust-musl` from the pinned toolchain: `--locked` release
+  builds of `x86_64-unknown-linux-musl` (required) and `aarch64-unknown-linux-musl` (a separate
+  non-required job, shipped only if it builds), each statically linked, stripped, and reporting
+  `--version` equal to `VERSION` (#708). CI also runs the static binary inside the pinned e2e
+  image and proves two builds of one commit are byte-identical (the
+  `Rust musl x86_64 static build` check),
 - packages the deploy bundle (`rigforge.sh`, `util/`, `systemd/`, `config.minimal.json`,
-  `config.reference.json`, `README.md`, `docs/`, `images/`, `LICENSE`, `VERSION`) as
-  `rigforge-vX.Y.Z.zip` and `.tar.gz` (`tests/`, `.github/`, and other dev files are excluded),
-- generates `SHA256SUMS` for the artifacts,
+  `config.reference.json`, `README.md`, `docs/`, `images/`, `LICENSE`, `VERSION`, plus every built
+  binary under `bin/`) as `rigforge-vX.Y.Z.zip` and `.tar.gz` (`tests/`, `.github/`, and other dev
+  files are excluded),
+- generates `SHA256SUMS` for every release asset — both archives and each attached binary —
+  (`scripts/build-release-bundle.sh`),
 - pulls that version's section from [`CHANGELOG.md`](./CHANGELOG.md) as the release notes,
 - creates the GitHub Release as a draft. Review the generated notes and bundles, then click
   Publish (pre-1.0 `0.x` tags are marked pre-release; `1.0.0`+ are full releases).
@@ -226,12 +237,18 @@ gated on one rig and v1.15.1 on another. A rig that dual-boots Windows has Secur
 kernel lockdown (`integrity`) denies every MSR write,
 and `doctor` counts that as an issue and exits non-zero. Pick a rig with Secure Boot off.
 
-The default changed from failing to reporting. With `E2E_PERF_GATE=1` (and no history, the gate fails rather than pass silently) a result more than the tolerance below the
-latest or the best entry for its class fails as `perf REGRESSION` / `perf RATCHET`. Existing per-host
-files in `tests/perf-baselines/` keep working, as the history, until `E2E_PERF_HISTORY` is set. They
-are retired by deleting them once the history exists (see `tests/perf-baselines/README.md`); the old
-`E2E_PERF_RECORD=1` / `E2E_PERF_FORCE=1` / `E2E_PERF_TAG` flow still writes them and still dirties the
-checkout until then.
+The perf gate's mode is `E2E_PERF_MODE` (`report` default, `gate`; the legacy `E2E_PERF_GATE=1`
+activates `gate`). In gate mode the result must stay within the median of the class's last 5 results
+in `E2E_PERF_HISTORY` ± 3×MAD, or the phase fails as `perf REGRESSION` / `perf SPIKE`; fewer than 5
+results for the class report `insufficient history` and are never judged, but gate mode without any
+history input fails rather than pass silently. A `SPIKE` or a `REGRESSION` from deliberate hardware
+or tuning work needs a new class history, documented in the release notes. Per-host baseline files, when present,
+keep their tolerance report and the recording judge until the history exists. They live outside the
+checkout, in `E2E_PERF_BASELINE_DIR` (default `/var/lib/rigforge-perf-baselines`), because a checkout
+of another tag, which the `upgrade` phase does, replaces or deletes files the checkout tracks. The
+`E2E_PERF_RECORD=1` / `E2E_PERF_FORCE=1` / `E2E_PERF_TAG` flow writes them there, and every `e2e-real.sh`
+run first copies this host's file from `tests/perf-baselines/` (or, when the update already deleted
+it, the last committed copy from git history) into that directory when it is not already there (see `tests/perf-baselines/README.md`).
 
 To verify a downloaded bundle: `sha256sum -c SHA256SUMS` (see
 [SECURITY.md › Release integrity](./SECURITY.md#release-integrity)).
@@ -302,6 +319,52 @@ prereleases and a repository without the bot configured skip the job.
 Owner-only steps before the first bump (one time): create a GitHub App with contents and pull
 requests write access on this repository only, install it here, then add the repository variable
 `FORMULA_BOT_APP_ID` and the secret `FORMULA_BOT_PRIVATE_KEY`.
+
+## Verifying both install channels
+
+A package that builds is not one that installs. Two stages prove it, and both run without
+secrets beyond the workflow token.
+
+Before publishing, the `release` job installs the `.deb` from an unsigned `file://` feed
+(`scripts/verify-apt-channel.sh local`) and the formula from a local tap pointed at the release
+tarball (`scripts/verify-brew-channel.sh local`). The apt run installs, checks `rigforge --version`
+and `rigforge doctor`, upgrades from the previous published release when it shipped a `.deb` (checked against that release's `SHA256SUMS` first, then `rigforge package-upgrade` is run against a seeded already-built worker so the units are re-rendered, and the check fails unless the pending marker clears and `xmrig.service` is re-rendered for the worker),
+removes (keeping `/var/lib/rigforge/config.json`) and purges (nothing left under `/var/lib/rigforge`,
+`/usr/lib/rigforge` or the rendered units). A failure stops the job before the draft release exists.
+The same apt run executes on every pull request as the `apt-channel` CI job, against packages built
+from the checkout.
+
+After publishing, `Verify install channels` (`verify-channel.yml`) checks the real channels:
+
+- The apt legs run as the last job of `Publish APT feed` (a reusable-workflow call, so a rollback dispatch is verified too). They add the live feed, download the real
+  key into `/etc/apt/keyrings`, assert the file holds exactly one key and that its fingerprint equals `packaging/apt/fingerprint` on `main`,
+  then run the lifecycle, upgrading from the previous version in `apt/versions`. `rigforge doctor --json`
+  must run; its exit status may be 0 or 1 because a freshly installed host has no built worker yet,
+  as `tests/test-deb-install.sh` also accepts. The legs assert on the report: `config-mode` is `warn`
+  with a mode 644 config and `ok` at mode 600 (so doctor reads the packaged state directory), and
+  `config-apply` is not a warning.
+- The Homebrew legs run on `ubuntu-24.04` and `macos-15`. When the release is published they install
+  the `rigforge.rb` release asset from a local tap (the formula is live in the repository tap only
+  after the bump PR merges). When that PR merges to `main`, they tap the repository by URL, install,
+  test and uninstall. Each leg ends with `brew audit --strict --online`.
+- Every leg runs twice: direct, and behind Tor. The Tor leg starts a local SOCKS5 proxy
+  (`scripts/socks5-proxy.py`) and fails unless the proxy carried the install traffic. For apt the
+  runner blocks direct egress for root and the apt user with nftables and sets
+  `Acquire::https::Proxy` to `socks5h://`. For brew, which runs as the runner user, direct egress is
+  not blocked: `ALL_PROXY` and a git `http.proxy` carry the install and the tap clone, and the leg
+  first proves that a dead proxy stops both a git and a curl fetch, so a fetch cannot fall back to
+  clearnet. Ubuntu 26.04 joins the apt `os` matrix when #733 ships.
+- A failed run opens (or comments on) a `Release verification failed: <tag>` issue. A failed apt leg
+  that followed a release publish also redispatches `Publish APT feed` with the previous version
+  from `apt/versions`, which restores the feed pointer to that version; the redeploy is verified in turn but
+  never reverted again. The failed version stays in `apt/versions` and `apt/<version>/` until it
+  ages out, so withdraw it by hand if it must not be an upgrade baseline. The issue is opened even
+  when the revert step itself fails. A failed Homebrew leg changes nothing: the bump PR is the owner's to hold or
+  close.
+
+To re-check a release by hand, run `Verify install channels` with **Run workflow** and the tag. The
+tag must be the current release: the apt legs install from the live `apt/` pointer and the tap leg
+requires `main`'s formula to pin the tag, so an older tag fails by design.
 
 ## Notes
 

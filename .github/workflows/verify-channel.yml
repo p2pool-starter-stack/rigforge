@@ -1,0 +1,227 @@
+name: Verify install channels
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      scope:
+        type: string
+        default: apt
+      revert:
+        type: boolean
+        default: false
+  release:
+    types: [published]
+  push:
+    branches: [main]
+    paths: [Formula/rigforge.rb]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable release tag to verify on both channels
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  PAGES_URL: https://p2pool-starter-stack.github.io/rigforge
+
+jobs:
+  resolve:
+    name: Resolve the release tag
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      legs: ${{ steps.tag.outputs.legs }}
+    steps:
+      - name: Derive the tag from the triggering event
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          SCOPE: ${{ inputs.scope }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ $EVENT == workflow_call ]] || [[ -n $SCOPE ]]; then
+            tag=$INPUT_TAG
+            legs=$SCOPE
+          else
+            case "$EVENT" in
+              workflow_dispatch) tag=$INPUT_TAG legs="apt brew-asset brew-tap" ;;
+              release) tag=$RELEASE_TAG legs=brew-asset ;;
+              push)
+                tag=$(gh api "repos/${GITHUB_REPOSITORY}/contents/Formula/rigforge.rb?ref=${GITHUB_SHA}" -H "Accept: application/vnd.github.raw" |
+                  sed -n 's/^  url ".*\/download\/\(v[0-9.]*\)\/.*"$/\1/p')
+                legs=brew-tap
+                ;;
+            esac
+          fi
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a stable release tag: $tag"; exit 1; }
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease -q '.isDraft or .isPrerelease')" = false
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "legs=$legs" >>"$GITHUB_OUTPUT"
+
+  apt:
+    name: apt ${{ matrix.route }} (${{ matrix.os }})
+    needs: resolve
+    if: contains(needs.resolve.outputs.legs, 'apt')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        route: [direct, tor]
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      ROUTE: ${{ matrix.route }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Install the published package from the real feed
+        run: |
+          set -euo pipefail
+          flag=()
+          [[ $ROUTE == tor ]] && flag=(--tor)
+          bash scripts/verify-apt-channel.sh real "$TAG" packaging/apt/fingerprint ${flag[@]+"${flag[@]}"}
+
+  brew-asset:
+    name: brew release asset ${{ matrix.route }} (${{ matrix.os }})
+    needs: resolve
+    if: contains(needs.resolve.outputs.legs, 'brew-asset')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        route: [direct, tor]
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      ROUTE: ${{ matrix.route }}
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+          persist-credentials: false
+      - name: Install the release-asset formula
+        run: |
+          set -euo pipefail
+          flag=()
+          [[ $ROUTE == tor ]] && flag=(--tor)
+          bash scripts/verify-brew-channel.sh asset "$TAG" ${flag[@]+"${flag[@]}"}
+
+  brew-tap:
+    name: brew tap ${{ matrix.route }} (${{ matrix.os }})
+    needs: resolve
+    if: contains(needs.resolve.outputs.legs, 'brew-tap')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        route: [direct, tor]
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      ROUTE: ${{ matrix.route }}
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Install the formula from the repository tap
+        run: |
+          set -euo pipefail
+          flag=()
+          [[ $ROUTE == tor ]] && flag=(--tor)
+          bash scripts/verify-brew-channel.sh tap "$TAG" ${flag[@]+"${flag[@]}"}
+
+  report:
+    name: Report a failed verification
+    needs: [resolve, apt, brew-asset, brew-tap]
+    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: verify-report-${{ needs.resolve.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+      APT_RESULT: ${{ needs.apt.result }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Revert the apt feed pointer to the previous good version
+        id: revert
+        if: ${{ needs.apt.result == 'failure' && inputs.revert }}
+        run: |
+          set -euo pipefail
+          prev=$(curl -fsSL --retry 3 "$PAGES_URL/apt/versions" | awk '{ print $1 }' | sort -V |
+            awk -v v="${TAG#v}" '$1 == v { print last; exit } { last = $1 }')
+          if [[ -z $prev ]]; then
+            echo "reverted=none" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh workflow run apt-feed.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f "tag=v$prev"
+          echo "reverted=v$prev" >>"$GITHUB_OUTPUT"
+      - name: Open the failure issue
+        if: ${{ always() }}
+        env:
+          REVERTED: ${{ steps.revert.outputs.reverted }}
+          REVERT_OUTCOME: ${{ steps.revert.outcome }}
+        run: |
+          set -euo pipefail
+          title="Release verification failed: ${TAG:-unresolved}"
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title -q "map(select(.title == \"$title\")) | .[0].number // empty")
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          case "${REVERTED:-}" in
+            "")
+              if [[ ${REVERT_OUTCOME:-} == failure ]]; then
+                pointer="The revert step itself failed, so the apt feed pointer was not reverted: redeploy the previous version with Publish APT feed."
+              else
+                pointer="The apt feed pointer was not changed by this run."
+              fi
+              ;;
+            none) pointer="The apt feed pointer was not reverted: there is no earlier version in the archive." ;;
+            *) pointer="Publish APT feed was dispatched to redeploy ${REVERTED}; confirm that run published." ;;
+          esac
+          if [[ -n $existing ]]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "Verification failed again: $run_url. $pointer"
+            exit 0
+          fi
+          body=$(printf '%s\n' \
+            "## What's the problem" \
+            "The post-publish install check of ${TAG:-the release} failed (apt: ${APT_RESULT}). ${pointer}" \
+            "" \
+            "## What it impacts" \
+            "Users installing or upgrading from the real apt feed or the Homebrew tap, including behind Tor." \
+            "" \
+            "## How I found it" \
+            "The Verify install channels workflow failed: $run_url" \
+            "" \
+            "## How important is it" \
+            "High: a bad publish reaches users until it is withdrawn or fixed." \
+            "" \
+            "## Acceptance criteria" \
+            "- The failed leg is diagnosed from the run log and fixed or the publish is withdrawn." \
+            "- A rerun of Verify install channels for the tag passes." \
+            "" \
+            "## Possible solutions" \
+            "Read the failing leg's log; redeploy the previous feed with Publish APT feed if it is not already reverted.")
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"

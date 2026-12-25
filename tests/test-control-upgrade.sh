@@ -9,6 +9,7 @@ cu_run() { # <staged-json|""> <installed-version> <do:ok|fail|down|buildfail|har
     printf '%s' "$2" >"$d/VERSION"
     printf '{"pools":[{"url":"h:3333"}]}\n' >"$d/config.json"
     [ -n "$1" ] && printf '%s\n' "$1" >"$d/state/spool/upgrade-abc123def4567890.json"
+    [ -n "${4:-}" ] && printf '%s\n' "$4" >"$d/state/spool/upgrade-1111111111111111.json" && touch -t 202001010000 "$d/state/spool/upgrade-1111111111111111.json"
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -40,7 +41,7 @@ cu_run() { # <staged-json|""> <installed-version> <do:ok|fail|down|buildfail|har
         set +e
         PATH="$STUBS:$PATH" control_upgrade >/dev/null 2>&1
     )
-    cat "$d/state/status.json" 2>/dev/null
+    if [ -n "${4:-}" ]; then printf '%s|%s' "$(jq -r .status "$d/state/status.json" 2>/dev/null)" "$(jq -r '.status + "|" + .reason + "|" + (.changed_keys | join(","))' "$d/state/changes/1111111111111111.json" 2>/dev/null)"; else cat "$d/state/status.json" 2>/dev/null; fi
 }
 st() { printf '%s' "$1" | jq -r .status 2>/dev/null; }
 s="$(cu_run '{"version":"v9.9.9"}' "1.0.0" ok)"
@@ -95,7 +96,7 @@ sl="$(
     cat "$dsl/state/status.json" 2>/dev/null
 )"
 assert_contains "staged symlink refused (D8 spool handoff)" "$sl" "symlink"
-
+assert_eq "superseded upgrade gets a terminal superseded record naming its replacement" "$(cu_run '{"version":"v9.9.9"}' "1.0.0" ok '{"version":"v9.9.8"}')" "applied|superseded|superseded by abc123def4567890|version"
 echo "== unit: _control_upgrade_throttle_ok (#308) =="
 if ! command -v flock >/dev/null; then
     mkdir -p "$SANDBOX/flock-stub"
@@ -272,12 +273,8 @@ assert_eq "started record indexed under changes/<cid> too (#320)" \
     "$([ -f "$cuSt/state/changes/abc123def4567890.json" ] && echo y || echo n)" "y"
 assert_eq "terminal record supersedes started" "$(st "$(cat "$cuSt/state/status.json" 2>/dev/null)")" "applied"
 
-# #308: the control-upgrade oneshot runs as root with NO $HOME, so git can't read root's safe.directory
-# config and fatals on "dubious ownership" of the operator-owned install — every git op then fails and
-# the upgrade silently dies (a real miner-0 finding; the stubbed suite can't reach it since it stubs
-# git). Every `git -C "$SCRIPT_DIR"` in the upgrade path MUST pin -c safe.directory. Drift-guard it.
 echo "== unit: control-upgrade git calls pin safe.directory (#308) =="
-bare_rf_git=$(grep -nE 'git -C "\$SCRIPT_DIR"' "$SCRIPT" | grep -v 'safe.directory' || true)
+bare_rf_git=$(grep -nE 'git -C "\$(SCRIPT_DIR|\(_lib_dir\))"' "$SCRIPT" | grep -v 'safe.directory' || true)
 assert_eq "no control git call omits -c safe.directory (root oneshot has no HOME)" "$bare_rf_git" ""
 
 echo "== unit: _control_upgrade_do reowns what the upgrade creates to the checkout owner (#798) =="

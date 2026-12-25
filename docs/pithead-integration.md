@@ -240,6 +240,8 @@ Which token a stack must hold depends only on what it reads:
 | XMRig's own `:8080/1/summary` (the stock Pithead probe) | **`ACCESS_TOKEN`, the master.** XMRig takes exactly one `http.access-token`, so a named entry is not accepted there. |
 | The enriched sister feed on `:8081` | `ACCESS_TOKEN` **or** any named `ACCESS_TOKENS` entry — raw, or that same token's derived read bearer. |
 | The writable control path on `:8082` | `ACCESS_TOKEN` **or** any named `ACCESS_TOKENS` entry, raw (derived read bearers are rejected here, as always). |
+| `GET :8082/update/status` | `ACCESS_TOKEN` **or** a named entry listed in `ACCESS_TOKENS_UPDATE`; a named entry without that grant gets `403`, a wrong or derived read token `401`, and over 20 requests a minute from one source, 40 across the rig, or 30 across all named tokens, `429` ([operations](operations.md)). |
+| `POST :8082/update` | Same update-scope grant as `GET /update/status`; a second request while one is staged or running gets `409`. The body is strict JSON with only the optional `tag` and `coordinator_version` fields; see [Operations › control path](operations.md). On an appliance rig the root applier hands the staged intent to `pithead rig-update install`, `GET :8082/update/status` carries the verdict (`update.state`) and it is settled again after the reboot; a DIY rig refuses it. |
 
 Stack-side this needs no new Pithead setting: `workers.list[].token` is already per worker per stack,
 so each stack simply carries the value you gave it. A stack whose probe still hits `:8080` directly
@@ -302,7 +304,7 @@ and [ADR 0001](adr/0001-writable-worker-config-control-path.md).
 recent* change's outcome, which a concurrent change (another dashboard edit, a local `apply`, an
 autotune restart) can step on between your `POST` and your poll. To avoid that race, poll
 `GET :8082/status?change_id=<the 16-hex id from the 202>` — it returns *that* change's recorded
-outcome (for a config change: `applied`/`rejected`/`rolled_back`/`failed` +
+outcome (for a config change: `applied`/`rejected`/`rolled_back`/`failed`/`superseded` +
 `reason`/`backup`/`changed_keys`/`warnings`), or `404` if it isn't among the last ~20 recorded. Same
 bearer auth as `/status`. The same endpoint serves remote-*upgrade* change ids with a richer
 vocabulary (non-terminal `started`, terminal `noop`/`throttled` alongside the above — #320); see
@@ -312,8 +314,8 @@ Between your `POST` and a terminal outcome, `?change_id` reads `status: "pending
 `accepted_at` stamp — recorded the instant `/apply` accepted the change, not once the (possibly
 tens-of-seconds) apply pipeline gets around to it — so a poll during that window resolves to
 `pending` instead of the same `404` an id that was never issued gets (#344). A change superseded by a
-newer one before ever being picked up stays `pending` forever rather than being guessed into a fake
-outcome; a claimed run that dies mid-apply instead records a terminal `failed` naming the loss (#509)
+newer one before ever being picked up is recorded as terminal `superseded`, with a `reason` naming the
+change that replaced it (#817); a claimed run that dies mid-apply instead records a terminal `failed` naming the loss (#509)
 — an EXIT floor armed the moment the oneshot claims the change, since nothing else will re-drive it.
 A remote upgrade that dies mid-fetch or mid-build gets the same floor instead of stopping at `started`
 (#535).
@@ -335,7 +337,9 @@ last-applied record, and it's served even when the miner is down (it comes from 
 XMRig). Pool secrets are masked: `pools[].pass` and any `tls-fingerprint` are served as
 `{"__secret__": true}` when set and omitted when not — the value itself never leaves the rig. Send
 the marker back unchanged (or leave the key out) and the rig keeps the secret it already holds,
-matching the pool by `url` + `user`; send a real string to replace it. A marker for a pool the rig
+matching the pool by `url` + `user`; send a real string to replace it. A pool whose `socks5` is
+changed, added or removed must send its `pass` again: a marker or an omitted `pass` there is refused
+with `unresolvable-secret-marker:pass`, while `tls-fingerprint` still resolves. A marker for a pool the rig
 has no matching secret for is refused with `unresolvable-secret-marker`, so a re-sent `pools` array
 can never silently blank a credential — which is what it used to do, quietly re-keying the rig to
 XMRig's throwaway `x` and reporting success (#415).

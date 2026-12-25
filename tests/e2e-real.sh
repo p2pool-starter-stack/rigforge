@@ -14,7 +14,6 @@
 #   E2E_AUTOTUNE_MODES           autotune modes exercised by the live-tune check
 #   E2E_AUTOTUNE_WARMUP          seconds the live autotune lets each candidate warm up
 #   E2E_AB_WARMUP                seconds the A/B tune check warms up per side
-#   E2E_PERF_TOLERANCE_PCT       allowed drop vs the committed baseline/best-ever (default 5)
 #   E2E_PERF_RECORD              1 = record the baseline + append history instead of judging
 #   E2E_PERF_TAG                 release tag stamped into the history entry (with E2E_PERF_RECORD)
 #   E2E_UPGRADE_TARGET           vX.Y.Z = permanent explicit target instead of the auto-derived,
@@ -34,7 +33,9 @@ set -Eeuo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RIGFORGE="$HERE/rigforge.sh"
-# Root may reach this through nested sudo, so every git call pins the operator-owned checkout (#401).
+# shellcheck source=tests/e2e-perf-baselines.sh
+source "$HERE/tests/e2e-perf-baselines.sh"
+source "$HERE/tests/e2e-wait.sh"
 _hgit() { git -C "$HERE" -c safe.directory="$HERE" "$@"; }
 miner_log() { if [ "${RIGFORGE_APPLIANCE:-0}" = 1 ]; then journalctl -u xmrig --no-pager -o cat -n 5000 | sed -E 's/\x1b\[[0-9;]*m//g'; else cat "$1"; fi; }
 miner_log_has() { grep -q -- "$1" < <(miner_log "$2" 2>/dev/null); }
@@ -656,12 +657,12 @@ control() {
     "$RIGFORGE" apply >/tmp/e2e-control-enable.log 2>&1 &&
         ok "apply enabled the control path" ||
         bad "apply failed while enabling control (see /tmp/e2e-control-enable.log)"
-    sleep 3 # let rigforge-control.service (restarted by install_control) and xmrig settle
 
     control_port=$(jq -r '.control_port // 8082' "$HERE/config.json" 2>/dev/null || echo 8082)
+    wait_for 30 1 _port_listening "$control_port" || true
+    wait_for 30 1 systemctl is-active --quiet xmrig || true
     api_port=$(jq -r '.api_port // 8081' "$HERE/config.json" 2>/dev/null || echo 8081)
     read_tok=$(printf '%s' "$tok" | python3 -c 'import hashlib,hmac,sys; print(hmac.new(sys.stdin.buffer.read(),b"rigforge:api-read:v1",hashlib.sha256).hexdigest())')
-    # Capture after enabling control; those keys do not move the writable-config revision.
     rev_before=$(jq -r '.revision // ""' "$HERE/.rigforge-config-meta.json" 2>/dev/null || true)
 
     phase "control — receiver up"
@@ -934,8 +935,9 @@ upgrade() {
     "$RIGFORGE" apply >/tmp/e2e-upgrade-enable.log 2>&1 &&
         ok "apply enabled control + control_upgrade" ||
         bad "apply failed while enabling control_upgrade (see /tmp/e2e-upgrade-enable.log)"
-    sleep 3 # let rigforge-control.service and xmrig settle
     control_port=$(jq -r '.control_port // 8082' "$HERE/config.json" 2>/dev/null || echo 8082)
+    wait_for 30 1 _port_listening "$control_port" || true
+    wait_for 30 1 systemctl is-active --quiet xmrig || true
     systemctl is-active --quiet rigforge-control &&
         ok "rigforge-control.service is active" ||
         bad "rigforge-control.service is not active after enabling control_upgrade"
@@ -1262,13 +1264,36 @@ _perf_class() {
     printf '%s' "${E2E_PERF_CLASS:-${c:-$(hostname)}}"
 }
 
+_perf_gate() {
+    local hr="$1" class="$2" hist="${E2E_PERF_HISTORY:-}" vals n med mad verdict
+    vals=""
+    [ -n "$hist" ] && [ -r "$hist" ] && vals=$(jq -rs --arg c "$class" --arg i bench_1m_hs '[.[] | .[$c][$i]? | select(type == "number")] | .[-5:]' "$hist" 2>/dev/null) || vals=""
+    n=$(printf '%s' "${vals:-[]}" | jq 'length' 2>/dev/null) || n=0
+    if [ -z "$hist" ] || [ ! -r "$hist" ]; then
+        bad "perf: gate mode but no history input — pass E2E_PERF_HISTORY with earlier results for class $class"
+    elif [ -z "$vals" ]; then
+        bad "perf: gate mode but $hist cannot be read as history JSON"
+    elif [ "$n" -lt 5 ]; then
+        printf '  \033[1;33m∙\033[0m perf %s: insufficient history (%d/5) — measured %s H/s, not judging\n' "$class" "$n" "$hr"
+    else
+        read -r med mad < <(printf '%s' "$vals" | jq -r '. as $v | ($v | length) as $n | ($v | sort) as $s | (if $n % 2 == 1 then $s[($n - 1) / 2] else ($s[$n / 2 - 1] + $s[$n / 2]) / 2 end) as $med | ([$v[] | . - $med | if . < 0 then - . else . end] | sort) as $d | (if $n % 2 == 1 then $d[($n - 1) / 2] else ($d[$n / 2 - 1] + $d[$n / 2]) / 2 end) | "\($med) \(.)"')
+        verdict=$(awk -v h="$hr" -v m="$med" -v d="$mad" 'BEGIN { if (h < m - 3 * d) print "REGRESSION"; else if (h > m + 3 * d) print "SPIKE"; else print "OK" }')
+        if [ "$verdict" = OK ]; then ok "perf: $hr H/s matches the class history band (median $med, MAD $mad)"; else bad "perf $verdict: $hr H/s leaves the class history band (median $med, MAD $mad) — investigate before releasing, or start a new class history if the hardware changed deliberately"; fi
+    fi
+}
+
 perf() {
     phase "perf — verified bench by hardware class"
-    local bl hist out hr base best id="" submit="" tol="${E2E_PERF_TOLERANCE_PCT:-5}" class pid=bench_1m_hs enf="${E2E_PERF_GATE:-0}"
+    local bl hist out hr base best id="" submit="" tol="${E2E_PERF_TOLERANCE_PCT:-5}" class pid=bench_1m_hs mode="${E2E_PERF_MODE:-report}"
+    [ "${E2E_PERF_GATE:-0}" != 1 ] || mode=gate
+    case "$mode" in
+    report | gate) ;;
+    *) die "perf: E2E_PERF_MODE must be report or gate (got '$mode')" ;;
+    esac
     [ "${E2E_PERF_SUBMIT:-0}" != 1 ] || submit=--submit
     class="$(_perf_class)"
-    bl="$HERE/tests/perf-baselines/$(hostname).json"
-    hist="$HERE/tests/perf-baselines/$(hostname).history.jsonl"
+    bl="$(_perf_dir)/$(hostname).json"
+    hist="$(_perf_dir)/$(hostname).history.jsonl"
     "$RIGFORGE" stop >/dev/null 2>&1 || true
     if ! out="$(BENCH=1M "$RIGFORGE" bench ${submit:+"$submit"} 2>&1)"; then
         bad "perf: bench failed"
@@ -1312,20 +1337,17 @@ perf() {
         mkdir -p "$(dirname "$bl")"
         jq -n --arg hs "$hr" --arg id "$id" --arg cpu "$(lscpu 2>/dev/null | sed -nE 's/^Model name:[ \t]+//p' | head -1)" --arg when "$(date '+%Y-%m-%d')" '{bench_1m_hs: ($hs | tonumber), cpu: $cpu, recorded: $when} + (if $id == "" then {} else {benchmark_id:$id} end)' >"$bl"
         jq -cn --arg hs "$hr" --arg id "$id" --arg tag "${E2E_PERF_TAG:-}" --arg when "$(date '+%Y-%m-%d')" '{tag: $tag, recorded: $when, bench_1m_hs: ($hs | tonumber)} + (if $id == "" then {} else {benchmark_id:$id} end)' >>"$hist"
-        ok "perf: baseline recorded — $hr H/s -> $bl + history (commit both files)"
-        printf '  \033[1;33m∙\033[0m collect: %s and %s\n' "$bl" "$hist"
-        printf '  \033[1;33m∙\033[0m after they are committed upstream, reset this rig or the next tag deploy aborts: git checkout -- tests/perf-baselines/\n'
+        ok "perf: baseline recorded — $hr H/s -> $bl + history"
+        printf '  \033[1;33m∙\033[0m keep: %s and %s\n' "$bl" "$hist"
         summary "perf"
         return
     fi
-    if [ -z "$base" ]; then
-        if [ "$enf" = 1 ]; then
-            bad "perf: E2E_PERF_GATE=1 but no history for class $class — pass E2E_PERF_HISTORY with earlier results"
-        else
-            printf '  \033[1;33m∙\033[0m no history for class %s — measured %s H/s; keep the JSON line above and pass the history as E2E_PERF_HISTORY\n' "$class" "$hr"
-        fi
+    if [ "$mode" = gate ]; then
+        _perf_gate "$hr" "$class"
+    elif [ -z "$base" ]; then
+        printf '  \033[1;33m∙\033[0m no history for class %s — measured %s H/s; keep the JSON line above and pass the history as E2E_PERF_HISTORY\n' "$class" "$hr"
     else
-        _perf_cmp "$hr" "$base" "$best" "$tol" "$enf" || true
+        _perf_cmp "$hr" "$base" "$best" "$tol" 0 || true
     fi
     summary "perf"
 }
@@ -1335,6 +1357,7 @@ provision | verify | control | upgrade | watchdog | perf | teardown | all) ;;
 *) die "usage: sudo bash tests/e2e-real.sh {provision|verify|control|upgrade|watchdog|perf|teardown|all}" ;;
 esac
 rig_lock rigforge e2e-real
+_perf_migrate_legacy
 
 case "$1" in
 provision) provision ;;

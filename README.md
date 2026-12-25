@@ -66,7 +66,9 @@ you like to your stack's single endpoint.
   tarball for bug reports; `completion` prints bash/zsh tab-completion.
 - Running a [Pithead](https://github.com/p2pool-starter-stack/pithead) fleet? An opt-in,
   token-authenticated control port lets the dashboard apply config changes remotely (and, behind a
-  second opt-in, trigger a RigForge upgrade) while `config.json` stays authoritative. See
+  second opt-in, trigger a RigForge upgrade) while `config.json` stays authoritative; a token with
+  the update scope can also read the last update check from `GET /update/status` and stage an update
+  intent with `POST /update` (an appliance rig hands it to its image updater; a DIY rig refuses it). See
   [Pithead Integration](docs/pithead-integration.md).
 - `uninstall` removes the service and reverts every system change it made.
 
@@ -244,14 +246,17 @@ deployment run (executed twice to prove idempotency).
 `ubuntu` container (RigForge's documented Linux target, `linux/amd64`), against a real, disposable
 `/etc`. This validates the Linux-only deploy path with genuine tools (GNU `sed`, `envsubst`, the
 `fstab`/`limits`/GRUB edits and their idempotency) which can't run natively on a macOS host. Only the
-heavy XMRig compile and the package install are stubbed. It skips cleanly if Docker isn't available.
+heavy XMRig compile and the package install are stubbed. `make test-e2e` fails when no container runtime is reachable; `make ci` skips it locally and hosted CI treats it as a failure.
 
 No XMRig binary is compiled by the tests; the heavy native build is stubbed. The suite asserts the
 *orchestration* (clone → patch `donate.h` → cmake → make) and the generated configuration instead.
 
 **`make coverage`** measures line coverage of `rigforge.sh` + the shell helpers in `util/` by running the
 suite under [kcov](https://github.com/SimonKagstrom/kcov) (in a digest-pinned container, since kcov is
-Linux/ptrace based). The black-box tests run the *real* script against a sandbox via `RIGFORGE_HOME`,
+Linux/ptrace based). The black-box tests run the *real* script against a sandbox via `RIGFORGE_HOME`
+and the sandbox overrides (system paths, `XMRIG_VERSION`, `XMRIG_COMMIT`, `API_CMD`, `RIGFORGE_BIN`), which `rigforge.sh`
+honours only with `RIGFORGE_TEST_OVERRIDES=1`; the Makefile exports it, so run a single test file as
+`RIGFORGE_TEST_OVERRIDES=1 bash tests/<file>.sh`. Coverage passes it into the kcov container,
 so both the sourced functions and the command-dispatch paths are credited. CI enforces two gates: a
 committed **total floor** ([`tests/coverage-floor.txt`](tests/coverage-floor.txt), ratcheted up over
 time) and, the important lever, **patch coverage** (`diff-cover` against the PR's base branch,

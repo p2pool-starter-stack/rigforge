@@ -72,18 +72,32 @@ not checked. A root-owned tree passes silently.
 - To close the gap instead, make the tree root-owned: `sudo chown -R root:root <tree> && sudo chmod -R
   go-w <tree>`, then delete `/etc/rigforge-root-guard`. Afterwards, update the checkout with `sudo git`.
 
+On a tree that passes the guard, `setup`, `upgrade`, `apply`, `tune`, `bios` and `restore` keep the worker
+folder (`data/worker` by default: the miner binary and its checksum, the tune files, the markers and the log)
+owned by root and writable by no one else, instead of handing it to the operator. Every folder above the
+worker folder, as given and with links resolved, must pass the same test; otherwise the folder is handed to
+the operator as before. When root takes the folder back, it removes every symbolic link inside it and names
+them in a warning. If the miner binary was not root-owned, `setup` or `upgrade` rebuilds it (in the same
+run, or in the next one when another command took the folder back). When root cannot take the folder back,
+`setup`, `upgrade` and `restore` stop. `config.json` stays the operator's, and with `miner_user` set the
+miner's config and log are still handed to that user. On such a tree `config-backups/` stays root-owned too
+(a link there is followed, and the folders above its target must pass as well), and each snapshot in it is
+handed to the operator, so `cp config-backups/<file> config.json` still works without `sudo`. Run `setup`,
+`upgrade` and `apply` on such a tree with `sudo`, because the operator account can no longer write the
+worker folder.
+
 | Command | What it does |
 |---|---|
 | `setup` *(default)* | Provision the worker: dependencies, build, hardware + kernel tuning, and the service. Idempotent and safe to re-run; skips the recompile when the pinned XMRig is already built. |
 | `upgrade` | Redeploy this RigForge release onto the rig: regenerate the live XMRig config, reinstall the systemd units, hand the files to you (and to `miner_user`, if set) so the miner can read its rebuilt tree, restart so both are in effect, and re-tune if periodic autotune is enabled (the fastest knobs can shift between versions). The **compile** is the conditional part — XMRig is rebuilt when the pinned version/commit changed, the compiled-minimum marker is missing or nonzero, or the binary checksum fails. A miner you had deliberately stopped is left stopped, and the regenerated config and unit take effect at your next `start` (#413). `--check` just reports whether a newer RigForge release exists (on-demand GitHub query, always exits 0). |
 | `apply` | Re-read `config.json`, regenerate the live XMRig config, and restart, without recompiling. A miner that is deliberately stopped — a watchdog thermal hold, or your own `stop` — is left stopped, and picks up the new config at its next start. The fast path after editing `config.json`. On Linux it also reconciles the periodic-autotune timer with config (so changing the `autotune` target takes effect) and reports it (efficiency / performance / disabled), then asks the running miner whether a live pool connection came up — and warns when none did (a bad `pools[0].url` otherwise mines nothing while looking applied, #343). Warn only, never a failure: the pool may be legitimately down at apply time. `apply` exits non-zero when the miner restart is rejected (#630; the control path then rolls the change back instead of reporting it applied), and when the watchdog units could not be re-rendered (#395) — that one is a real failure, because the cadence the rig is running would otherwise diverge from `config.json` silently. |
-| `uninstall` | Remove the service and revert all system changes (fstab, limits, modules, GRUB) and the worker build/logs. Leaves `config.json`. Prompts first; add `--yes` to skip. |
+| `uninstall` | Remove the service and revert all system changes (fstab, limits, modules, GRUB, including the `/etc/default/grub.d/99-rigforge.cfg` drop-in setup may have added) and the worker build/logs. Leaves `config.json`. Prompts first; add `--yes` to skip. |
 | `doctor` | Read-only health check (run with `sudo` for the deepest checks). Critical findings (counted as issues): the service is active, the miner has a live pool connection (read from the miner's own local API — a running miner with no connection is not mining, #343; with the service stopped, one TCP dial of `pools[0]` stands in for a direct pool; a proxied connection cannot be verified until mining starts), HugePages are reserved, kernel lockdown isn't blocking MSR writes (read from `/sys/kernel/security/lockdown` — active lockdown means the MSR mod cannot apply, and `msr.allow_writes=on` can't override it), the `msr` module is loaded, and the MSR mod actually applied, confirmed from XMRig's log and, as root, an `rdmsr` register read-back (see [MSR mod verification](#msr-mod-verification)). Advisory findings (hints, not failures): the live algorithm when it differs from `rx/0`, an unreachable configured SOCKS proxy for an enabled pool (a successful TCP dial stays quiet and does not prove SOCKS/Tor health), CPU governor, 1 GB HugePages, HugePages 100%-backed (from the XMRig log), hashrate-capping hardware RigForge can't fix but you can (single-channel or slow RAM via `dmidecode`, and a power/boost-capped CPU clock), per-thread placement (the core each CPU thread runs on, read from the miner's `/2/backends`; an explicit unavailable reason when the miner is stopped or the API is silent), and BIOS/firmware recommendations (board/BIOS context, plus enable XMP/EXPO/DOCP or SMT when they're off; manual BIOS changes RigForge can't make from the OS). Prints an actionable hint for anything off. Also binary tamper evidence (#141): the on-disk `xmrig` is compared against the SHA-256 recorded at compile time — a deliberate rebuild refreshes the record, anything else warns and counts as an issue. When the [writable control path](#writable-control-path-opt-in) is enabled, it's also a counted issue: `doctor` checks `rigforge-control` is active and its `/status` endpoint answers (#278), staying silent when control is disabled. Exits non-zero when critical issues are found (cron-friendly, matching Pithead's `status`). |
 | `bench` | Verify an offline benchmark and report H/s (`BENCH=10M` for a longer run). `--submit` opts into publishing and verifying an online benchmark; `--verify ID` checks a submitted result. See [Self-tests](#self-tests). |
 | `stress [--minutes N]` | Linux stability test after firmware changes; default 30 minutes, range 1–1440. Stops the miner, samples temperature under offline load, and restores its prior state. See [Self-tests](#self-tests). |
 | `tune` | The single command for tuning. A bare `tune` measures the fastest CPU-specific knobs (prefetch, `cpu.yield`, thread count) offline and keeps them, an optional, one-time step. Live variants: `--now` / `--short` (a quick prefetch re-tune against the running miner, the *run a live tune now* path), `--now --long` (a full live search of every knob, = `--live`), `--confirm` (A/B-check the winner live). Plus `--efficiency` / `--perf`, `--history`, `--clear`. See [Tuning](#tuning). |
 | `bios` | Guided, resumable walk-through of the BIOS/UEFI changes for your hardware — the settings `tune` can't reach from the OS (Secure Boot when kernel lockdown is blocking the MSR mod, memory profile XMP/EXPO/DOCP, SMT, PBO/Eco-Mode, NUMA-per-socket NPS on EPYC; `--efficiency` picks the low-power set). Detects the current firmware state via the same probes `doctor` uses, hands you a board-specific checklist one item at a time, saves the pending items, and on the next run re-verifies which changes actually took. RigForge never writes BIOS itself; plan for console access (keyboard/KVM) for the reboot-into-BIOS step. Linux-only. See [Guided BIOS tuning](#guided-bios-tuning). |
-| `autotune` | The scheduled live tuner. You normally don't type it; `tune --now` is the friendlier spelling for an on-demand run, and the periodic schedule is what this verb is really for: set `"autotune": "performance"` (raw H/s) or `"autotune": "efficiency"` (hashrate-per-watt) in `config.json` and setup installs a systemd timer (also re-tuned on `upgrade`). Conservative: it keeps a change only if it beats the baseline by a margin, else rolls back. Linux-only. See [Live auto-tuning](#live-auto-tuning-opt-in). |
+| `autotune` | The scheduled live tuner. You normally don't type it; `tune --now` is the friendlier spelling for an on-demand run, and the periodic schedule is what this verb is really for: set `"autotune": "performance"` (raw H/s) or `"autotune": "efficiency"` (hashrate-per-watt) in `config.json` and setup installs a systemd timer (also re-tuned on `upgrade`). Conservative: it keeps a change only if it beats the baseline by a margin, else rolls back. An overlap with a running tune/autotune sweep is skipped with status 0 (the skip reason is logged), so the timer can't double-sweep and `upgrade` still completes. Linux-only. See [Live auto-tuning](#live-auto-tuning-opt-in). |
 | `watchdog` | One health check per run — the scheduled recovery verb, like `autotune`. You normally don't type it; set `"watchdog": "enabled"` in `config.json` and setup installs a timer that runs it every `watchdog_interval_min` minutes: two consecutive checks seeing 0 H/s or a dead API restart the wedged miner, and with `max_temp_c` set it stops the miner above that temperature (starting it again 5 °C below). Linux-only. See [Watchdog](#watchdog-opt-in). |
 | `backup` | Snapshot `config.json` + the tuning files into a timestamped `tar.gz` under `./backups`. See [Backup & restore](#backup--restore). |
 | `restore` | Restore `config.json` + tuning from a backup archive: `restore [-y] <archive>`. Prompts before overwriting. |
@@ -250,7 +264,13 @@ standalone `autotune` verb still works and is what the scheduled timer below run
 Live sweeps apply each candidate to the running miner as they measure it. If a sweep is interrupted
 (Ctrl+C, a dropped SSH session) or errors out mid-run, RigForge restores the tuning that was in place
 before the sweep and restarts the miner on it — a half-measured candidate is never left running or
-saved to `tune-overrides.json`.
+saved to `tune-overrides.json`. A sweep killed harder than that (SIGKILL, OOM, power loss) is covered
+too: the pre-sweep tuning is snapshotted in `tune-overrides-pre.json`, and the next `tune` or
+`autotune` restores it before reading its baseline; `tune --clear`, and `restore` when the backup
+carries tuning, drop the snapshot.
+Sweeps also serialize: only one tune/autotune runs at a time — a second manual `tune` refuses with a
+nonzero exit while one is in progress, and an overlapping `autotune` (timer run included) skips with
+status 0.
 
 For a hands-off schedule, set `autotune` in `config.json` to a target and re-run `setup`. RigForge
 installs a systemd timer that periodically optimizes the prefetch mode against your live miner:
@@ -477,7 +497,7 @@ Everything else works anywhere: `setup`, `apply`, `bench`, the offline `tune`, `
 version, both configs (structurally redacted: token and pool password removed, pool user/wallet
 masked to first-4…last-4), the five logging values in effect (`xmrig-logging.json`), a 500-line miner-log tail, tuning files, unit files, hardware basics, and
 XMRig's hwloc topology (`xmrig-topology.xml`, from `xmrig --export-topology`, which XMRig writes next to its binary; RigForge moves it into the bundle and leaves nothing in the build directory. When the miner is not built, the flag is missing or the export fails, for example without hwloc or without write access to the build directory, the reason is listed under `not_collected` in `manifest.json`) —
-into a mode-600 tarball next to the script. It never collects the journal, shell history, or
+into a mode-600 tarball next to the script. The tarball is written to a private temporary file and linked to its final name only when complete, so an existing file of the same name (two bundles in the same second) is never overwritten or made readable: the command stops and says so. A tuning file or miner log that is a symbolic link is not followed; it is listed under `not_collected` as `<name>(not-regular-file)`. It never collects the journal, shell history, or
 unredacted configs, and never uploads anything. Extract and review it before attaching to a
 public issue.
 
@@ -605,7 +625,7 @@ A first install, a reinstall of the same version and a host without a config que
 
 The one-shot runs `rigforge package-upgrade`, which is `upgrade` outside dpkg: it rebuilds XMRig
 only when the pin, compiled minimum or checksum requires it, re-renders every unit, and restarts
-the miner only after all of that succeeded, including the optional API and control units. It runs as root without `SUDO_USER`, so it takes the operator from the owner of `config.json` (which every `setup` and `upgrade` hands to the operator) and hands the tree and units back to them. Follow it with `journalctl -u rigforge-upgrade`.
+the miner only after all of that succeeded, including the optional API and control units. It runs as root without `SUDO_USER`, so it takes the operator from the owner of `config.json` (which every `setup` and `upgrade` hands to the operator) and sets file ownership the way `upgrade` does. Follow it with `journalctl -u rigforge-upgrade`.
 
 If it fails, the previous build keeps running, the marker stays, `/var/lib/rigforge/upgrade-failed`
 records the failure, and both `rigforge status` and `rigforge doctor` report it. dpkg is never
@@ -613,6 +633,19 @@ failed by it. Retry with the one command `sudo rigforge upgrade`; a successful r
 marker. To defer upgrades, `sudo apt-mark hold rigforge` (undo with `apt-mark unhold rigforge`).
 
 ---
+
+## Where files live
+
+RigForge reads code from one directory and writes state to another. Both default to the directory holding `rigforge.sh`, so a git clone keeps everything in one tree and nothing changes unless you set a variable.
+
+| Variable | Default | Holds |
+|---|---|---|
+| `RIGFORGE_LIB` | the directory of `rigforge.sh` | `rigforge.sh`, `util/` scripts, `systemd/` unit templates, `VERSION`, `RIGFORGE_REF`, the `.rigforge-package` marker. Never written by a worker command, so it can be root-owned and read-only. |
+| `RIGFORGE_STATE` | the same directory (`RIGFORGE_HOME` when set) | `config.json`, the `.rigforge-*` markers and sidecars (appliance marker, config provenance, revision key), `config-backups/`, `backups/`, support tarballs and the default worker root `data/worker`. |
+
+The apt package runs `rigforge.sh` with `RIGFORGE_LIB=/usr/lib/rigforge` and `RIGFORGE_STATE=/var/lib/rigforge`. A tree whose `.rigforge-package` marker reads `apt` uses those values whenever `RIGFORGE_STATE` is unset, so running `/usr/lib/rigforge/rigforge.sh` directly behaves like `rigforge`. There is no `/etc/rigforge`: `config.json` is state that `setup` creates, not a dpkg conffile, so the first-run wizard still runs on a fresh install and upgrades never prompt about it.
+
+`RIGFORGE_HOME` is the older sandbox override: it sets the state directory and the template, `VERSION` and `proposed-grub.sh` lookups, while the `util/` scripts still come from the directory of `rigforge.sh`. Set `RIGFORGE_LIB` and `RIGFORGE_STATE` instead; each wins over it. Rendered units take `ExecStart` and the server script from the lib directory and the `config.json` credential from the state directory. When either variable is set, the miner unit and the scheduled verb units (autotune, watchdog, api-refresh, control-apply, control-upgrade) and the shared-host runner carry it in their environment. Both values must be clean absolute paths (letters, digits, `.`, `_`, `-`, `/`), and as root `RIGFORGE_LIB` must be owned by root and not group- or world-writable; otherwise `rigforge.sh` refuses to start. The `upgrade` verb updates a git checkout in place, so it still needs a writable checkout.
 
 ## Backup & restore
 
@@ -643,14 +676,18 @@ kept. Restore therefore needs to be able to write next to `config.json`.
 ### Two reasons to use it
 
 - Recover from data loss. A wiped disk would otherwise mean re-doing setup and re-tuning. With a backup
-  it's `restore` + `setup`.
+  it's `restore` + `setup`. If the rig kept its worker folder under a custom `HOME_DIR`, run first-run
+  setup with that `HOME_DIR` before restoring, because restore keeps the running install's worker folder.
 - Roll a tune across a fleet. Tune one machine, `backup`, then `restore` on each identical machine; they
   all get the same config and the same tuning without re-running the slow search.
 
 > NOTE: Tuning is CPU-specific. Only reuse `tune-overrides.json` between identical CPUs. On different
 > hardware, restore the config but re-run `tune` (or `tune --clear` to drop the inherited tuning).
-> Backups made with the default `HOME_DIR` (`DYNAMIC_HOME`) are fully portable; an absolute `HOME_DIR`
-> carries that machine's path.
+> Restore never takes `HOME_DIR` from the archive. The restored `config.json` keeps the running
+> install's `HOME_DIR`, and the tuning files go to that install's worker folder. When there is no live
+> `config.json`, or its `HOME_DIR` is unusable, the key is dropped and the default worker folder is used.
+> When the archive names a `HOME_DIR` that maps to a different worker folder, restore prints a warning
+> naming it and the folder used.
 
 ---
 
@@ -686,7 +723,7 @@ If you see MSR errors, see Troubleshooting below.
 | `doctor`: "MSR registers don't match the preset" | XMRig's log says the write succeeded but the read-back disagrees: something silently dropped it. When kernel lockdown is active, `doctor` names it as the cause (see the lockdown item it prints first); otherwise a hypervisor is the usual culprit — common on VMs/cloud instances, run RigForge on bare metal. `msr.allow_writes=on` (RigForge sets this) only matters when lockdown is *not* enforced. |
 | `doctor`: "couldn't read the MSRs via rdmsr" | The `msr` module isn't loaded (or `doctor` wasn't run as root). Run `sudo ./rigforge.sh doctor`; if it persists, `sudo modprobe msr` and check `/etc/modules-load.d/msr.conf` — a missing module is a modprobe/packaging problem, not Secure Boot (the in-tree signed module loads fine under it). This is advisory; XMRig's log already confirms the write. |
 | `HugePages_Total` is 0 | The kernel tuning needs a reboot to take effect (GRUB change). Reboot, then re-check `grep Huge /proc/meminfo`. |
-| HugePages still 0 after reboot | Not enough contiguous memory was reservable, or another tool changed GRUB. Re-run `sudo ./rigforge.sh`; it merges its parameters into `GRUB_CMDLINE_LINUX_DEFAULT` and keeps the others. If that line is not one plain double-quoted value (single quotes, a trailing comment, an escaped double quote, or more than one such line), RigForge leaves the file untouched and prints the parameters to add by hand: edit `/etc/default/grub`, then `sudo update-grub`. |
+| HugePages still 0 after reboot | Not enough contiguous memory was reservable, or another tool changed GRUB. Re-run `sudo ./rigforge.sh`; it merges its parameters into `GRUB_CMDLINE_LINUX_DEFAULT` and keeps the others. If that line is not one plain double-quoted value (single quotes, a trailing comment, an escaped double quote, or more than one such line), RigForge leaves the file untouched and prints the parameters to add by hand: edit `/etc/default/grub`, then `sudo update-grub`. On hosts where a later `/etc/default/grub.d/*.cfg` drop-in reassigns the variable, setup adds `/etc/default/grub.d/99-rigforge.cfg`; if a still-later drop-in overrides that too, or an administrator-owned file already has that name, setup warns that the reservation is not in effect and does not ask for a reboot. `uninstall` removes that file (only when it carries RigForge's first-line marker) and regenerates the GRUB config. |
 | Low hashrate / few threads | RandomX is L3-bound (~2 MB per thread). A CPU with little L3 runs fewer effective threads; this is expected. See [Hardware › L3 cache](hardware.md#a-note-on-l3-cache). |
 | No AVX2 | RandomX still runs but slower. AVX2 is strongly recommended; there's no fix beyond different hardware. |
 | Dashboard can't read the worker | The API is open (no token) by default, so first check the worker is reachable from the stack host on `:8080`. If you set an `ACCESS_TOKEN`, the dashboard must send the same token (`workers.api_auth: token` + `workers.api_token`, or `name` if the token is the rig name). See [Pithead Integration › Troubleshooting](pithead-integration.md#troubleshooting). |
@@ -778,10 +815,244 @@ How a change flows:
    (a rig's thermal protection) is refused with `400` — remove thermal protection locally with
    `rigforge.sh` if that's really intended (#257). The receiver validates the shape, stages the
    change, and returns `202 Accepted` with a change id. It holds no privilege and never touches the
-   miner, so a write cannot cost hashrate. Apply and upgrade share a 20-request durable queue; a full
+   miner, so a write cannot cost hashrate. Apply, upgrade and restart share a 20-request durable queue; a full
    queue returns retryable `503` without staging another file. The token is write-capable and travels
    in cleartext HTTP —
    isolate the mining LAN (#256; see [Security](../SECURITY.md#what-rigforge-exposes-and-what-it-doesnt)).
+   **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
+   within 60 seconds, every request from that address gets `429` until its oldest failure ages out
+   of the window, and each failure is logged to the journal with the source address (never the
+   token). Update-scoped routes (`GET /update/status` and `POST /update`; `POST /update-check` joins them with
+   #700) accept only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`:
+   a missing, wrong or derived read token gets `401`, an ungranted named token `403`, and a request
+   that would start an update while one is staged or running `409`. `/upgrade` keeps its current
+   any-configured-token access. At most
+   1024 source addresses are tracked; further ones share one bucket, so once it fills, ten failures
+   there return `429` to every new source for the window, valid token included. A control unit
+   rendered before this guard existed does not supply `control-guard.py`: the receiver then logs that
+   to the journal, keeps the previous token check, refuses update-scoped calls and applies no limit,
+   until `rigforge.sh apply` re-renders the unit.
+
+   **Update request limit and status (#955).** Every request that carries the update scope is
+   rate limited in the receiver's memory, in addition to the failed-authentication limit above:
+   20 requests per source address, whatever token it uses, and 40 across the whole receiver, each
+   counted over a sliding 60 seconds. The receiver-wide cap stops a spread of source addresses
+   from getting around the per-source one. Named tokens together may use at most 30 of those 40,
+   so the master `ACCESS_TOKEN` always has at least 10 requests a minute left from an address
+   that is not itself over its limit. A request over a limit gets `429` with the seconds to wait
+   in its `error` text. A request is counted once its token is valid, holds the update scope and,
+   for a route that starts an update, finds no update in flight. It is counted before the route
+   does its work, so a poll answered `200`, `503` or `500` all count, and a client that polls
+   before the first record exists can still reach `429`. Requests answered `401`, `403`, `409` or
+   `429` are not counted: a missing or wrong token is the failed-authentication limit's business.
+   After that limit, the checks run in this order: `401`, `403`, `409`, `429`. Status polls have
+   no `409`. The counters are not persisted: they start empty whenever the receiver starts,
+   including after a reboot, and hold at most 110 timestamps.
+
+   A grant names a token, but the receiver sees only the bearer value. When `ACCESS_TOKEN` and
+   `ACCESS_TOKENS` entries, or two entries, share a value, that value holds no update and no
+   restart grant, the master's included, and the receiver logs the entry names (never the value)
+   to the journal at start. Give every consumer its own token. A grant list that is not a JSON
+   array of names (one non-string element is enough) grants no named token; `setup` and `apply` refuse such a list, while every
+   other command, including the miner's `msr-apply` start step, only warns so a deployed rig keeps
+   mining.
+
+   `GET :8082/update/status` answers from two records the rig wrote to the receiver's state
+   directory: the last update check (`update-check-status.json`) and the last update request
+   (`update-status.json`, written by the update oneshot below). Because the records are files, they
+   are served after a reboot or a receiver restart. It answers `503` with
+   `{"status": "no update check recorded yet"}` until one exists, and `500` if a record cannot
+   be opened, is not a regular file, is larger than 64 KiB, is not strict JSON (`NaN` or an
+   out-of-range number included), or is not a JSON object. The answer is rebuilt field by field,
+   never forwarded: `status` (`started`, `applied`, `failed`, `rejected`, `throttled` or
+   `rolled_back`), `change_id`, `applied_at`, a derived `age_seconds` and a `reason` come from the
+   newer of the two records, and the `update_check` object (`kind`, `listing_seen_at`, `os` and
+   `rigforge` each with `running`, `available` and `newer`, and a `note`) and the `update` object
+   (`state`: `pending`, `refused`, `updated` or `rolled_back`, with `from` and `to` as bare
+   `X.Y.Z` versions) come from the record that carries them, so a later check never erases an
+   update verdict. A value that is not in the expected shape, or a date that does not exist, is
+   `null`. `reason` and the two `note` fields are served only when they are one of the fixed
+   sentences the update-check oneshot (#700) or the update oneshot (#957) writes, with only an exit
+   code and a timeout in seconds varying; any other text is `null`. Finally, any string in the
+   answer that contains a configured token, in any letter case, is `null`, so a token never comes
+   back even when it looks like a change id or a version. A control unit rendered before the
+   update record shipped does not load `control-update-status.py`: the route then answers `503`
+   until `rigforge.sh apply` re-renders it. With no call, the rig makes no update-related request
+   and runs no timer: the receiver only reads files.
+
+   **Update intent (#956).** `POST :8082/update` stages an update intent for the root applier and
+   returns `202` with a change id; the receiver downloads and verifies nothing itself, and the
+   applier revalidates the staged intent before acting on it. The body is strict JSON carrying only
+   the optional `tag` and `coordinator_version` fields: a non-object body, any unknown field, or any
+   URL, host or path gets `400`. A `tag` must be a bare release tag of the form `vX.Y.Z`, which
+   resolves only to the fixed RigForge release host, and `coordinator_version` must be a version of
+   the form `X.Y.Z`. With `tag` absent the target defaults to latest. A target equal to or below
+   the running version (taken from `RIGFORGE_VERSION`, rendered into the control unit from
+   `VERSION` at `apply` time) or above `coordinator_version`, compared semantically, gets `400`
+   with a reason. On a DIY rig — no appliance Tor posture and no `tor_socks5` in `config.json` —
+   the route is refused with `403` and a reason naming the git `/upgrade` path as the DIY route.
+   Single flight is receiver-side and applier-side together: a second `POST /update` while an
+   `update-*.json` intent is staged or an update is running gets `409`, and the applier's control
+   lock claims the staged intent so the two cannot disagree. An accepted intent is staged as
+   `update-*.json` in the spool, counted in the same 20-request queue cap as the other verbs.
+
+   **Update applier (#957).** The root oneshot `rigforge-control-update.service` (fired by
+   `rigforge-control-update.path` on a spool file named `update-` plus a 16-character change id,
+   which an `update-check-*.json` intent never matches, or on the boot marker below; installed
+   whenever `control` is enabled, no further opt-in) takes the staged intent under the privileged
+   control lock and freezes it into the root-only processing directory before acting on it, as the
+   other consumers do. It then revalidates the intent itself rather than trusting the receiver: the
+   object may carry only `tag` and `coordinator_version`, a `tag` must be `vX.Y.Z` and a
+   `coordinator_version` `X.Y.Z`, and an intent that waited more than 600 seconds is refused as
+   expired. Only after that does it decide by rig kind:
+
+   - **An appliance rig** hands off to the image updater, `pithead rig-update install` run from
+     `/data/pithead`, with `--tag` from `tag` and `--max-version` from `coordinator_version`. The
+     applier downloads and verifies nothing itself: the updater fetches the bundle over its own
+     on-demand Tor client, checks the RAUC signature, refuses a target that is equal, older or above
+     the ceiling, writes the spare slot and reboots. The handoff is bounded to 9000 seconds, and the
+     applier releases the privileged control lock before it starts, so an apply or a restart is
+     never queued behind a download. As root it refuses to run an updater directory, script or
+     record that is not root-owned or that others can write.
+   - **A DIY rig** refuses the intent with a reason that names the git `/upgrade` path, which stays
+     the DIY route and is unchanged. The same refusal applies to an appliance image that carries no
+     `pithead` updater.
+
+   The record is `update-status.json` in the receiver's state directory, and the same record is kept
+   per change id under `changes/` so `GET /status?change_id=` answers for the id `POST /update`
+   returned. It is written `started` before the handoff. The updater's verdict is read from its own
+   `rig-update.json` (`pending`, `refused`, `updated` or `rolled_back`) and only when it was
+   written after the handoff began, so an earlier run's record is never taken as this one's; the
+   applier copies the state and the two versions and none of the updater's free text, so no path,
+   host name or token it prints reaches the record (its output goes to the journal,
+   `journalctl -u rigforge-control-update`). The outcomes:
+
+   | The updater | The record |
+   |---|---|
+   | wrote `pending` (it is rebooting the rig), whether it then exits 0, exits non-zero or is cut off by the bound | `started` with `update.state` `pending`; non-terminal until the boot (the reason says to reboot the rig when the reboot was not confirmed) |
+   | exits non-zero and wrote `refused` | `rejected`, `update.state` `refused`, nothing changed |
+   | exits non-zero without a new verdict, or exits 0 without `pending`, or outlives its bound before writing `pending` | `failed` with a fixed reason |
+   | the run dies before an outcome | `failed` naming the lost run, or, if the updater had already written `pending`, the `started` record above |
+
+   **Settling after the reboot.** While a `started` record is open the applier keeps a marker,
+   `update-settle`, in the state directory holding the boot id of the boot that wrote it, and the
+   path unit also watches that marker. An appliance renders its units under `/run`, and Pithead
+   re-runs RigForge's setup on every boot, which starts the path unit again; the marker is what
+   makes that start fire the oneshot, and the oneshot runs after `pithead-boot.service`, so the
+   updater has normally settled its own record by then. The oneshot settles a `started` record that
+   holds a `pending` verdict from the updater's record for the same target: `updated` becomes
+   `applied` and `rolled_back` becomes `rolled_back` (the updated slot never came up and the
+   bootloader fell back), each with `update.from` and `update.to`. After a boot it polls for two
+   minutes at most; in the same boot it is waiting for the reboot itself and polls for thirty, with
+   the privileged control lock released while it waits and taken again before it claims the next
+   intent. When the wait ends with the updater's record still pending, the update record becomes
+   `failed` ("had not settled the update when the wait ended") and the marker is removed, so a
+   later request is not held behind it; the updater's own record, and the rig's reported OS
+   version, still say what happened. A record that no longer matches the pending update, or a
+   `started` record with no handoff behind it (a run killed hard, which is settled from the
+   updater's record when that was written after the run began and otherwise failed), also ends
+   terminal. While a `started` update record is under three hours old, a second `POST /update`
+   gets `409`. A rollback to a release that has no update verb makes the oneshot disable its
+   watcher and remove both update units instead of running, as for restart.
+
+   **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
+   local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the
+   request's cooldown and its `pending` record, then stages a `restart-*.json` request and returns
+   `202` with a `change_id`. If it cannot write either record it stages nothing and returns `500`.
+   A request refused with `500` or `503` after the cooldown was recorded still starts the 60-second
+   window.
+   The root oneshot `rigforge-control-restart.service` (fired by `rigforge-control-restart.path`,
+   installed whenever `control` is enabled, no further opt-in) runs it and waits for a live hashrate.
+   Only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_RESTART` may call
+   `POST /restart`: an ungranted named token gets `403`, a wrong, missing or derived read token `401`.
+   The grant covers only that call. Any token that may call `/apply` can still restart an active
+   miner indirectly, because a full-path change such as `DONATION` restarts it as part of the apply.
+   A restart is **refused, not queued**, while another request is in flight, each with its own `409`
+   reason, taken from the operation that blocks it: `a restart is already in flight`, `an upgrade is
+   in flight` and `an apply is in flight`. A request counts as in flight while it is staged in the
+   spool, and from the moment a root oneshot claims it until that oneshot exits, through an
+   `active-<verb>` marker the oneshot keeps in the receiver's state directory. A marker older than
+   ten minutes, left by a oneshot that was killed, no longer counts, and neither does a `started`
+   restart record older than ten minutes. An upgrade whose last status is `started` still counts.
+   The `pending` records of applies that were superseded or have finished never block a restart.
+   Restarts are limited to one per 60 seconds, twice: the receiver answers a request inside that
+   window with `429` and `retry_after` seconds, and the root oneshot keeps its own root-owned stamp
+   and records `throttled` for a restart that reaches it inside 60 seconds of the last one it ran,
+   whatever the receiver admitted. A replayed request cannot keep the miner restarting. A request
+   that races an apply or upgrade past those checks is refused by the oneshot when the privileged
+   control lock is held, and polls as `rejected` with that reason by `change_id`; the refusal never
+   overwrites the shared `GET /status` record of the run that holds the lock. A config that no
+   longer parses, or a lock that cannot be opened, also ends the request with a `failed` record
+   under its `change_id`. The bearer carries no nonce, so a captured request replayed after that
+   60-second window restarts the miner again; keep the control port on the isolated mining LAN.
+   The oneshot refuses with `rejected`, and never starts the miner, while the watchdog holds it
+   stopped above `max_temp_c` (its thermal-hold marker is present) or the temperature already reads
+   above `max_temp_c`. If the watchdog takes a thermal hold while the restart runs, the oneshot
+   stops the miner again and records `failed`; the watchdog starts it once the rig cools, as after
+   any thermal stop. A request the oneshot reaches more than ten minutes after the receiver accepted
+   it is refused as `rejected` (expired) and never restarts the miner. Poll `GET :8082/status?change_id=<id>` like any
+   change: `pending` until the oneshot picks it up, `applied` once the miner reports a live
+   hashrate, `failed` if it restarted but never went live, all with empty `changed_keys` and
+   `verb: "restart"`. `/apply` and `/upgrade` are unchanged and still accept every configured
+   token. A control unit rendered before #699 does not load `control-guard.py` and answers
+   `/restart` with `403`. A checkout updated by hand (`git pull`) without `rigforge.sh apply` or
+   `upgrade` serves the route but has no restart path unit yet: the staged request then waits in
+   the spool and later requests get `409 a restart is already in flight` until `rigforge.sh apply`
+   installs the units, which then run it, or refuse it as expired once it is over ten minutes old.
+   The restart units outlive a rollback or a downgrade to a release without the restart verb,
+   because that release does not know them. The restart oneshot checks the checkout it runs from:
+   when that release does not ship the restart unit, the oneshot disables
+   `rigforge-control-restart.path`, removes both restart units and reloads systemd instead of
+   running anything. That happens the next time the path unit fires, so with nothing staged the
+   inert units stay installed; remove them by hand if you stay on the older release:
+   `sudo systemctl disable --now rigforge-control-restart.path`, delete
+   `rigforge-control-restart.path` and `rigforge-control-restart.service` from the systemd unit
+   directory, then `sudo systemctl daemon-reload`. A restart still staged stays in the spool,
+   unread, and polls as `pending` with a growing `age_seconds` until a later upgrade reinstalls
+   the units and the oneshot refuses it as expired. The age is taken from the staged request file,
+   which the oneshot copies with its timestamp into its own root-only directory before reading it.
+
+   **Release (#681).** `POST :8082/release` (no body needed) revokes the rig's control credential, for
+   a rig that was removed from its coordinator, sold, reused, or whose token leaked. Only
+   `ACCESS_TOKEN` may call it: a named `ACCESS_TOKENS` entry gets `403` even when granted another
+   scope, and a wrong, missing or derived read token gets `401`. The receiver stages a
+   `release-*.json` request and returns `202` with a `change_id`. A second `/release` while one is
+   staged or running gets `409 a release is in flight`. The same root oneshot that applies
+   changes (`rigforge-control-apply.service`, whose path unit now also watches `release-*.json`)
+   then:
+   - mints a new random 64-hex `ACCESS_TOKEN` and writes it, mode `0600`, to
+     `<state dir>/released-token` (the checkout, or `RIGFORGE_STATE`; owned by the operator user) before
+     touching `config.json`;
+   - snapshots the old config to `config-backups/`, then rewrites `config.json` with the new
+     `ACCESS_TOKEN`, an empty `api_allow_from` and `control` and `control_upgrade` set to `"disabled"`.
+     The pinned coordinator address and the trust to control the rig are cleared together, so the
+     rig stays uncontrolled until someone re-pairs it locally;
+   - stops the control receiver first, so nothing new can be staged with the old token, then drops
+     every `/apply`, `/upgrade`, `/restart` or `/release` request already staged, and runs the normal `apply`,
+     which restarts the sister API and the miner with the new token and removes the control units.
+     A receiver that cannot be stopped ends the run `failed` without applying: stop
+     `rigforge-control.service` by hand, then run `rigforge.sh apply`; requests staged with the old token are dropped either way.
+   On an appliance (stick) rig, the setup page and console belong to the appliance image, not to
+   RigForge. Showing the token there, and adopting it into the stick's own rig configuration so a
+   reboot does not restore the old token, is tracked in p2pool-starter-stack/pithead#4854.
+   After that the old token and every read bearer derived from it get `401` on `:8081`; `:8082` is closed
+   until the rig is re-paired, and refuses the old token with `401` once control is enabled again,
+   and xmrig's own `:8080` refuses the old token (`401` or `403`, depending on the xmrig version); the miner keeps mining against its configured pool. Named `ACCESS_TOKENS`
+   entries are not touched and keep working on the read API, so remove a leaked named token by editing
+   `config.json` and running `rigforge.sh apply`. The outcome is recorded as `verb: "release"` in the
+   state directory's `status.json`, but the receiver is stopped, so the caller cannot poll it: read
+   the rig instead. A failed apply leaves `config.json` re-keyed (revocation wins) with the record
+   `failed`, and xmrig's own `:8080` may keep the old token until you run `sudo ./rigforge.sh apply` on the rig.
+   **A rig that was offline when it was removed** never saw the call and keeps its old token until it
+   is re-keyed. Re-key it from the rig itself: set a new `ACCESS_TOKEN` in `config.json` (for example
+   `openssl rand -hex 32`), clear `api_allow_from` or point it at the new coordinator, and run
+   `sudo ./rigforge.sh apply`. A headless rig that was released reads its new token from
+   `released-token` over SSH or on the console; give that token to the next coordinator, then set
+   `control`, `api_allow_from` and the rest again and run `apply`. Until p2pool-starter-stack/pithead#4854
+   lands, an appliance image that regenerates `config.json` from its own state keeps the re-keyed
+   token only until that state is rewritten; re-key it through the image's own configuration. The
+   snapshot of the old config, including the old token, stays in `config-backups/` until 20 newer
+   snapshots replace it (the backups are kept by count, not age) or you delete it.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead
@@ -818,7 +1089,7 @@ How a change flows:
    fast path's whole effect *is* that re-render, so recording the change as applied would leave the
    rig on a cadence the operator never chose, with nothing to detect it. The recorded `reason` names
    the watchdog rather than the hashrate, which in that case never dropped.
-4. `GET :8082/status` returns the last change's outcome (`applied` / `rejected` / `rolled_back` / `failed`, with
+4. `GET :8082/status` returns the last change's outcome (`applied` / `rejected` / `rolled_back` / `failed` / `superseded`, with
    `source: "control"`, the changed keys, the backup path, and a `warnings[]` for any change that
    touched thermal protection). Every response also carries a derived `age_seconds` next to its own
    `applied_at`/`accepted_at` stamp, computed fresh on each request (never stored), so a record read
@@ -827,8 +1098,8 @@ How a change flows:
    :8082/status?change_id=<16hex>` returns a **specific** change's outcome (or `404`) so a concurrent
    change can't steal your confirmation (#255) — while a change is still in flight (steps 2/3 above)
    it reads `pending` instead (#344); a change superseded by a newer one before the oneshot ever
-   reaches it is left `pending` forever rather than guessed into a fake outcome, its growing
-   `age_seconds` the signal something didn't finish. A claimed run that dies mid-apply — `error()`'s
+   reaches it is recorded as terminal `superseded`, with a `reason` naming the change that
+   replaced it, and its `pending` marker is cleared (#817). A claimed run that dies mid-apply — `error()`'s
    bare `exit 1` reachable throughout `apply()`, or a `TimeoutStartSec` kill — instead records a
    terminal `failed` naming the loss: an EXIT floor arms the moment the change is claimed, since the
    spool entry is already consumed and nothing else will re-drive it (#509). The new effective config
@@ -839,7 +1110,8 @@ How a change flows:
 **Recovery.** Every applied change leaves a timestamped snapshot in `config-backups/` (owner-readable,
 the newest `KEEP_CONFIG_BACKUPS`, default 20, are kept). The retention sweep runs on every outcome
 that got as far as snapshotting, not on the applied ones alone (#438) — a rig stuck on a failing
-disk keeps a capped, operator-owned backup directory rather than an unbounded root-owned one. To
+disk keeps a capped backup directory rather than an unbounded one. The snapshots are handed to the
+operator; on a root-owned tree the directory itself stays root-owned (see the root guard above). To
 inspect or roll back by hand:
 
 ```bash
