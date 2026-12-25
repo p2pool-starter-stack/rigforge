@@ -1163,7 +1163,8 @@ The design and the decisions behind it are recorded in
 
 A RigForge-only appliance (a rig set up from the appliance image) takes an OS update from an API
 call to its control port, with no Pithead dashboard involved. It needs RigForge 1.20.0 or later on
-the rig. A DIY install refuses this call: update it on the rig with
+the rig. A DIY install refuses this call, with `403`, or with `202` and then a `rejected` status when
+`tor_socks5` is set: update it on the rig with
 [`upgrade`](#upgrading-xmrig-check-out-the-new-release-and-redeploy).
 
 Before you start:
