@@ -267,7 +267,7 @@ make	tests/test-doctor-json.sh	Makefile	test-suite	-	51
 make	tests/test-contract-credentials.sh	Makefile	test-suite	-	1
 make	tests/test-access-token-readiness.sh	Makefile	test-suite	-	9
 make	tests/test-docs-clone-pin.sh	Makefile	test-suite	-	11
-make	tests/test-measure-refresh-baseline.sh	Makefile	test-suite	-	9
+make	tests/test-measure-refresh-baseline.sh	Makefile	test-suite	-	11
 make	tests/test-staged-rebuild.sh	Makefile	test-suite	-	1
 make	tests/test-package-upgrade.sh	Makefile	test-suite	-	-
 make	tests/test-dependabot-coverage.sh	Makefile	test-suite	-	1

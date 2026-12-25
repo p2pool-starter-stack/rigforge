@@ -25,7 +25,7 @@ eq "spread of one value is zero" "$(_measure_spread 3.5)" "0.000"
 
 eq "doctor may report findings" "$(_measure_rc_ok "doctor --json" 1 && echo ok)" "ok"
 eq "a failing status run is rejected" "$(_measure_rc_ok status 1 || echo rejected)" "rejected"
-eq "a crashed doctor run is rejected" "$(_measure_rc_ok "doctor --json" 2 || echo rejected)" "rejected"
+eq "a doctor run without a report is rejected" "$(_measure_rc_ok "doctor --json" no-report || echo rejected)" "rejected"
 
 if [ "$(uname -s)" != Linux ]; then
     if bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 >/dev/null 2>&1; then
@@ -75,6 +75,10 @@ elif [ "$(uname -s)" = Linux ]; then
     bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 --warmup 0 --script "$BD/broken.sh" --label broken >"$BD/out" 2>&1
     eq "a crashing verb fails the measurement" "$?" "1"
     grep -q $'^commit\tbroken\t' "$BD/out" && ok "stdout carries the measured commit" || bad "stdout carries the measured commit" "no commit line"
+    printf 'case "$1" in doctor) exit 1 ;; esac\n' >"$BD/nodoctor.sh"
+    bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 --warmup 0 --script "$BD/nodoctor.sh" --label nodoctor >"$BD/out" 2>&1
+    eq "a doctor run that dies without a report fails the measurement" "$?" "1"
+    grep -q 'nodoctor doctor --json exited no-report' "$BD/out" && ok "the failed doctor run is named" || bad "the failed doctor run is named" "no message"
     bash "$ROOT/tests/measure-refresh-baseline.sh" --bogus >/dev/null 2>&1
     eq "unknown option is refused" "$?" "2"
     rm -rf "$BD"

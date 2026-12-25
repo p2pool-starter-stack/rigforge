@@ -67,9 +67,11 @@ _measure_spawns() {
     local -a args
     mapfile -t args < <(_measure_verb_args "$script" "$verb")
     : >"$fixture/spawns.log"
-    _measure_env "$fixture" "$fixture/bin:$fixture/realbin:$PATH" bash "${args[@]}" </dev/null >/dev/null 2>&1
+    local rc=0
+    _measure_env "$fixture" "$fixture/bin:$fixture/realbin:$PATH" bash "${args[@]}" </dev/null >"$fixture/count.out" 2>/dev/null || rc=$?
     wc -l <"$fixture/spawns.log" | tr -d ' '
     grep -c '^jq$' "$fixture/spawns.log" || true
+    printf '%s\n' "$rc"
 }
 
 _measure_one() {
@@ -109,6 +111,11 @@ PYEOF
     counts="$(_measure_spawns "$script" "$verb" "$fixture")"
     spawns="$(printf '%s\n' "$counts" | sed -n 1p)"
     jq_count="$(printf '%s\n' "$counts" | sed -n 2p)"
+    if [ "${result%%$'\t'*}" != "$(printf '%s\n' "$counts" | sed -n 3p)" ]; then
+        result="rc-mismatch$(printf '\t%s' "${result#*$'\t'}")"
+    elif [ "$verb" = "doctor --json" ] && ! jq -es 'length == 1' "$fixture/count.out" >/dev/null 2>&1; then
+        result="no-report$(printf '\t%s' "${result#*$'\t'}")"
+    fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$verb" "$result" "$spawns" "$jq_count" "$cache"
 }
 
