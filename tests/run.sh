@@ -9398,7 +9398,7 @@ CONTRACT_DIR="$ROOT/tests/contract/v1"
 # excluded — that's the synchronous POST /apply|/upgrade accept ack, a different value than anything
 # a later GET /status call returns, so it does not belong in this vocabulary). A new status word from
 # EITHER side can't land without this noticing, fixture update or not.
-live_statuses_bash="$(grep -ohE '_control_status "\$(status|3)" [a-z_]+' "$SCRIPT" "$ROOT/util/control-guards.sh" | awk '{print $3}')"
+live_statuses_bash="$(grep -ohE '_control_status "\$(status|3)" [a-z_]+' "$SCRIPT" "$ROOT/util/control-guards.sh" "$ROOT/util/control-update-check.sh" | awk '{print $3}')"
 live_statuses_py="$(grep -v '_send(202' "$ROOT/util/control-server.py" | grep -oE '"status": "[a-z_]+"' | sed -E 's/.*"([a-z_]+)"$/\1/')"
 live_statuses="$(printf '%s\n%s\n' "$live_statuses_bash" "$live_statuses_py" | sort -u | jq -R . | jq -cs .)"
 fixture_statuses="$(jq -c '.statuses' "$CONTRACT_DIR/control-status.json")"
