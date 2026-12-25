@@ -60,27 +60,27 @@ brackets.
 
 | Verb | Arm | Wall s | CPU s | Peak RSS KiB | Counted programs | of which `jq` |
 |---|---|---|---|---|---|---|
-| `api-refresh` | pre-818 | 0.526 (0.015) | 0.583 (0.022) | 7628 | 256 | 120 |
-| `api-refresh` | post-818 | 0.204 (0.009) | 0.237 (0.016) | 7688 | 87 | 52 |
-| `api-refresh` | develop | 0.215 (0.009) | 0.247 (0.010) | 8080 | 87 | 52 |
-| `status` | pre-818 | 0.394 (0.023) | 0.423 (0.019) | 6836 | 183 | 80 |
-| `status` | post-818 | 0.125 (0.008) | 0.136 (0.007) | 6824 | 41 | 32 |
-| `status` | develop | 0.129 (0.004) | 0.144 (0.006) | 7220 | 41 | 32 |
-| `apply --dry-run` | pre-818 | 0.422 (0.031) | 0.454 (0.033) | 7584 | 196 | 84 |
-| `apply --dry-run` | post-818 | 0.147 (0.008) | 0.164 (0.007) | 7680 | 54 | 36 |
-| `apply --dry-run` | develop | 0.152 (0.008) | 0.170 (0.004) | 8048 | 54 | 36 |
-| `doctor --json` | pre-818 | 0.171 (0.014) | 0.177 (0.009) | 6704 | 75 | 37 |
-| `doctor --json` | post-818 | 0.153 (0.015) | 0.162 (0.008) | 6824 | 60 | 37 |
-| `doctor --json` | develop | 0.161 (0.009) | 0.171 (0.005) | 7144 | 60 | 37 |
-| `version` | pre-818 | 0.044 (0.004) | 0.046 (0.005) | 6688 | 18 | 0 |
-| `version` | post-818 | 0.026 (0.005) | 0.027 (0.005) | 6820 | 3 | 0 |
-| `version` | develop | 0.031 (0.007) | 0.032 (0.006) | 7208 | 3 | 0 |
+| `api-refresh` | pre-818 | 0.525 (0.021) | 0.593 (0.024) | 7684 | 256 | 120 |
+| `api-refresh` | post-818 | 0.207 (0.007) | 0.240 (0.010) | 7656 | 87 | 52 |
+| `api-refresh` | develop | 0.210 (0.011) | 0.245 (0.010) | 8088 | 87 | 52 |
+| `status` | pre-818 | 0.390 (0.016) | 0.431 (0.018) | 6824 | 183 | 80 |
+| `status` | post-818 | 0.124 (0.006) | 0.137 (0.008) | 6836 | 41 | 32 |
+| `status` | develop | 0.128 (0.008) | 0.142 (0.007) | 7196 | 41 | 32 |
+| `apply --dry-run` | pre-818 | 0.415 (0.027) | 0.458 (0.031) | 7604 | 196 | 84 |
+| `apply --dry-run` | post-818 | 0.146 (0.009) | 0.163 (0.010) | 7684 | 54 | 36 |
+| `apply --dry-run` | develop | 0.149 (0.005) | 0.167 (0.006) | 8060 | 54 | 36 |
+| `doctor --json` | pre-818 | 0.169 (0.013) | 0.179 (0.012) | 6852 | 75 | 37 |
+| `doctor --json` | post-818 | 0.155 (0.012) | 0.164 (0.013) | 6836 | 60 | 37 |
+| `doctor --json` | develop | 0.161 (0.010) | 0.168 (0.011) | 7100 | 60 | 37 |
+| `version` | pre-818 | 0.043 (0.003) | 0.045 (0.004) | 6692 | 18 | 0 |
+| `version` | post-818 | 0.027 (0.006) | 0.027 (0.004) | 6824 | 3 | 0 |
+| `version` | develop | 0.030 (0.001) | 0.031 (0.001) | 7220 | 3 | 0 |
 
 The cheap shell fix cuts a refresh tick from 256 to 87 counted programs and
-from 0.58 to 0.24 CPU-seconds (about 2.5 times), `status` by about 3 times
+from 0.59 to 0.24 CPU-seconds (about 2.5 times), `status` by about 3 times
 and `apply --dry-run` by about 2.8 times. `doctor --json` moves only about
 8% because its spawns were mostly not the ones #818 removed. `develop` is
-slightly above the post-#818 arm on every verb (up to 10 ms of CPU and
+slightly above the post-#818 arm on every verb (up to 5 ms of CPU and
 0.4 MiB of peak RSS), far less than #818 removed. Peak RSS is 6.5 to 8 MiB for
 every arm and verb: the largest process a verb starts is the Bash
 interpreter, so memory is not where a port would save anything on the shell
@@ -151,10 +151,10 @@ comparable to the fixture numbers. The pre-#818 arm was not run on the rig.
 ## Interpreter startup versus spawns
 
 `version` loads and parses the script and starts almost nothing, so it is the
-start-up floor. On the post-#818 arm a tick costs 0.237 CPU-seconds against
+start-up floor. On the post-#818 arm a tick costs 0.240 CPU-seconds against
 0.027 for `version`: about 11% is interpreter start-up and parse, and about
 89% is the work after it, which is 87 counted programs (52 of them `jq`) plus
-the shell's own string work. Before #818 the floor was 0.046 of 0.583, about
+the shell's own string work. Before #818 the floor was 0.045 of 0.593, about
 8%. The script times whole verbs, not individual spawns, so it cannot split
 that 89% between `jq`, the other programs and in-shell work; the `jq` count
 is the only per-program figure it reports.
@@ -162,7 +162,7 @@ is the only per-program figure it reports.
 ## Daily cost
 
 At one tick per 15 seconds there are 5,760 ticks a day. On the fixture the
-post-#818 arm costs 0.237 CPU-seconds per tick, about 23 CPU-minutes a day,
-against about 56 for the pre-#818 arm. A mining rig's real cost includes
+post-#818 arm costs 0.240 CPU-seconds per tick, about 23 CPU-minutes a day,
+against about 57 for the pre-#818 arm. A mining rig's real cost includes
 contention with the miner, which none of these runs measured. No
 hashrate impact is claimed by this report.
