@@ -13,6 +13,7 @@ script did not exist.
 One fixture, the same inputs in every arm: two pools, 20 control outcome
 files, a stubbed XMRig API and executable, and `systemctl`, `journalctl`,
 `dmidecode`, `ip` and `lscpu` stubbed to fail, to keep host state out. The harness sets
+`RIGFORGE_IMPL=bash`, so every number is the Bash implementation, and
 `RIGFORGE_TEST_OVERRIDES=1`, without which `rigforge.sh` drops the path
 overrides, and points every host path they cover (sysfs, `/proc`, DMI,
 systemd, fstab, limits, GRUB and module files) at the fixture. Each raw file

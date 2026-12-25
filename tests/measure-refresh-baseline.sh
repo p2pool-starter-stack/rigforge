@@ -42,7 +42,7 @@ _measure_env() {
     local fixture="$1" path="$2"
     shift 2
     PATH="$path" \
-        RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_APPLIANCE=0 SERVICE_NAME=xmrig API_CMD="" RIGFORGE_STATE="" RIGFORGE_LIB="" \
+        RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_IMPL=bash RIGFORGE_APPLIANCE=0 SERVICE_NAME=xmrig API_CMD="" RIGFORGE_STATE="" RIGFORGE_LIB="" \
         SYSTEMD_DIR="$fixture/no-hw/systemd" FSTAB="$fixture/no-hw/fstab" LIMITS_CONF="$fixture/no-hw/limits.conf" \
         GRUB_DEFAULT="$fixture/no-hw/grub" GRUB_DROPIN_DIR="$fixture/no-hw/grub.d" GRUB_CFG="$fixture/no-hw/grub.cfg" \
         LOGROTATE_DIR="$fixture/no-hw/logrotate.d" MODULES_LOAD_DIR="$fixture/no-hw/modules-load.d" \

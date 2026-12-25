@@ -89,7 +89,7 @@ elif [ "$(uname -s)" = Linux ]; then
     eq "a running miner is recorded" "$(PATH="$BD/bin:$PATH" _measure_miner)" "running"
     printf '#!/bin/sh\nexit 1\n' >"$BD/bin/pgrep"
     eq "an idle host is recorded" "$(PATH="$BD/bin:$PATH" _measure_miner)" "not-running"
-    env -u RIGFORGE_TEST_OVERRIDES bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 --warmup 0 >"$BD/out" 2>&1
+    env -u RIGFORGE_TEST_OVERRIDES RIGFORGE_IMPL=rust RIGFORGE_BIN="$BD/absent" bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 --warmup 0 >"$BD/out" 2>&1
     eq "the default script runs under its default label" "$?" "0"
     grep -q $'^miner\t' "$BD/out" && ok "stdout carries the miner state" || bad "stdout carries the miner state" "no miner line"
     FX="$(_measure_setup_fixture "$BD/fixture")"
