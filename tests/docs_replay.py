@@ -15,8 +15,6 @@ from xml.etree import ElementTree
 PROBE_TAG = "v99.99.99"
 ALLOWED_SECOND_SOURCE = "169.254.241.3"
 FAILURE_PREFIX = "e2e-docs-guest: "
-NETWORK_WAIT = ("timeout 180 bash -c 'until timeout 5 bash -c \": >/dev/tcp/github.com/443\" 2>/dev/null; "
-                "do sleep 2; done'\n")
 
 
 class ReplayError(Exception):
@@ -250,8 +248,8 @@ def replay(root, guest, config):
     guest.reboot(commands["reboot"])
     guest.run(f"{check} removed {args}\n")
     print("PASS: uninstall remained complete after reboot", flush=True)
-    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {prepared} | base64 -d >config.json\n", step="appliance config", merge=True)
-    guest.run(NETWORK_WAIT, timeout=200, step="network wait", merge=True)
+    direct = base64.b64encode(json.dumps({**json.loads(config), "tor_socks5": None}).encode()).decode()
+    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {direct} | base64 -d >config.json\n", step="appliance config", merge=True)
     guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh\n", timeout=3600,
               step="appliance setup", merge=True)
     guest.run(f"{check} appliance {args}\n", timeout=300)

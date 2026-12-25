@@ -235,7 +235,7 @@ listeners, pool sockets, the nft table, 2 MiB HugePages and GRUB restoration. A
 fresh `RIGFORGE_APPLIANCE=1` setup on the same stock guest must prove appliance
 mode: runtime-only units only, GRUB, fstab, limits, modules and the kernel command
 line byte-identical to the fresh baseline, hugetlbfs mounted at runtime and mining
-at donation zero. The appliance setup is the first step after the uninstall reboot that needs the network, and the guest agent answers before the network is up, so the driver first waits (at most 180 s) for a TCP connection to the XMRig clone host. A stopped or unreachable guest after reboot is a platform failure
+at donation zero. An appliance rig fetches through a local Tor SOCKS proxy by default and the stock guest runs none, so the appliance leg's config sets `tor_socks5` to `null`, the documented direct opt-out (the default itself is covered by `test-fetch-proxy.sh`). A stopped or unreachable guest after reboot is a platform failure
 (exit 2), never an autostart failure. Other failed assertions exit 1. The
 controller emits only fixed progress messages; raw guest output stays out of public
 evidence. A failed guest step adds only the last seven lines starting `e2e-docs-guest:`
