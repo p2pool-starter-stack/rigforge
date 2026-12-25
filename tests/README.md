@@ -187,7 +187,7 @@ local system libvirt instance. The job requires these environment variables:
 
 | Variable | Required value |
 |---|---|
-| `E2E_DOCS_DISPOSABLE` | `1`, acknowledging that setup, uninstall, the appliance re-setup and two reboots will mutate the guest. |
+| `E2E_DOCS_DISPOSABLE` | `1`, acknowledging that setup, uninstall, the appliance re-setup and three reboots will mutate the guest. |
 | `E2E_DOCS_VM_UUID` | UUID of a running, transient, disposable Ubuntu cloud VM with AVX2 exposed. Persistent domains are refused. |
 | `E2E_DOCS_CONFIG` | Path to the prepared configuration for this run, kept outside the checkout. |
 
@@ -224,18 +224,25 @@ in a temporary netns the API must be refused while the nft drop counter rises, a
 after `api_allow_from` is replaced with that source (the product grammar is one
 address or CIDR) and applied, only it and loopback may reach the API — the source
 gets HTTP 200 while loopback keeps working through the always-present `iifname lo`
-rule; the allowlist is then restored. The control
-path applies one change and reverts another, with the generated config and the
-running miner following both. The remote-upgrade chain runs a noop leg and a
-forged-tag leg that must roll back leaving the checkout, VERSION and throttle stamp
-intact, and the forward leg upgrades to the candidate commit and re-proves mining.
-A backup, a deliberate config edit and a restore must return the pre-backup config
-digest. After uninstall and a second new boot ID it checks units, processes,
-listeners, pool sockets, the nft table, 2 MiB HugePages and GRUB restoration. A
-fresh `RIGFORGE_APPLIANCE=1` setup on the same stock guest must prove appliance
-mode: runtime-only units only, GRUB, fstab, limits, modules and the kernel command
-line byte-identical to the fresh baseline, hugetlbfs mounted at runtime and mining
-at donation zero. An appliance rig fetches through a local Tor SOCKS proxy by default and the stock guest runs none, so the appliance leg's config sets `tor_socks5` to `null`, the documented direct opt-out (the default itself is covered by `test-fetch-proxy.sh`). A stopped or unreachable guest after reboot is a platform failure
+rule; the allowlist is then restored. The control path applies one change, then
+posts a pool that cannot be reached and requires the change to end `rolled_back`,
+the dead pool gone from `config.json` and the miner following, and finally restores
+donation zero. The remote-upgrade chain runs a noop leg and a forged-tag leg that
+must roll back leaving the checkout, VERSION and throttle stamp intact; the forward
+leg moves the checkout to the candidate commit and runs `rigforge.sh upgrade`
+locally (the remote path only upgrades to a published release tag), then re-proves
+mining. The documented setup is then re-run on the candidate, and after a reboot the
+GRUB defaults, the generated GRUB config, the booted command line and the reserved
+2 MiB pages must carry the HugePages reservation. A backup, a deliberate config edit
+and a restore must return the pre-backup config digest. After uninstall and a third
+new boot ID it checks units, processes, listeners, pool sockets, the nft table,
+2 MiB HugePages and GRUB restoration. A `RIGFORGE_APPLIANCE=1` setup on the same
+guest must then prove appliance mode: runtime-only units with no persistent unit or
+enablement link, GRUB defaults and drop-ins, fstab, limits and modules unchanged
+from the fresh baseline, the generated GRUB config and kernel command line unchanged
+from the post-uninstall snapshot, HugePages reserved at runtime, and accepted shares
+at donation zero. Its uninstall must leave no RigForge unit files or links,
+processes, listeners or nft table. An appliance rig fetches through a local Tor SOCKS proxy by default and the stock guest runs none, so the appliance leg's config sets `tor_socks5` to `null`, the documented direct opt-out (the default itself is covered by `test-fetch-proxy.sh`). A stopped or unreachable guest after reboot is a platform failure
 (exit 2), never an autostart failure. Other failed assertions exit 1. The
 controller emits only fixed progress messages; raw guest output stays out of public
 evidence. A failed guest step adds only the last seven lines starting `e2e-docs-guest:`

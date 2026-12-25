@@ -83,17 +83,17 @@ printf '%s\n' '#!/usr/bin/env bash' \
     '-n) exit 0 ;;' \
     'esac' \
     'exit 0' >"$T586/bin/ip"
-printf '%s\n' '#!/usr/bin/env bash' 'if [ "${FAKE_MOUNT:-ok}" = ok ]; then echo "hugetlbfs on /dev/hugepages type hugetlbfs (rw)"; else echo "proc on /proc type proc"; fi' >"$T586/bin/mount"
 printf '%s\n' '#!/usr/bin/env bash' \
     'for a in "$@"; do if [ "$a" = --config ]; then cfg=$(cat); case "$cfg" in' \
-    '*/status*) printf "{\"status\":\"%s\"}" "${FAKE_CONTROL_STATUS:-applied}"; exit 0 ;;' \
+    '*/status*) printf "{\"status\":\"%s\"}" "${FAKE_CONTROL_STATUS:-$(cat "$FAKE_STATUS_FILE" 2>/dev/null || echo applied)}"; exit 0 ;;' \
+    '*/apply*) if grep -q 127.0.0.1:1 "$(printf "%s" "$cfg" | sed -n "s/^data = \"@\(.*\)\"$/\1/p")"; then echo rolled_back >"$FAKE_STATUS_FILE"; else echo applied >"$FAKE_STATUS_FILE"; grep -q "DONATION.:0" "$(printf "%s" "$cfg" | sed -n "s/^data = \"@\(.*\)\"$/\1/p")" && { echo 0 >"$FAKE_DONATE_FILE"; jq ".\"donate-level\" = 0 | .\"donate-over-proxy\" = 0" "$FAKE_GENERATED" >"$FAKE_GENERATED.tmp" && mv "$FAKE_GENERATED.tmp" "$FAKE_GENERATED"; }; fi ;;& ' \
     '*/apply*|*/upgrade*) printf "{\"status\":\"accepted\",\"change_id\":\"0123456789abcdef\"}"; exit 0 ;;' \
     'esac; exit 7; fi; done' \
     'case "$*" in' \
     '*--interface*169.254.241.2*) if [ "${FAKE_REFUSE_MODE:-drop}" = pass ]; then printf 200; exit 0; fi; if [ "${FAKE_REFUSE_MODE:-drop}" = drop ]; then n=0; [ -s "$FAKE_DROP_FILE" ] && n=$(cat "$FAKE_DROP_FILE"); n=$((n + 1)); printf "%s" "$n" >"$FAKE_DROP_FILE"; fi; exit 7 ;;' \
     '*--interface*169.254.241.3*) printf "%s" "${FAKE_ACCEPT_CODE:-200}"; exit 0 ;;' \
     '*-X?PUT*) [ "${FAKE_CURL_MODE:-}" = transport ] && exit 7; [ "${FAKE_CURL_MODE:-}" = write200 ] && { printf 200; exit 0; }; case "$*" in *Bearer*) printf 403 ;; *) [ "${FAKE_TOKEN_SET:-0}" = 1 ] && printf 401 || printf 403 ;; esac ;;' \
-    '*) [ -n "${FAKE_API_JSON:-}" ] && { printf "%s" "$FAKE_API_JSON"; exit 0; }; n=0; [ -f "$FAKE_CURL_COUNT" ] && n=$(cat "$FAKE_CURL_COUNT"); n=$((n + 1)); printf "%s" "$n" >"$FAKE_CURL_COUNT"; printf "{\"donate_level\":%s,\"hashrate\":{\"total\":[1]},\"connection\":{\"accepted\":%s,\"rejected\":0}}\n" "${FAKE_DONATE_LEVEL:-0}" "$n" ;;' \
+    '*) [ -n "${FAKE_API_JSON:-}" ] && { printf "%s" "$FAKE_API_JSON"; exit 0; }; n=0; [ -f "$FAKE_CURL_COUNT" ] && n=$(cat "$FAKE_CURL_COUNT"); n=$((n + 1)); printf "%s" "$n" >"$FAKE_CURL_COUNT"; printf "{\"donate_level\":%s,\"hashrate\":{\"total\":[1]},\"connection\":{\"accepted\":%s,\"rejected\":0}}\n" "${FAKE_DONATE_LEVEL:-$(cat "$FAKE_DONATE_FILE" 2>/dev/null || echo 0)}" "$n" ;;' \
     'esac' >"$T586/bin/curl"
 printf '%s\n' '#!/usr/bin/env bash' ':' >"$T586/bin/sleep"
 printf '%s\n' '#!/usr/bin/env bash' 'exit "${FAKE_TIMEOUT_RC:-0}"' >"$T586/bin/timeout"
@@ -110,7 +110,7 @@ guest586() {
         E2E_MODULES_FILE="$T586/modules" E2E_MSR_LOAD_FILE="$T586/msr-load" \
         E2E_SHARE_TIMEOUT=1 E2E_SHARE_INTERVAL=1 E2E_ACTIVE_TIMEOUT=1 FAKE_NFT_FILE="$T586/nft-present" \
         FAKE_POOL_ADDRESS="$POOL_ADDRESS" FAKE_RESOLVED_ADDRESS="$POOL_ADDRESS" FAKE_POOL_PORT="$POOL_PORT" FAKE_API_PORT="$API_PORT" \
-        FAKE_LOOPBACK_ADDRESS="$LOOPBACK_ADDRESS" FAKE_CURL_COUNT="$T586/curl-count" \
+        FAKE_LOOPBACK_ADDRESS="$LOOPBACK_ADDRESS" FAKE_CURL_COUNT="$T586/curl-count" FAKE_STATUS_FILE="$T586/ctl-status" FAKE_DONATE_FILE="$T586/donate" FAKE_GENERATED="$T586/clone/data/worker/xmrig/build/config.json" \
         FAKE_DROP_FILE="$T586/drop-count" FAKE_NFT_CHAIN_TEMPLATE="$T586/nft-chain.json" E2E_CONTROL_STATE_DIR="$T586/ctrlstate" \
         E2E_SYSTEMD_SYSTEM_DIR="$T586/units" E2E_SYSTEMD_RUNTIME_DIR="$T586/no-runtime-units" "$@" \
         bash "$ROOT/tests/e2e-docs-guest.sh" "${CASE_PHASE:?}" "$T586/clone" "$T586/state"
@@ -336,8 +336,18 @@ assert_contains "rejected control status is explicit" "$ctl_rej" "ended 'rejecte
 CASE_PHASE=control-apply guest586 FAKE_INSTALLED=1 FAKE_DONATE_LEVEL=1 E2E_CONTROL_TOKEN=fixturetoken
 assert_rc "guest verifier proves one applied control change" "$?" 0
 jq '."donate-level" = 0 | ."donate-over-proxy" = 0' "$GENERATED_FIXTURE" >"$T586/gen.tmp" && mv "$T586/gen.tmp" "$GENERATED_FIXTURE"
+jq '."donate-level" = 1 | ."donate-over-proxy" = 1' "$GENERATED_FIXTURE" >"$T586/gen.tmp" && mv "$T586/gen.tmp" "$GENERATED_FIXTURE"
+applied_bad="$(CASE_PHASE=control-revert guest586 FAKE_INSTALLED=1 FAKE_DONATE_LEVEL=1 FAKE_CONTROL_STATUS=applied E2E_CONTROL_TOKEN=fixturetoken 2>&1)"
+assert_contains "a dead-pool change that is applied instead of rolled back fails" "$applied_bad" "control apply ended 'applied' (expected rolled_back)"
+cp "$T586/clone/config.json" "$T586/config.saved" && cp "$GENERATED_FIXTURE" "$T586/gen.saved"
+jq '.pools[0].url = "127.0.0.1:1"' "$T586/config.saved" >"$T586/clone/config.json" && jq '.pools[0].url = "127.0.0.1:1"' "$T586/gen.saved" >"$GENERATED_FIXTURE"
+dead_left="$(CASE_PHASE=control-revert guest586 FAKE_INSTALLED=1 FAKE_DONATE_LEVEL=1 E2E_CONTROL_TOKEN=fixturetoken 2>&1)"
+assert_contains "a rollback that leaves the dead pool in config.json fails" "$dead_left" "rolled-back pool change is still in config.json"
+mv "$T586/config.saved" "$T586/clone/config.json" && mv "$T586/gen.saved" "$GENERATED_FIXTURE"
+echo 1 >"$T586/donate"
 CASE_PHASE=control-revert guest586 FAKE_INSTALLED=1 E2E_CONTROL_TOKEN=fixturetoken
-assert_rc "guest verifier proves the rolled-back control change" "$?" 0
+assert_rc "guest verifier proves a rolled-back dead-pool change, then restores donation zero" "$?" 0
+rm -f "$T586/donate" "$T586/ctl-status"
 
 CASE_PHASE=upgrade-leg guest586 FAKE_INSTALLED=1 E2E_CONTROL_TOKEN=t E2E_UPGRADE_LEG=noop FAKE_CONTROL_STATUS=failed
 assert_rc "noop leg fails on a failed status" "$?" 1
@@ -377,9 +387,18 @@ mv "$T586/archive.hold" "$T586/clone/backups/rigforge-backup-20261117-000000.tar
 frag_err="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 2>&1)"
 assert_rc "appliance verifier fails on a persistent unit fragment" "$?" 1
 assert_contains "persistent fragment is explicit" "$frag_err" "not a runtime unit"
-mount_err="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service FAKE_MOUNT=none 2>&1)"
-assert_rc "appliance verifier fails without the runtime hugetlbfs mount" "$?" 1
-assert_contains "missing hugetlbfs is explicit" "$mount_err" "hugetlbfs is not mounted"
+app() { CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service "$@"; }
+printf '0\n' >"$T586/hugepages-2m"
+nohp="$(app FAKE_PEER=present 2>&1)"
+assert_rc "appliance verifier fails without runtime HugePages" "$?" 1
+assert_contains "missing HugePages are explicit" "$nohp" "appliance mode reserved no HugePages"
+printf '1168\n' >"$T586/hugepages-2m"
+nopeer="$(app 2>&1)"
+assert_rc "appliance verifier fails when the miner has no pool peer" "$?" 1
+assert_contains "a missing appliance pool peer is explicit" "$nopeer" "no established pool peer"
+mkdir -p "$T586/units-wants/multi-user.target.wants" && ln -s /run/systemd/system/xmrig.service "$T586/units-wants/multi-user.target.wants/xmrig.service"
+wants="$(app FAKE_PEER=present E2E_SYSTEMD_SYSTEM_DIR="$T586/units-wants" 2>&1)"
+assert_contains "persistent enablement of a runtime unit is caught" "$wants" "wrote persistent units"
 planted="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service E2E_SYSTEMD_SYSTEM_DIR="$T586/units-persistent" 2>&1)"
 assert_rc "appliance verifier fails when a persistent unit exists" "$?" 1
 assert_contains "planted persistent unit is explicit" "$planted" "wrote persistent units"
@@ -400,8 +419,20 @@ snap_app="$(CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/sy
 assert_rc "appliance verifier fails without the post-uninstall snapshot" "$?" 1
 assert_contains "a missing post-uninstall snapshot is explicit" "$snap_app" "the post-uninstall snapshot is missing"
 mv "$T586/state/grub-config-removed.saved" "$T586/state/grub-config-removed"
-CASE_PHASE=appliance guest586 FAKE_INSTALLED=1 FAKE_FRAGMENT=/run/systemd/system/xmrig.service
-assert_rc "appliance verifier proves runtime-only units with the baseline files intact" "$?" 0
+rm -f "$T586/curl-count"
+app FAKE_PEER=present
+assert_rc "appliance verifier proves runtime-only units, mining and the baseline files intact" "$?" 0
+rm -f "$T586/nft-present"
+CASE_PHASE=appliance-removed guest586 E2E_SYSTEMD_SYSTEM_DIR="$T586/units-none"
+assert_rc "appliance uninstall check passes on a clean guest" "$?" 0
+for left in "FAKE_PROCESSES=present:processes" "FAKE_LISTENER=present:listeners" "E2E_SYSTEMD_SYSTEM_DIR=$T586/units-wants:unit files or links"; do
+    out="$(CASE_PHASE=appliance-removed guest586 E2E_SYSTEMD_SYSTEM_DIR="$T586/units-none" "${left%%:*}" 2>&1)"
+    assert_contains "appliance uninstall check names leftover ${left##*:}" "$out" "appliance uninstall left RigForge ${left##*:}"
+done
+: >"$T586/nft-present"
+out="$(CASE_PHASE=appliance-removed guest586 E2E_SYSTEMD_SYSTEM_DIR="$T586/units-none" 2>&1)"
+assert_contains "appliance uninstall check names a leftover nft table" "$out" "appliance uninstall left the inet rigforge nft table"
+rm "$T586/nft-present"
 
 if [ "$STANDALONE_586" = 1 ]; then
     printf 'docs guest tests: %s passed, %s failed\n' "$PASS" "$FAIL"

@@ -14,7 +14,7 @@ printf 'PASS: committed manifest matches a fresh generation\n'
 
 cp -R "$ROOT/.github" "$ROOT/Makefile" "$WORK/"
 mkdir -p "$WORK/tests" "$WORK/docs/dev"
-cp "$ROOT/tests/e2e-pithead.sh" "$ROOT/tests/e2e-real.sh" "$ROOT/tests/proof-manifest.json" "$WORK/tests/"
+cp "$ROOT/tests/e2e-pithead.sh" "$ROOT/tests/e2e-real.sh" "$ROOT/tests/e2e-docs-guest.sh" "$ROOT/tests/proof-manifest.json" "$WORK/tests/"
 cp "$ROOT/docs/dev/suite-inventory.tsv" "$WORK/docs/dev/"
 check() { PROOF_MANIFEST_ROOT="$WORK" PROOF_MANIFEST_FILE="$WORK/tests/proof-manifest.json" python3 "$GEN" --check 2>&1; }
 

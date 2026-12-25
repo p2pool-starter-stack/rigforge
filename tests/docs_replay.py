@@ -214,7 +214,7 @@ def replay(root, guest, config):
               "sudo ./rigforge.sh apply\n", timeout=600)
     guest.run(f"E2E_CONTROL_TOKEN={token} {check} control-apply {args}\n", timeout=480)
     guest.run(f"E2E_CONTROL_TOKEN={token} {check} control-revert {args}\n", timeout=480)
-    print("PASS: writable control path applied one change and rolled back one change", flush=True)
+    print("PASS: writable control path applied one change and rolled back one failing change", flush=True)
     guest.run("cd " + clone + "\nprobe=$(git -c user.name=docs-replay -c user.email=docs-replay@localhost"
               " commit-tree 'HEAD^{tree}' -p HEAD -m 'docs replay upgrade probe')\n"
               "git tag " + PROBE_TAG + " \"$probe\"\n", timeout=120)
@@ -227,7 +227,7 @@ def replay(root, guest, config):
               f"git fetch --quiet origin {commit}\ngit checkout --quiet --force FETCH_HEAD\n"
               "sudo ./rigforge.sh upgrade\n", timeout=2400)
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} upgraded {args}\n", timeout=900)
-    print("PASS: remote upgrade from the previous release to the candidate kept shares landing", flush=True)
+    print("PASS: upgrade from the previous release to the candidate checkout kept shares landing", flush=True)
     guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600, step="candidate setup", merge=True)
     guest.reboot(commands["reboot"])
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} reapplied {args}\n", timeout=900)
@@ -252,10 +252,12 @@ def replay(root, guest, config):
     guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {direct} | base64 -d >config.json\n", step="appliance config", merge=True)
     guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh\n", timeout=3600,
               step="appliance setup", merge=True)
-    guest.run(f"{check} appliance {args}\n", timeout=300)
+    guest.run(f"{check} appliance {args}\n", timeout=900)
     print("PASS: appliance mode ran with runtime-only units on the stock systemd guest", flush=True)
     guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 ./rigforge.sh uninstall --yes\n", timeout=120,
               step="appliance uninstall", merge=True)
+    guest.run(f"{check} appliance-removed {args}\n", timeout=300)
+    print("PASS: appliance uninstall left no units, processes, listeners or firewall table", flush=True)
 
 
 def check_config(config):

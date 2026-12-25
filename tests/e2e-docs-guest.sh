@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 usage() {
-    echo "usage: $0 <baseline|dry-run-check|installed|allowlist-refuse|allowlist-accept|control-apply|control-revert|upgrade-leg|upgraded|reapplied|restored|appliance|removed> <clone-root> <state-dir>" >&2
+    echo "usage: $0 <baseline|dry-run-check|installed|allowlist-refuse|allowlist-accept|control-apply|control-revert|upgrade-leg|upgraded|reapplied|restored|appliance|appliance-removed|removed> <clone-root> <state-dir>" >&2
     exit 2
 }
 
@@ -41,6 +41,7 @@ CONTROL_INTERVAL="${E2E_CONTROL_INTERVAL:-5}"
 CONTROL_TOKEN="${E2E_CONTROL_TOKEN:-}"
 CONTROL_STATE_DIR="${E2E_CONTROL_STATE_DIR:-/var/lib/rigforge-control-upgrade}"
 CONTROL_PROBE_TAG="${E2E_CONTROL_PROBE_TAG:-v99.99.99}"
+DEAD_POOL="127.0.0.1:1"
 UPGRADE_LEG="${E2E_UPGRADE_LEG:-}"
 EXPECTED_HEAD="${E2E_EXPECTED_HEAD:-}"
 RESTORED_SHA256="${E2E_RESTORED_CONFIG_SHA256:-}"
@@ -474,6 +475,7 @@ phase_reapplied() {
     [ "$(cat "$BOOT_ID_FILE")" != "$(cat "$STATE_DIR/installed-boot-id")" ] || fail "guest did not reboot after the candidate setup"
     _assert_candidate_mining
     _assert_hugepages_and_grub
+    printf '%s\n' "$(cat "$BOOT_ID_FILE")" >"$STATE_DIR/installed-boot-id"
 }
 
 _control_curl() {
@@ -529,6 +531,9 @@ phase_control_apply() {
 }
 
 phase_control_revert() {
+    _control_post_and_poll apply "{\"pools\":[{\"url\":\"$DEAD_POOL\",\"user\":\"docs-replay\",\"pass\":\"x\"}]}" rolled_back
+    _assert_runtime_donation 1
+    [ "$(jq -r '.pools[0].url' "$CONFIG_FILE")" != "$DEAD_POOL" ] || fail "rolled-back pool change is still in config.json"
     _control_post_and_poll apply '{"DONATION":0}' applied
     _assert_runtime_donation 0
 }
@@ -642,7 +647,7 @@ phase_appliance() {
     /run/systemd/system/*) ;;
     *) fail "xmrig is not a runtime unit" ;;
     esac
-    persistent="$(find "$SYSTEMD_SYSTEM_DIR" -maxdepth 1 \( -name 'xmrig-*' -o -name 'rigforge-*' \) -print -quit 2>/dev/null || true)"
+    persistent="$(find "$SYSTEMD_SYSTEM_DIR" \( -name 'xmrig*' -o -name 'rigforge-*' \) -print -quit 2>/dev/null || true)"
     [ -z "$persistent" ] || fail "appliance mode wrote persistent units"
     cmp -s "$BASELINE/fstab" <(read_file "$FSTAB_FILE") || fail "appliance mode changed fstab"
     cmp -s "$BASELINE/limits" <(read_file "$LIMITS_FILE") || fail "appliance mode changed limits"
@@ -653,11 +658,24 @@ phase_appliance() {
     cmp -s "$STATE_DIR/grub-config-removed" <(read_file "$(grub_config)") || fail "appliance mode changed the generated GRUB config"
     cmp -s "$BASELINE/grub-dropins" <(directory_state "$GRUB_DROPIN_DIR") || fail "appliance mode changed GRUB drop-ins"
     cmp -s "$STATE_DIR/cmdline-removed" <(read_file "$CMDLINE_FILE") || fail "appliance mode changed the kernel command line"
-    mount 2>/dev/null | grep -q hugetlbfs || fail "hugetlbfs is not mounted at runtime"
+    [ "$(hugepages_total)" -gt 0 ] 2>/dev/null || fail "appliance mode reserved no HugePages at runtime"
     systemctl is-enabled --quiet --runtime xmrig.service || fail "xmrig is not enabled at runtime"
     systemctl is-active --quiet xmrig.service || fail "xmrig is not active under appliance mode"
     read_live_config
-    [ "$(jq -r '."donate-level"' "$GENERATED_CONFIG")" = 0 ] || fail "donate-level is not zero"
+    _assert_donation_zero_config
+    _assert_expected_peers
+    _assert_accepted_shares
+}
+
+phase_appliance_removed() {
+    local remaining
+    remaining="$(find "$SYSTEMD_SYSTEM_DIR" "$SYSTEMD_RUNTIME_DIR" \( -name 'xmrig*' -o -name 'rigforge-*' \) -print 2>/dev/null || true)"
+    [ -z "$remaining" ] || fail "appliance uninstall left RigForge unit files or links"
+    remaining="$(product_processes)"
+    [ -z "$remaining" ] || fail "appliance uninstall left RigForge processes"
+    remaining="$(product_listeners)"
+    [ -z "$remaining" ] || fail "appliance uninstall left RigForge listeners"
+    [ "$(nft_table)" = '[]' ] || fail "appliance uninstall left the inet rigforge nft table"
 }
 
 _grub_config_marker() {
@@ -840,6 +858,7 @@ upgraded) phase_upgraded ;;
 reapplied) phase_reapplied ;;
 restored) phase_restored ;;
 appliance) phase_appliance ;;
+appliance-removed) phase_appliance_removed ;;
 removed) phase_removed ;;
 *) usage ;;
 esac

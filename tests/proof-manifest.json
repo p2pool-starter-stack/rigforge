@@ -34,6 +34,29 @@
         "real-rig"
       ],
       "runner": "tests/e2e-pithead.sh"
+    },
+    "tier4-kvm": {
+      "guest_checks": "tests/e2e-docs-guest.sh",
+      "phases": [
+        "baseline",
+        "dry-run-check",
+        "installed",
+        "allowlist-refuse",
+        "allowlist-accept",
+        "control-apply",
+        "control-revert",
+        "upgrade-leg",
+        "upgraded",
+        "reapplied",
+        "restored",
+        "appliance",
+        "appliance-removed",
+        "removed"
+      ],
+      "platforms": [
+        "kvm-guest"
+      ],
+      "runner": "tests/docs_replay.py"
     }
   },
   "ci_jobs": {
@@ -1297,6 +1320,16 @@
       "description": "Measure product Bash coverage via kcov and enforce the committed floor (needs Docker)",
       "files": [
         "tests/coverage.sh"
+      ],
+      "prerequisites": []
+    },
+    "e2e-docs-replay": {
+      "commands": [
+        "python3 tests/docs_replay.py"
+      ],
+      "description": "Replay documented setup and three reboots in an explicitly supplied disposable KVM guest",
+      "files": [
+        "tests/docs_replay.py"
       ],
       "prerequisites": []
     },

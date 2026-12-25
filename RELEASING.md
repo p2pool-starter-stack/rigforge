@@ -36,21 +36,21 @@ promoted to `main` and tagged. The steps below build the release commit on `deve
    sudo bash tests/e2e-real.sh provision   # real deps + XMRig build + tuning + kernel tuning + service
    sudo reboot                             # HugePages (1G + GRUB cmdline) take effect on boot; reconnect
    sudo bash tests/e2e-real.sh verify      # doctor (HugePages/MSR/governor/service) + bench (real H/s) + a short tune + a live auto-tune pass
-   sudo bash tests/e2e-real.sh control     # the writable control path (#236) against real systemd: enable, POST a change, poll to applied, revert
    sudo bash tests/e2e-real.sh upgrade     # the remote-upgrade chain (#308/#322) with REAL git: noop + refused-tag rollback legs, plus a mandatory forward leg that auto-derives the previous real release tag -> current and proves it, then reverts (skip with a reason: E2E_UPGRADE_SKIP_REASON="...")
    sudo bash tests/e2e-real.sh watchdog    # the thermal-hold path (#349) against the real sensor and real systemd: lowers max_temp_c below the live reading, runs the verb once, asserts the stop + hold marker + journal evidence, restores on every exit path (skips explicitly when no temperature reading is available)
    sudo E2E_PERF_MODE=gate E2E_PERF_HISTORY=<history.jsonl> bash tests/e2e-real.sh perf   # offline bench; prints JSON keyed by hardware class and fails when the result leaves the history band (report mode without E2E_PERF_MODE=gate)
-   sudo bash tests/e2e-real.sh teardown    # uninstall + assert a clean revert
+   sudo bash tests/e2e-real.sh teardown    # uninstall and leave the rig clean
    ```
 
-   The steps that need a fresh host or a reboot no longer rest on this gate alone: the
-   bench's `rigforge`/`tier4-kvm` job runs `make e2e-docs-replay` on a fresh Ubuntu 24.04
-   guest (tests/README.md › Documentation replay) — documented install, reboot-persistent
-   autostart, the API allowlist from a second source, control apply/revert, the
-   remote-upgrade chain onto the candidate, backup/restore, the uninstall revert and
-   appliance mode — and its green job is the gate evidence for those steps. What stays on
-   real hardware is what no guest can prove: real hashrate, tuning, MSR read-back, RAPL
-   and thermal-sensor checks — the `verify`, `watchdog` and `perf` phases above.
+   The bench's `rigforge`/`tier4-kvm` job runs `make e2e-docs-replay` on a fresh Ubuntu 24.04
+   guest (tests/README.md › Documentation replay): documented install, reboot-persistent
+   autostart, the API allowlist from a second source, one applied and one rolled-back control
+   change, the upgrade onto the candidate, the HugePages reservation through GRUB,
+   backup/restore, the uninstall revert and appliance mode. Its green job is the gate evidence
+   for those steps, so `control` is no longer part of this gate and `teardown` only returns the
+   rig to clean. What stays on real hardware is what no guest can prove: real hashrate, tuning,
+   MSR read-back, RAPL and thermal-sensor checks (`verify`, `watchdog` and `perf`), and the
+   remote forward upgrade from the previous release tag, which only `upgrade` runs.
 
    When a live Pithead stack is reachable, also run the worker↔stack contract gate (stack on its
    latest release tag — record `pithead version` in the run log). It asserts the mining round-trip,
