@@ -135,6 +135,13 @@ _measure_setup_fixture() {
     printf '%s\n' "$root"
 }
 
+_measure_rc_ok() {
+    case "$1" in
+    "doctor --json") [ "$2" = 0 ] || [ "$2" = 1 ] ;;
+    *) [ "$2" = 0 ] ;;
+    esac
+}
+
 _measure_commit() {
     local dir="$1" sha
     sha="$(git -C "$dir" rev-parse HEAD 2>/dev/null)" || {
@@ -222,7 +229,10 @@ _measure_main() {
     local -a verbs=("version" "api-refresh" "status" "doctor --json" "apply --dry-run")
     local raw="$tmp/raw.tsv"
     printf 'arm\tverb\trc\twall_s\tcpu_s\tpeak_rss_kib\tspawns\tjq_spawns\tcache\n' >"$raw"
-    local rep k j row
+    local rep k j row rc_field commits="" failed=0 i
+    for i in "${!scripts[@]}"; do
+        commits+="$(printf 'commit\t%s\t%s' "${labels[$i]}" "$(_measure_commit "$(dirname "${scripts[$i]}")")")"$'\n'
+    done
     local n_arms="${#scripts[@]}" n_verbs="${#verbs[@]}"
     for ((rep = 0; rep < warmup + reps; rep++)); do
         for ((k = 0; k < n_arms; k++)); do
@@ -231,6 +241,11 @@ _measure_main() {
                 local verb="${verbs[$(((j + rep) % n_verbs))]}"
                 [ "$rep" -lt "$warmup" ] || [ "$cold" -eq 0 ] || _measure_drop_caches || return 1
                 row="$(_measure_one "${scripts[$idx]}" "${labels[$idx]}" "$verb" "$cache" "$fixture")" || return 1
+                IFS=$'\t' read -r _ _ rc_field _ <<<"$row"
+                _measure_rc_ok "$verb" "$rc_field" || {
+                    printf 'measure-refresh-baseline: %s %s exited %s\n' "${labels[$idx]}" "$verb" "$rc_field" >&2
+                    failed=1
+                }
                 if [ "$rep" -ge "$warmup" ]; then printf '%s\n' "$row" >>"$raw"; fi
             done
         done
@@ -266,17 +281,15 @@ _measure_main() {
     if [ -n "$out" ]; then
         mkdir -p "$(dirname "$out")"
         {
-            local i
-            for i in "${!scripts[@]}"; do
-                printf 'commit\t%s\t%s\n' "${labels[$i]}" "$(_measure_commit "$(dirname "${scripts[$i]}")")"
-            done
+            printf '%s' "$commits"
             cat "$raw"
             cat "$tmp/summary.tsv"
         } >"$out"
     fi
+    printf '%s' "$commits"
     cat "$tmp/summary.tsv"
     cat "$raw"
-    return 0
+    return "$failed"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

@@ -12,7 +12,7 @@ script did not exist.
 
 One fixture, the same inputs in every arm: two pools, 20 control outcome
 files, a stubbed XMRig API and executable, and `systemctl`, `journalctl`,
-`dmidecode`, `ip` and `lscpu` stubbed to fail, so no host state leaks in.
+`dmidecode`, `ip` and `lscpu` stubbed to fail, to keep host state out.
 Each (arm, verb) repetition is two runs of the same command. The timed run
 has no wrappers on `PATH` and reports wall time, user plus system CPU time
 and peak resident set. The counting run puts logging wrappers on `PATH` and
@@ -74,7 +74,8 @@ The cheap shell fix cuts a refresh tick from 257 to 88 counted programs and
 from 0.57 to 0.23 CPU-seconds (about 2.4 times), `status` by about 3 times
 and `apply --dry-run` by about 2.8 times. `doctor --json` moves only about
 10% because its spawns were mostly not the ones #818 removed. `develop` is
-within noise of the post-#818 arm on every verb. Peak RSS is about 7 MiB for
+slightly above the post-#818 arm on every verb (up to 8 ms of CPU and
+0.3 MiB of peak RSS), far less than #818 removed. Peak RSS is about 7 MiB for
 every arm and verb: the largest process a verb starts is the Bash
 interpreter, so memory is not where a port would save anything on the shell
 side; a compiled replacement's own peak is a separate measurement.
@@ -129,8 +130,9 @@ on the fixture. Median, with the spread in brackets.
 | `doctor --json` | 0.741 (0.121) | 0.571 (0.010) | 9440 | 69 | 38 |
 | `apply --dry-run` | 0.493 (0.027) | 0.527 (0.008) | 9216 | 57 | 36 |
 
-The counted programs match the container run, as they should for the same
-code and inputs; the time is about 3 times the container's per verb, so the
+The counted programs match the container run except `apply --dry-run`, 57
+here and in the guest against 56 in the container, so one program depends on
+the host; the time is about 3 times the container's per verb, so the
 rig's cores are slower per process start. The start-up floor is 0.107 of
 0.747 CPU-seconds, about 14% of a tick, close to the container's 12%. A
 tick costs 0.75 CPU-seconds here, about 72 CPU-minutes a day at one tick per
@@ -156,5 +158,5 @@ is the only per-program figure it reports.
 At one tick per 15 seconds there are 5,760 ticks a day. On the fixture the
 post-#818 arm costs 0.234 CPU-seconds per tick, about 22 CPU-minutes a day,
 against about 55 for the pre-#818 arm. A mining rig's real cost includes
-contention with the miner, which only the rig-class run measures. No
+contention with the miner, which none of these runs measured. No
 hashrate impact is claimed by this report.

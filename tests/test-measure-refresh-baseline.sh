@@ -23,16 +23,15 @@ eq "max of a set" "$(_measure_max 9 2 5)" "9"
 eq "spread is max minus min" "$(_measure_spread 1.5 4.25 2.0)" "2.750"
 eq "spread of one value is zero" "$(_measure_spread 3.5)" "0.000"
 
+eq "doctor may report findings" "$(_measure_rc_ok "doctor --json" 1 && echo ok)" "ok"
+eq "a failing status run is rejected" "$(_measure_rc_ok status 1 || echo rejected)" "rejected"
+eq "a crashed doctor run is rejected" "$(_measure_rc_ok "doctor --json" 2 || echo rejected)" "rejected"
+
 if [ "$(uname -s)" != Linux ]; then
     if bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 >/dev/null 2>&1; then
         bad "non-Linux host is refused" "script exited 0 on $(uname -s)"
     else
         ok "non-Linux host is refused"
-    fi
-    if bash "$ROOT/tests/measure-refresh-baseline.sh" --bogus >/dev/null 2>&1; then
-        bad "unknown option is refused" "script exited 0"
-    else
-        ok "unknown option is refused"
     fi
 fi
 
@@ -65,16 +64,20 @@ elif [ "$(uname -s)" = Linux ]; then
     OUT2="$(mktemp -d)/two.tsv"
     if bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 2 --warmup 0 --script "$ROOT/rigforge.sh" --label a --script "$ROOT/rigforge.sh" --label b --out "$OUT2" >/dev/null 2>&1; then
         [ "$(grep -c $'^commit\t' "$OUT2")" = 2 ] && ok "each arm's commit is recorded" || bad "each arm's commit is recorded" "commit lines differ from arms"
-        [ "$(awk -F'\t' 'NR > 2 && $1 != "commit" && $1 != "arm" && $1 != "SUMMARY" { print $1; exit }' "$OUT2")" != "" ] && ok "two arms interleave" || bad "two arms interleave" "no rows"
-        first="$(awk -F'\t' '$1 == "a" || $1 == "b" { print $1 }' "$OUT2" | awk 'BEGIN { n = 0 } { s = s $1 } END { print s }')"
-        case "$first" in
-        a* | b*) ok "both arms ran in each repetition" ;;
-        *) bad "both arms ran in each repetition" "$first" ;;
-        esac
+        order="$(awk -F'\t' '$1 == "a" || $1 == "b" { printf "%s", $1 }' "$OUT2")"
+        eq "arms run in turn and swap order each repetition" "$order" "aaaaabbbbbbbbbbaaaaa"
     else
         bad "two-arm run completes" "script failed"
     fi
     rm -rf "$(dirname "$OUT2")"
+    BD="$(mktemp -d)"
+    printf 'exit 3\n' >"$BD/broken.sh"
+    bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 --warmup 0 --script "$BD/broken.sh" --label broken >"$BD/out" 2>&1
+    eq "a crashing verb fails the measurement" "$?" "1"
+    grep -q $'^commit\tbroken\t' "$BD/out" && ok "stdout carries the measured commit" || bad "stdout carries the measured commit" "no commit line"
+    bash "$ROOT/tests/measure-refresh-baseline.sh" --bogus >/dev/null 2>&1
+    eq "unknown option is refused" "$?" "2"
+    rm -rf "$BD"
     GD="$(mktemp -d)"
     git -C "$GD" init -q && git -C "$GD" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x
     clean="$(_measure_commit "$GD")"
