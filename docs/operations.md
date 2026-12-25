@@ -1162,37 +1162,45 @@ The design and the decisions behind it are recorded in
 ### Updating a rig without a Pithead
 
 A RigForge-only appliance (a rig set up from the appliance image) takes an OS update from an API
-call to its control port, with no Pithead dashboard involved. It needs RigForge 1.20.0 or later on the rig. A DIY install
-refuses this call: update it on the rig with [`upgrade`](#upgrading-xmrig-check-out-the-new-release-and-redeploy).
+call to its control port, with no Pithead dashboard involved. It needs RigForge 1.20.0 or later on
+the rig. A DIY install refuses this call: update it on the rig with
+[`upgrade`](#upgrading-xmrig-check-out-the-new-release-and-redeploy).
 
 Before you start:
 
 - **Where to call from.** The rig's firewall accepts the control port only from the rig's
   `api_allow_from`. The appliance image sets that itself, to the IPv4 address of the pool host the
-  rig was set up with, so run the commands below on that machine. A rig whose pool has no IPv4
-  address has control off and cannot take the call.
+  rig was set up with, so run the commands below on that machine. The call cannot be made on a rig
+  whose pool you cannot log in to, such as a public pool, or whose pool has no IPv4 address (control
+  is then off). Update that rig from USB instead, as
+  [Pithead's appliance guide](https://github.com/p2pool-starter-stack/pithead/blob/develop/docs/appliance.md#updating-a-rig)
+  describes.
 - **The token.** Use the rig's `ACCESS_TOKEN`, which the appliance setup page shows once, on the
   rig card. A derived read token is refused.
 
-1. Start the update. An empty object asks for the latest OS release:
+1. Read the token into your shell. Run this line on its own, then paste the token; nothing is
+   echoed and it stays out of your shell history:
+
+   ```bash
+   read -rs TOKEN
+   ```
+
+2. Start the update. An empty object asks for the latest OS release. The token reaches `curl` on
+   standard input, so it does not show in the process list:
 
    ```bash
    RIG=<rig-ip>
-   read -rs TOKEN
-   curl -sS -X POST "http://$RIG:8082/update" \
-     -H "Authorization: Bearer $TOKEN" \
-     -H 'Content-Type: application/json' \
-     -d '{}'
+   printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sS -X POST "http://$RIG:8082/update" \
+     -H @- -H 'Content-Type: application/json' -d '{}'
    ```
 
-   `read -rs` waits for you to paste the token, which keeps it out of your shell history. The reply
-   is `202` with a `change_id`. To name a release, send `{"tag": "vX.Y.Z"}` instead. On
+   The reply is `202` with a `change_id`. To name a release, send `{"tag": "vX.Y.Z"}` instead. On
    an appliance the tag is the OS release the image updater installs, not a RigForge release.
 
-2. Poll until the answer carries your `change_id` and a final `status`:
+3. Poll until the answer carries your `change_id` and a final `status`:
 
    ```bash
-   curl -sS "http://$RIG:8082/update/status" -H "Authorization: Bearer $TOKEN"
+   printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -sS "http://$RIG:8082/update/status" -H @-
    ```
 
    Wait at least 10 seconds between polls. Until the rig picks your request up, the route shows an
