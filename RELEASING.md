@@ -197,6 +197,10 @@ Pushing the tag triggers the release pipeline
   files are excluded),
 - generates `SHA256SUMS` for every release asset — both archives and each attached binary —
   (`scripts/build-release-bundle.sh`),
+- renders `rigforge.rb` for the Homebrew formula (`scripts/build-homebrew-formula.sh`), builds
+  `rigforge_X.Y.Z_all.deb` from the tarball (`scripts/build-deb.sh`, which fails when its package version
+  differs from `VERSION`; `tests/test-build-deb.sh` checks the built control file), and adds the `.deb`
+  line to `SHA256SUMS`,
 - pulls that version's section from [`CHANGELOG.md`](./CHANGELOG.md) as the release notes,
 - creates the GitHub Release as a draft. Review the generated notes and bundles, then click
   Publish (pre-1.0 `0.x` tags are marked pre-release; `1.0.0`+ are full releases).
@@ -296,6 +300,19 @@ carries the .deb and its `SHA256SUMS` line (#784), which the job downloads and c
 Until the variable is set the job skips, and until the steps 4 and 5 rules land, a manual run
 from the default branch could sign and deploy without approval while the release-tag run is
 refused at the environment gate.
+
+Key rotation: generate the new key on the owner's machine as in step 1 and back it up in both offline
+places before anything else. Commit the new armored public key and fingerprint under `packaging/apt/`
+via `develop`, mirror the fingerprint in README and SECURITY.md, and ship them in a release so `main`
+carries the new anchor. Then replace the `APT_SIGNING_KEY` secret and the `APT_SIGNING_FINGERPRINT`
+variable, and approve one signing run. Users re-import the key into `/etc/apt/keyrings` (a new keyring
+file, then `apt-get update`); old releases stay verifiable with the old public key.
+
+Key loss or exposure: revoke the old key with the stored revocation certificate, never sign anything
+new with it, rotate as above, and announce the new fingerprint through SECURITY.md and a regular
+release. To restore a key from backup, import it into a throwaway keyring directory, confirm the
+import reports the pinned fingerprint, and sign only through the protected environment; a restore that
+cannot show the pinned fingerprint publishes nothing.
 
 Rollback: the feed deploys as `apt/` (the flat feed every apt source points at) plus an archived
 `apt/<version>/` per release. To restore the previous feed, re-run `Publish APT feed` from the
