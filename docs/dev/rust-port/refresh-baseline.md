@@ -96,13 +96,22 @@ stand-ins skip checks the shell makes, so they are a ceiling, not a product.
 
 ## KVM guest
 
-Pending: a `rigforge/tier4-kvm` job on the head of this change runs the
-`docs_replay` driver. The documented clone in the guest checks out the
-released tag, so the driver fetches the commit under test into a second
-directory after setup has installed `jq`, and measures the same five verbs
-there (three measured repetitions, one warm-up, warm cache). The raw output
-and the job id are recorded here when the job completes. The job as a whole
-fails after that step on `develop` too (#964).
+Raw rows: `results/refresh-kvm-guest.tsv`, from `rigforge/tier4-kvm` job 5419
+at `06c00c9`. The documented clone in the guest checks out the released tag,
+so the `docs_replay` driver fetches the commit under test into a second
+directory after setup has installed `jq`, and measures there. Single arm,
+warm cache, 3 measured repetitions after 1 discarded warm-up, so this run is
+below the five repetitions of the other two and is read as a cross-check.
+Median, with the spread in brackets. The measurement step passed; the job as
+a whole failed in a later check that also fails on `develop` (#964).
+
+| Verb | Wall s | CPU s | Peak RSS KiB | Counted programs | of which `jq` |
+|---|---|---|---|---|---|
+| `version` | 0.072 (0.002) | 0.073 (0.002) | 10112 | 3 | 0 |
+| `api-refresh` | 0.414 (0.017) | 0.478 (0.019) | 11008 | 88 | 52 |
+| `status` | 0.264 (0.014) | 0.293 (0.012) | 10112 | 41 | 32 |
+| `doctor --json` | 0.342 (0.009) | 0.362 (0.010) | 9984 | 69 | 38 |
+| `apply --dry-run` | 0.306 (0.009) | 0.342 (0.008) | 11008 | 57 | 36 |
 
 ## Rig-class host
 

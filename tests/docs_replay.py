@@ -139,7 +139,7 @@ def replay(root, guest, config):
     measured = guest.run(
         f"cd {quoted}\ngit clone -q https://github.com/p2pool-starter-stack/rigforge.git measure 2>&1\n"
         f"git -C measure checkout -q {source_commit(root)} 2>&1\n"
-        "rc=0\nbash measure/tests/measure-refresh-baseline.sh --reps 3 --warmup 1 --label kvm-guest 2>&1 || rc=$?\n"
+        "rc=0\nbash measure/tests/measure-refresh-baseline.sh --reps 5 --warmup 1 --label kvm-guest 2>&1 || rc=$?\n"
         "echo measure-rc=$rc\n", timeout=600)
     print(measured, flush=True)
     if not measured.rstrip().endswith("measure-rc=0"):
