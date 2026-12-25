@@ -16,8 +16,9 @@ files, a stubbed XMRig API and executable, and `systemctl`, `journalctl`,
 `RIGFORGE_TEST_OVERRIDES=1`, without which `rigforge.sh` drops the path
 overrides, and points every host path they cover (sysfs, `/proc`, DMI,
 systemd, fstab, limits, GRUB and module files) at the fixture. Each raw file
-carries a `miner` line: whether an `xmrig` process was running on the host
-before and after the measurement.
+carries a `miner` line: whether `pgrep` saw an `xmrig` process before and
+after the measurement, from where the harness ran. Inside a container it
+sees only the container's own processes, so it says nothing about the host.
 Each (arm, verb) repetition is two runs of the same command. The timed run
 has no wrappers on `PATH` and reports wall time, user plus system CPU time
 and peak resident set. The counting run puts logging wrappers on `PATH` and

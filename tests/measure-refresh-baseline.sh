@@ -42,7 +42,7 @@ _measure_env() {
     local fixture="$1" path="$2"
     shift 2
     PATH="$path" \
-        RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_APPLIANCE=0 SERVICE_NAME=xmrig API_CMD="" \
+        RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_APPLIANCE=0 SERVICE_NAME=xmrig API_CMD="" RIGFORGE_STATE="" RIGFORGE_LIB="" \
         SYSTEMD_DIR="$fixture/no-hw/systemd" FSTAB="$fixture/no-hw/fstab" LIMITS_CONF="$fixture/no-hw/limits.conf" \
         GRUB_DEFAULT="$fixture/no-hw/grub" GRUB_DROPIN_DIR="$fixture/no-hw/grub.d" GRUB_CFG="$fixture/no-hw/grub.cfg" \
         LOGROTATE_DIR="$fixture/no-hw/logrotate.d" MODULES_LOAD_DIR="$fixture/no-hw/modules-load.d" \
@@ -51,6 +51,9 @@ _measure_env() {
         RIGFORGE_PITHEAD_DIR="$fixture/no-hw/pithead" RIGFORGE_BOOT_ID_FILE="$fixture/no-hw/boot-id" \
         RIGFORGE_APPLIANCE_MARKER="$fixture/no-hw/appliance" \
         RIGFORGE_LEGACY_APPLIANCE_UNIT="$fixture/no-hw/legacy-unit" \
+        RIGFORGE_PKG_STATE="$fixture/no-hw/pkg-state" RIGFORGE_NET_SYSFS="$fixture/no-hw/net" \
+        RIGFORGE_OS_VERSION_FILE="$fixture/no-hw/os-version" RIGFORGE_CGROUP_ROOT="$fixture/no-hw/cgroup" \
+        RIGFORGE_PROC_CGROUP="$fixture/no-hw/proc-cgroup" NODE_SYS="$fixture/no-hw/node" \
         RIGFORGE_HOME="$fixture/rig" RIGFORGE_API_DATA="$fixture/rig/data" \
         RIGFORGE_CONTROL_STATE="$fixture/rig/ctl" RIGFORGE_REVISION_KEY="$fixture/rig/revkey" \
         RIGFORGE_CONFIG_META="$fixture/rig/meta.json" \

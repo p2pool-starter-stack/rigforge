@@ -101,6 +101,18 @@ elif [ "$(uname -s)" = Linux ]; then
     *FixtureVendor*) ok "the fixture's host overrides are in effect" ;;
     *) bad "the fixture's host overrides are in effect" "doctor read the host, not the fixture" ;;
     esac
+    names="$(sed -n 's/^\[ "\${RIGFORGE_TEST_OVERRIDES:-0}" = 1 \] || unset //p' "$ROOT/rigforge.sh" | tr ' ' '\n' |
+        grep -vxE 'XMRIG_VERSION|XMRIG_COMMIT|API_CMD|SERVICE_NAME|RIGFORGE_TRUST_USER')"
+    names="$names RIGFORGE_PKG_STATE RIGFORGE_NET_SYSFS RIGFORGE_OS_VERSION_FILE RIGFORGE_CGROUP_ROOT RIGFORGE_PROC_CGROUP NODE_SYS"
+    seen="$(_measure_env "$FX" "$PATH" env)"
+    stray=""
+    for name in $names; do
+        case $'\n'"$seen"$'\n' in
+        *$'\n'"$name=$FX/"*) ;;
+        *) stray="$stray $name" ;;
+        esac
+    done
+    [ "$(wc -w <<<"$names")" -gt 20 ] && eq "every host path override points into the fixture" "$stray" "" || bad "every host path override points into the fixture" "the override list was not read from rigforge.sh"
     bash "$ROOT/tests/measure-refresh-baseline.sh" --bogus >/dev/null 2>&1
     eq "unknown option is refused" "$?" "2"
     rm -rf "$BD"
