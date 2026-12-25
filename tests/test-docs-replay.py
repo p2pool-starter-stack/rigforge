@@ -118,6 +118,12 @@ class Sequence(unittest.TestCase):
         self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
         self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 6 + ["measure-rc=0\n"] + [""] * 3
 
+    def test_failed_guest_measurement_stops_before_reboot(self):
+        self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 6 + ["measure-rc=1\n"] + [""] * 3
+        with patch("builtins.print"), self.assertRaises(ReplayError):
+            replay(self.root, self.guest, b"{}")
+        self.guest.reboot.assert_not_called()
+
     def test_documents_drive_commands_across_both_reboots(self):
         with patch("builtins.print"):
             replay(self.root, self.guest, b"{}")

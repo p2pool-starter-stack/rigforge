@@ -79,6 +79,28 @@ elif [ "$(uname -s)" = Linux ]; then
     bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 --warmup 0 --script "$BD/nodoctor.sh" --label nodoctor >"$BD/out" 2>&1
     eq "a doctor run that dies without a report fails the measurement" "$?" "1"
     grep -q 'nodoctor doctor --json exited no-report' "$BD/out" && ok "the failed doctor run is named" || bad "the failed doctor run is named" "no message"
+    printf 'if [ -e "$0.$1" ]; then exit 1; fi\n: >"$0.$1"\n[ "$1" != doctor ] || echo {}\n' >"$BD/flaky.sh"
+    bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 --warmup 0 --script "$BD/flaky.sh" --label flaky >"$BD/out" 2>&1
+    eq "runs that disagree on exit status fail the measurement" "$?" "1"
+    grep -q 'flaky status exited rc-mismatch' "$BD/out" && ok "the disagreeing run is named" || bad "the disagreeing run is named" "no message"
+    mkdir "$BD/bin"
+    printf '#!/bin/sh\nexit 0\n' >"$BD/bin/pgrep"
+    chmod +x "$BD/bin/pgrep"
+    eq "a running miner is recorded" "$(PATH="$BD/bin:$PATH" _measure_miner)" "running"
+    printf '#!/bin/sh\nexit 1\n' >"$BD/bin/pgrep"
+    eq "an idle host is recorded" "$(PATH="$BD/bin:$PATH" _measure_miner)" "not-running"
+    env -u RIGFORGE_TEST_OVERRIDES bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 1 --warmup 0 >"$BD/out" 2>&1
+    eq "the default script runs under its default label" "$?" "0"
+    grep -q $'^miner\t' "$BD/out" && ok "stdout carries the miner state" || bad "stdout carries the miner state" "no miner line"
+    FX="$(_measure_setup_fixture "$BD/fixture")"
+    mkdir -p "$FX/no-hw/dmi"
+    printf 'FixtureVendor\n' >"$FX/no-hw/dmi/board_vendor"
+    printf 'FixtureBoard\n' >"$FX/no-hw/dmi/board_name"
+    seen="$(unset RIGFORGE_TEST_OVERRIDES && _measure_env "$FX" "$FX/realbin:$PATH" bash "$ROOT/rigforge.sh" doctor --json 2>/dev/null)"
+    case "$seen" in
+    *FixtureVendor*) ok "the fixture's host overrides are in effect" ;;
+    *) bad "the fixture's host overrides are in effect" "doctor read the host, not the fixture" ;;
+    esac
     bash "$ROOT/tests/measure-refresh-baseline.sh" --bogus >/dev/null 2>&1
     eq "unknown option is refused" "$?" "2"
     rm -rf "$BD"

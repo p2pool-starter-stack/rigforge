@@ -12,7 +12,12 @@ script did not exist.
 
 One fixture, the same inputs in every arm: two pools, 20 control outcome
 files, a stubbed XMRig API and executable, and `systemctl`, `journalctl`,
-`dmidecode`, `ip` and `lscpu` stubbed to fail, to keep host state out.
+`dmidecode`, `ip` and `lscpu` stubbed to fail, to keep host state out. The harness sets
+`RIGFORGE_TEST_OVERRIDES=1`, without which `rigforge.sh` drops the path
+overrides, and points every host path they cover (sysfs, `/proc`, DMI,
+systemd, fstab, limits, GRUB and module files) at the fixture. Each raw file
+carries a `miner` line: whether an `xmrig` process was running on the host
+before and after the measurement.
 Each (arm, verb) repetition is two runs of the same command. The timed run
 has no wrappers on `PATH` and reports wall time, user plus system CPU time
 and peak resident set. The counting run puts logging wrappers on `PATH` and

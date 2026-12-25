@@ -9,8 +9,11 @@ _sorted() {
 }
 
 _measure_median() {
-    local -a values
-    mapfile -t values < <(_sorted "$@")
+    local -a values=()
+    local value
+    while IFS= read -r value; do
+        values+=("$value")
+    done < <(_sorted "$@")
     local n=${#values[@]}
     [ "$n" -gt 0 ] || return 1
     if [ $((n % 2)) -eq 1 ]; then
@@ -39,6 +42,15 @@ _measure_env() {
     local fixture="$1" path="$2"
     shift 2
     PATH="$path" \
+        RIGFORGE_TEST_OVERRIDES=1 RIGFORGE_APPLIANCE=0 SERVICE_NAME=xmrig API_CMD="" \
+        SYSTEMD_DIR="$fixture/no-hw/systemd" FSTAB="$fixture/no-hw/fstab" LIMITS_CONF="$fixture/no-hw/limits.conf" \
+        GRUB_DEFAULT="$fixture/no-hw/grub" GRUB_DROPIN_DIR="$fixture/no-hw/grub.d" GRUB_CFG="$fixture/no-hw/grub.cfg" \
+        LOGROTATE_DIR="$fixture/no-hw/logrotate.d" MODULES_LOAD_DIR="$fixture/no-hw/modules-load.d" \
+        MODULES_FILE="$fixture/no-hw/modules" NR_HUGEPAGES_FILE="$fixture/no-hw/nr_hugepages" \
+        BIN_DIR="$fixture/no-hw/bin-dir" RIGFORGE_BIN="$fixture/no-hw/rigforge-bin" \
+        RIGFORGE_PITHEAD_DIR="$fixture/no-hw/pithead" RIGFORGE_BOOT_ID_FILE="$fixture/no-hw/boot-id" \
+        RIGFORGE_APPLIANCE_MARKER="$fixture/no-hw/appliance" \
+        RIGFORGE_LEGACY_APPLIANCE_UNIT="$fixture/no-hw/legacy-unit" \
         RIGFORGE_HOME="$fixture/rig" RIGFORGE_API_DATA="$fixture/rig/data" \
         RIGFORGE_CONTROL_STATE="$fixture/rig/ctl" RIGFORGE_REVISION_KEY="$fixture/rig/revkey" \
         RIGFORGE_CONFIG_META="$fixture/rig/meta.json" \
@@ -64,8 +76,11 @@ _measure_verb_args() {
 
 _measure_spawns() {
     local script="$1" verb="$2" fixture="$3"
-    local -a args
-    mapfile -t args < <(_measure_verb_args "$script" "$verb")
+    local -a args=()
+    local arg
+    while IFS= read -r arg; do
+        args+=("$arg")
+    done < <(_measure_verb_args "$script" "$verb")
     : >"$fixture/spawns.log"
     local rc=0
     _measure_env "$fixture" "$fixture/bin:$fixture/realbin:$PATH" bash "${args[@]}" </dev/null >"$fixture/count.out" 2>/dev/null || rc=$?
@@ -77,8 +92,11 @@ _measure_spawns() {
 _measure_one() {
     local script="$1" label="$2" verb="$3" cache="$4" fixture="$5"
     local result counts spawns jq_count
-    local -a args
-    mapfile -t args < <(_measure_verb_args "$script" "$verb")
+    local -a args=()
+    local arg
+    while IFS= read -r arg; do
+        args+=("$arg")
+    done < <(_measure_verb_args "$script" "$verb")
     result="$(
         _measure_env "$fixture" "$fixture/realbin:$PATH" \
             python3 - "$fixture/rss" "${args[@]}" <<'PYEOF'
@@ -149,6 +167,18 @@ _measure_rc_ok() {
     esac
 }
 
+_measure_miner() {
+    command -v pgrep >/dev/null 2>&1 || {
+        printf 'unknown\n'
+        return 0
+    }
+    if pgrep -x xmrig >/dev/null 2>&1; then
+        printf 'running\n'
+    else
+        printf 'not-running\n'
+    fi
+}
+
 _measure_commit() {
     local dir="$1" sha
     sha="$(git -C "$dir" rev-parse HEAD 2>/dev/null)" || {
@@ -217,7 +247,10 @@ _measure_main() {
             ;;
         esac
     done
-    [ "${#scripts[@]}" -gt 0 ] || scripts=("$DEFAULT_SCRIPT")
+    if [ "${#scripts[@]}" -eq 0 ]; then
+        scripts=("$DEFAULT_SCRIPT")
+        [ "${#labels[@]}" -gt 0 ] || labels=("current")
+    fi
     [ "${#labels[@]}" -ge "${#scripts[@]}" ] || {
         printf 'measure-refresh-baseline: one --label per --script, in order\n' >&2
         return 2
@@ -236,7 +269,8 @@ _measure_main() {
     local -a verbs=("version" "api-refresh" "status" "doctor --json" "apply --dry-run")
     local raw="$tmp/raw.tsv"
     printf 'arm\tverb\trc\twall_s\tcpu_s\tpeak_rss_kib\tspawns\tjq_spawns\tcache\n' >"$raw"
-    local rep k j row rc_field commits="" failed=0 i
+    local rep k j row rc_field commits="" failed=0 i miner
+    miner="$(_measure_miner)"
     for i in "${!scripts[@]}"; do
         commits+="$(printf 'commit\t%s\t%s' "${labels[$i]}" "$(_measure_commit "$(dirname "${scripts[$i]}")")")"$'\n'
     done
@@ -257,6 +291,7 @@ _measure_main() {
             done
         done
     done
+    miner="$(printf 'miner\t%s\t%s' "$miner" "$(_measure_miner)")"
     local arm verb rss_note
     : >"$tmp/summary.tsv"
     for arm in "${labels[@]}"; do
@@ -289,11 +324,13 @@ _measure_main() {
         mkdir -p "$(dirname "$out")"
         {
             printf '%s' "$commits"
+            printf '%s\n' "$miner"
             cat "$raw"
             cat "$tmp/summary.tsv"
         } >"$out"
     fi
     printf '%s' "$commits"
+    printf '%s\n' "$miner"
     cat "$tmp/summary.tsv"
     cat "$raw"
     return "$failed"
