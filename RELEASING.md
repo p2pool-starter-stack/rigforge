@@ -47,8 +47,8 @@ promoted to `main` and tagged. The steps below build the release commit on `deve
    autostart, the API allowlist from a second source, one applied and one rolled-back control
    change, the upgrade onto the candidate, the HugePages reservation through GRUB,
    backup/restore, the uninstall revert and appliance mode. Its green job is the gate evidence
-   for those steps, so `control` is no longer part of this gate and `teardown` only returns the
-   rig to clean. What stays on real hardware is what no guest can prove: real hashrate, tuning,
+   for those steps, so this gate no longer runs the script's `control` phase and its `teardown`
+   only returns the rig to clean. What stays on real hardware is what no guest can prove: real hashrate, tuning,
    MSR read-back, RAPL and thermal-sensor checks (`verify`, `watchdog` and `perf`), and the
    remote forward upgrade from the previous release tag, which only `upgrade` runs.
 

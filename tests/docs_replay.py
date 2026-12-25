@@ -213,7 +213,7 @@ def replay(root, guest, config):
               " config.json >config.tmp && mv config.tmp config.json\n"
               "sudo ./rigforge.sh apply\n", timeout=600)
     guest.run(f"E2E_CONTROL_TOKEN={token} {check} control-apply {args}\n", timeout=480)
-    guest.run(f"E2E_CONTROL_TOKEN={token} {check} control-revert {args}\n", timeout=480)
+    guest.run(f"E2E_CONTROL_TOKEN={token} {check} control-revert {args}\n", timeout=900)
     print("PASS: writable control path applied one change and rolled back one failing change", flush=True)
     guest.run("cd " + clone + "\nprobe=$(git -c user.name=docs-replay -c user.email=docs-replay@localhost"
               " commit-tree 'HEAD^{tree}' -p HEAD -m 'docs replay upgrade probe')\n"

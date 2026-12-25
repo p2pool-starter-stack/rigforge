@@ -494,14 +494,15 @@ _control_curl() {
 }
 
 _control_post_and_poll() {
-    local endpoint="$1" payload="$2" want="$3" resp cid waited=0 status=""
+    local endpoint="$1" payload="$2" want="$3" resp cid waited=0 status="" body=""
     [ -n "$CONTROL_TOKEN" ] || fail "control token is missing"
     systemctl is-active --quiet rigforge-control.service || fail "control receiver is not active"
     resp="$(_control_curl POST "http://127.0.0.1:$CONTROL_PORT/$endpoint" "$payload")" || fail "control $endpoint request failed"
     cid="$(jq -er 'select(.status == "accepted") | .change_id' <<<"$resp" 2>/dev/null)" || fail "control $endpoint request was not accepted"
     [[ "$cid" =~ ^[0-9a-f]{16}$ ]] || fail "control change id was malformed"
     while [ "$waited" -lt "$CONTROL_TIMEOUT" ]; do
-        status="$(_control_curl GET "http://127.0.0.1:$CONTROL_PORT/status?change_id=$cid" | jq -r '.status // empty' 2>/dev/null || true)"
+        body="$(_control_curl GET "http://127.0.0.1:$CONTROL_PORT/status?change_id=$cid" || true)"
+        status="$(jq -r '.status // empty' <<<"$body" 2>/dev/null || true)"
         case "$status" in
         applied | rejected | rolled_back | failed | noop | busy | throttled) break ;;
         esac
@@ -509,6 +510,7 @@ _control_post_and_poll() {
         waited=$((waited + CONTROL_INTERVAL))
     done
     [ "$status" = "$want" ] || fail "control $endpoint ended '$status' (expected $want)"
+    CONTROL_REASON="$(jq -r '.reason // empty' <<<"$body" 2>/dev/null || true)"
 }
 
 _assert_runtime_donation() {
@@ -532,10 +534,13 @@ phase_control_apply() {
 
 phase_control_revert() {
     _control_post_and_poll apply "{\"pools\":[{\"url\":\"$DEAD_POOL\",\"user\":\"docs-replay\",\"pass\":\"x\"}]}" rolled_back
+    [[ "$CONTROL_REASON" == *"rolled back and live"* ]] || fail "the rollback did not restore a live miner"
     _assert_runtime_donation 1
     [ "$(jq -r '.pools[0].url' "$CONFIG_FILE")" != "$DEAD_POOL" ] || fail "rolled-back pool change is still in config.json"
     _control_post_and_poll apply '{"DONATION":0}' applied
     _assert_runtime_donation 0
+    _assert_expected_peers
+    _assert_accepted_shares
 }
 
 phase_upgrade_leg() {

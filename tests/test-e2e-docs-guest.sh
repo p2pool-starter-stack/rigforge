@@ -85,7 +85,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
     'exit 0' >"$T586/bin/ip"
 printf '%s\n' '#!/usr/bin/env bash' \
     'for a in "$@"; do if [ "$a" = --config ]; then cfg=$(cat); case "$cfg" in' \
-    '*/status*) printf "{\"status\":\"%s\"}" "${FAKE_CONTROL_STATUS:-$(cat "$FAKE_STATUS_FILE" 2>/dev/null || echo applied)}"; exit 0 ;;' \
+    '*/status*) printf "{\"status\":\"%s\",\"reason\":\"%s\"}" "${FAKE_CONTROL_STATUS:-$(cat "$FAKE_STATUS_FILE" 2>/dev/null || echo applied)}" "${FAKE_CONTROL_REASON:-miner did not return to a live hashrate; rolled back and live}"; exit 0 ;;' \
     '*/apply*) if grep -q 127.0.0.1:1 "$(printf "%s" "$cfg" | sed -n "s/^data = \"@\(.*\)\"$/\1/p")"; then echo rolled_back >"$FAKE_STATUS_FILE"; else echo applied >"$FAKE_STATUS_FILE"; grep -q "DONATION.:0" "$(printf "%s" "$cfg" | sed -n "s/^data = \"@\(.*\)\"$/\1/p")" && { echo 0 >"$FAKE_DONATE_FILE"; jq ".\"donate-level\" = 0 | .\"donate-over-proxy\" = 0" "$FAKE_GENERATED" >"$FAKE_GENERATED.tmp" && mv "$FAKE_GENERATED.tmp" "$FAKE_GENERATED"; }; fi ;;& ' \
     '*/apply*|*/upgrade*) printf "{\"status\":\"accepted\",\"change_id\":\"0123456789abcdef\"}"; exit 0 ;;' \
     'esac; exit 7; fi; done' \
@@ -345,7 +345,11 @@ dead_left="$(CASE_PHASE=control-revert guest586 FAKE_INSTALLED=1 FAKE_DONATE_LEV
 assert_contains "a rollback that leaves the dead pool in config.json fails" "$dead_left" "rolled-back pool change is still in config.json"
 mv "$T586/config.saved" "$T586/clone/config.json" && mv "$T586/gen.saved" "$GENERATED_FIXTURE"
 echo 1 >"$T586/donate"
-CASE_PHASE=control-revert guest586 FAKE_INSTALLED=1 E2E_CONTROL_TOKEN=fixturetoken
+not_live="$(CASE_PHASE=control-revert guest586 FAKE_INSTALLED=1 FAKE_PEER=present FAKE_CONTROL_REASON="rollback re-apply also failed to restore liveness" E2E_CONTROL_TOKEN=fixturetoken 2>&1)"
+assert_contains "a rollback that does not restore a live miner fails" "$not_live" "the rollback did not restore a live miner"
+echo 1 >"$T586/donate" && rm -f "$T586/curl-count"
+jq '."donate-level" = 1 | ."donate-over-proxy" = 1' "$GENERATED_FIXTURE" >"$T586/gen.tmp" && mv "$T586/gen.tmp" "$GENERATED_FIXTURE"
+CASE_PHASE=control-revert guest586 FAKE_INSTALLED=1 FAKE_PEER=present E2E_CONTROL_TOKEN=fixturetoken
 assert_rc "guest verifier proves a rolled-back dead-pool change, then restores donation zero" "$?" 0
 rm -f "$T586/donate" "$T586/ctl-status"
 
