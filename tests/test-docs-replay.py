@@ -134,7 +134,7 @@ class Sequence(unittest.TestCase):
         self.root = Path(__file__).resolve().parent.parent
         self.guest = Mock()
         self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-        self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 9
+        self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 9
 
     def test_documents_drive_commands_across_both_reboots(self):
         with patch("builtins.print"):
@@ -152,6 +152,12 @@ class Sequence(unittest.TestCase):
         self.assertIn(" removed ", scripts[9])
         self.assertEqual([call.args[0] for call in self.guest.reboot.call_args_list],
                          [commands["reboot"], commands["reboot"]])
+
+    def test_checkout_is_visible_to_a_miner_unit_with_private_tmp(self):
+        self.assertIn("PrivateTmp=true", (self.root / "systemd/xmrig.service.template").read_text())
+        with patch("builtins.print"):
+            replay(self.root, self.guest, b"{}")
+        self.assertNotRegex(self.guest.run.call_args_list[0].args[0], r"(/var)?/tmp/")
 
     def test_persistent_domain_is_refused_before_mutation(self):
         self.guest.virsh.side_effect = None
@@ -173,7 +179,7 @@ class Sequence(unittest.TestCase):
         self.guest.run.assert_not_called()
 
     def test_failed_dry_run_check_prevents_setup(self):
-        self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 4 + [ReplayError("changed")]
+        self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 4 + [ReplayError("changed")]
         with self.assertRaisesRegex(ReplayError, "changed"):
             replay(self.root, self.guest, b"{}")
         self.guest.reboot.assert_not_called()

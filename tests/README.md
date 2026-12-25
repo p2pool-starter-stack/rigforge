@@ -204,9 +204,13 @@ The driver extracts the marked Bash blocks from the README and walkthrough,
 checks their quick-start commands agree, and executes them unchanged through the
 guest agent. It inserts the prepared config before the documented dry run and
 setup. This deliberately tests the release pinned by the documentation; it does
-not silently replace that release with the candidate branch. Marker and command
-agreement lint runs in `tests/run.sh` without Python. The host-driver regression
-and guest-check negative controls run under `make test-suite`.
+not silently replace that release with the candidate branch. The driver clones
+under `/opt`: `xmrig.service` sets `PrivateTmp=true`, which hides `/tmp` and
+`/var/tmp` from the miner, so a checkout under either never starts it. A failed
+guest step is reported with its name, exit code or signal and the last 4000
+characters of its output. Marker and command agreement lint runs in
+`tests/run.sh` without Python. The host-driver regression and guest-check
+negative controls run under `make test-suite`.
 
 The job snapshots the system changes before dry run, checks autostart after a new
 boot ID, donation zero, the configured pool as the only miner peer, increasing
