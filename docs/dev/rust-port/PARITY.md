@@ -26,7 +26,7 @@ Evidence for the Bash-fallback rows: `tests/test-impl-dispatch.sh` empties the n
 | Verb | Status | Notes |
 | --- | --- | --- |
 | `api-refresh` | Bash fallback | Timer-driven every 15 s; first verb to go native |
-| `autotune`, `control-apply`, `control-restart`, `control-update-check`, `control-upgrade` | Bash fallback | Run by units |
+| `autotune`, `control-apply`, `control-restart`, `control-update`, `control-update-check`, `control-upgrade` | Bash fallback | Run by units |
 | `watchdog`, `msr-apply` | Bash fallback | Run by units; Slice B of #721, after #714, because they run on a live rig and must not carry their own config parser |
 | `setup`, `upgrade`, `uninstall`, `package-upgrade`, `apply` | Bash fallback | |
 | `tune`, `bench`, `stress`, `bios` | Bash fallback | |
@@ -48,7 +48,7 @@ Every `rigforge.sh <verb>` that a unit runs must be a verb the dispatcher knows.
 grep -hE 'Exec[A-Za-z]*=' systemd/*.template rigforge.sh | grep -oE 'rigforge\.sh"? +[a-z-]+' | awk '{print $2}' | sort -u
 ```
 
-Today: `api-refresh autotune control-apply control-restart control-update-check control-upgrade msr-apply watchdog` (the restart unit runs the quoted form `rigforge.sh" control-restart`, which is why the pattern takes an optional closing quote). `tests/test-impl-dispatch.sh` asserts each is a dispatcher label.
+Today: `api-refresh autotune control-apply control-restart control-update control-update-check control-upgrade msr-apply watchdog` (the restart unit runs the quoted form `rigforge.sh" control-restart`, which is why the pattern takes an optional closing quote). `tests/test-impl-dispatch.sh` asserts each is a dispatcher label.
 
 ## Components
 

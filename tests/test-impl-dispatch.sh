@@ -326,7 +326,7 @@ check "the util file names no program to start" 0 "$(grep -cE '\$\(|`' "$SRC/uti
 echo "== unit: every rigforge.sh verb a unit template runs is one the dispatcher knows =="
 verbs=$(printf '%s\n' "$block" | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n')
 units=$(cd "$SRC" && grep -hE 'Exec[A-Za-z]*=' systemd/*.template rigforge.sh | grep -oE 'rigforge\.sh"? +[a-z-]+' | awk '{print $2}' | sort -u)
-check "the units run the six scheduled verbs and msr-apply" "api-refresh autotune control-apply control-restart control-update-check control-upgrade msr-apply watchdog" "$(printf '%s ' $units | sed 's/ $//')"
+check "the units run the eight scheduled verbs and msr-apply" "api-refresh autotune control-apply control-restart control-update control-update-check control-upgrade msr-apply watchdog" "$(printf '%s ' $units | sed 's/ $//')"
 for u in $units; do
     check "dispatcher knows the unit verb $u" yes "$(printf '%s\n' "$verbs" | grep -qx -- "$u" && echo yes || echo no)"
 done

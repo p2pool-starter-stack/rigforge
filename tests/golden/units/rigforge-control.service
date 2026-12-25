@@ -11,6 +11,7 @@ ExecStart=/usr/bin/python3 ${CREDENTIALS_DIRECTORY}/server 0.0.0.0 8082 ${STATE_
 LoadCredential=config:@LIB@/config.json
 LoadCredential=server:@LIB@/util/control-server.py
 LoadCredential=control-guard.py:@LIB@/util/control-guard.py
+LoadCredential=control-update-status.py:@LIB@/util/control-update-status.py
 Environment=RIGFORGE_API_PORT=8081
 Environment=RIGFORGE_APPLIANCE=0
 Environment=RIGFORGE_VERSION=@VERSION@
