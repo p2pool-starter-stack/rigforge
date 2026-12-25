@@ -97,10 +97,12 @@ stand-ins skip checks the shell makes, so they are a ceiling, not a product.
 ## KVM guest
 
 Pending: a `rigforge/tier4-kvm` job on the head of this change runs the
-`docs_replay` driver right after the dry-run step, which measures `version`, `api-refresh`, `status`, `doctor --json`
-and `apply --dry-run` in the disposable guest (three measured repetitions,
-one warm-up, warm cache). The raw output and the job id are recorded here
-when the job completes.
+`docs_replay` driver. The documented clone in the guest checks out the
+released tag, so the driver fetches the commit under test into a second
+directory after setup has installed `jq`, and measures the same five verbs
+there (three measured repetitions, one warm-up, warm cache). The raw output
+and the job id are recorded here when the job completes. The job as a whole
+fails after that step on `develop` too (#964).
 
 ## Rig-class host
 

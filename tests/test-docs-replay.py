@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from docs_replay import Guest, PlatformError, ReplayError, block, check_config, recipes, replay
+from docs_replay import Guest, PlatformError, ReplayError, block, check_config, recipes, replay, source_commit
 
 
 class Markers(unittest.TestCase):
@@ -116,7 +116,7 @@ class Sequence(unittest.TestCase):
         self.root = Path(__file__).resolve().parent.parent
         self.guest = Mock()
         self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-        self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 10
+        self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 6 + ["measure-rc=0\n"] + [""] * 3
 
     def test_documents_drive_commands_across_both_reboots(self):
         with patch("builtins.print"):
@@ -128,8 +128,9 @@ class Sequence(unittest.TestCase):
         self.assertIn(" baseline ", scripts[3])
         self.assertTrue(scripts[4].endswith(commands["dry-run"]))
         self.assertIn(" dry-run-check ", scripts[5])
-        self.assertIn("measure-refresh-baseline.sh", scripts[6])
-        self.assertTrue(scripts[7].endswith(commands["setup"]))
+        self.assertTrue(scripts[6].endswith(commands["setup"]))
+        self.assertIn("measure-refresh-baseline.sh", scripts[7])
+        self.assertIn(f"checkout -q {source_commit(self.root)}", scripts[7])
         self.assertIn(" installed ", scripts[8])
         self.assertIn("uninstall --yes", scripts[9])
         self.assertIn(" removed ", scripts[10])

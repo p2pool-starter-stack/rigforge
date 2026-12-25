@@ -103,6 +103,14 @@ class Guest:
         raise PlatformError("guest failed to return with a new boot ID")
 
 
+def source_commit(root):
+    result = subprocess.run(["git", "-c", f"safe.directory={root}", "-C", str(root), "rev-parse", "HEAD"],
+                            capture_output=True, text=True, timeout=20)
+    if result.returncode or not re.fullmatch(r"[0-9a-f]{40}", result.stdout.strip()):
+        raise ReplayError("cannot resolve the commit under test")
+    return result.stdout.strip()
+
+
 def replay(root, guest, config):
     commands = recipes(root)
     info = guest.virsh("dominfo", guest.domain)
@@ -127,12 +135,16 @@ def replay(root, guest, config):
     guest.run(f"cd {quoted}/rigforge\n" + commands["dry-run"])
     guest.run(f"{check} dry-run-check {args}\n")
     print("PASS: documented clone and dry run preserved system state", flush=True)
-    measured = guest.run(
-        f"cd {quoted}/rigforge\nbash tests/measure-refresh-baseline.sh "
-        "--reps 3 --warmup 1 --label kvm-guest", timeout=300)
-    print(measured, flush=True)
-    print("PASS: refresh baseline measured in the KVM guest", flush=True)
     guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600)
+    measured = guest.run(
+        f"cd {quoted}\ngit clone -q https://github.com/p2pool-starter-stack/rigforge.git measure 2>&1\n"
+        f"git -C measure checkout -q {source_commit(root)} 2>&1\n"
+        "rc=0\nbash measure/tests/measure-refresh-baseline.sh --reps 3 --warmup 1 --label kvm-guest 2>&1 || rc=$?\n"
+        "echo measure-rc=$rc\n", timeout=600)
+    print(measured, flush=True)
+    if not measured.rstrip().endswith("measure-rc=0"):
+        raise ReplayError("refresh baseline measurement failed in the guest")
+    print("PASS: refresh baseline measured in the KVM guest", flush=True)
     guest.reboot(commands["reboot"])
     guest.run(f"{check} installed {args}\n", timeout=600)
     print("PASS: reboot autostart, donation, pool, shares and read-only API", flush=True)
