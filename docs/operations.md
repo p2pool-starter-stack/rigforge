@@ -857,22 +857,28 @@ How a change flows:
    other command, including the miner's `msr-apply` start step, only warns so a deployed rig keeps
    mining.
 
-   `GET :8082/update/status` answers with the last update-check record the rig wrote to the
-   receiver's state directory (`update-check-status.json`). Because the record is a file, it is
-   served after a reboot or a receiver restart. It answers `503` with
-   `{"status": "no update check recorded yet"}` until one exists, and `500` if the record cannot
+   `GET :8082/update/status` answers from two records the rig wrote to the receiver's state
+   directory: the last update check (`update-check-status.json`) and the last update request
+   (`update-status.json`, written by the update oneshot below). Because the records are files, they
+   are served after a reboot or a receiver restart. It answers `503` with
+   `{"status": "no update check recorded yet"}` until one exists, and `500` if a record cannot
    be opened, is not a regular file, is larger than 64 KiB, is not strict JSON (`NaN` or an
    out-of-range number included), or is not a JSON object. The answer is rebuilt field by field,
-   never forwarded: `status` (`started`, `applied`, `failed`, `rejected` or `throttled`),
-   `change_id`, `applied_at`, a derived `age_seconds`, a `reason` for a refusal, and the
-   `update_check` object (`kind`, `listing_seen_at`, `os` and `rigforge` each with `running`,
-   `available` and `newer`, and a `note`). A value that is not in the expected shape, or a date
-   that does not exist, is `null`. `reason` and the two `note` fields are served only when they
-   are one of the fixed sentences the update-check oneshot (#700) writes, with only its exit code
-   and timeout seconds varying; any other text is `null`. Finally, any string in the answer that
-   contains a configured token, in any letter case, is `null`, so a token never comes back even
-   when it looks like a change id or a version. With no call, the rig makes no update-related
-   request and runs no timer: the receiver only reads a file.
+   never forwarded: `status` (`started`, `applied`, `failed`, `rejected`, `throttled` or
+   `rolled_back`), `change_id`, `applied_at`, a derived `age_seconds` and a `reason` come from the
+   newer of the two records, and the `update_check` object (`kind`, `listing_seen_at`, `os` and
+   `rigforge` each with `running`, `available` and `newer`, and a `note`) and the `update` object
+   (`state`: `pending`, `refused`, `updated` or `rolled_back`, with `from` and `to` as bare
+   `X.Y.Z` versions) come from the record that carries them, so a later check never erases an
+   update verdict. A value that is not in the expected shape, or a date that does not exist, is
+   `null`. `reason` and the two `note` fields are served only when they are one of the fixed
+   sentences the update-check oneshot (#700) or the update oneshot (#957) writes, with only an exit
+   code and a timeout in seconds varying; any other text is `null`. Finally, any string in the
+   answer that contains a configured token, in any letter case, is `null`, so a token never comes
+   back even when it looks like a change id or a version. A control unit rendered before the
+   update record shipped does not load `control-update-status.py`: the route then answers `503`
+   until `rigforge.sh apply` re-renders it. With no call, the rig makes no update-related request
+   and runs no timer: the receiver only reads files.
 
    **Update intent (#956).** `POST :8082/update` stages an update intent for the root applier and
    returns `202` with a change id; the receiver downloads and verifies nothing itself, and the
@@ -889,6 +895,65 @@ How a change flows:
    `update-*.json` intent is staged or an update is running gets `409`, and the applier's control
    lock claims the staged intent so the two cannot disagree. An accepted intent is staged as
    `update-*.json` in the spool, counted in the same 20-request queue cap as the other verbs.
+
+   **Update applier (#957).** The root oneshot `rigforge-control-update.service` (fired by
+   `rigforge-control-update.path` on a spool file named `update-` plus a 16-character change id,
+   which an `update-check-*.json` intent never matches, or on the boot marker below; installed
+   whenever `control` is enabled, no further opt-in) takes the staged intent under the privileged
+   control lock and freezes it into the root-only processing directory before acting on it, as the
+   other consumers do. It then revalidates the intent itself rather than trusting the receiver: the
+   object may carry only `tag` and `coordinator_version`, a `tag` must be `vX.Y.Z` and a
+   `coordinator_version` `X.Y.Z`, and an intent that waited more than 600 seconds is refused as
+   expired. Only after that does it decide by rig kind:
+
+   - **An appliance rig** hands off to the image updater, `pithead rig-update install` run from
+     `/data/pithead`, with `--tag` from `tag` and `--max-version` from `coordinator_version`. The
+     applier downloads and verifies nothing itself: the updater fetches the bundle over its own
+     on-demand Tor client, checks the RAUC signature, refuses a target that is equal, older or above
+     the ceiling, writes the spare slot and reboots. The handoff is bounded to 9000 seconds, and the
+     applier releases the privileged control lock before it starts, so an apply or a restart is
+     never queued behind a download. As root it refuses to run an updater directory, script or
+     record that is not root-owned or that others can write.
+   - **A DIY rig** refuses the intent with a reason that names the git `/upgrade` path, which stays
+     the DIY route and is unchanged. The same refusal applies to an appliance image that carries no
+     `pithead` updater.
+
+   The record is `update-status.json` in the receiver's state directory, and the same record is kept
+   per change id under `changes/` so `GET /status?change_id=` answers for the id `POST /update`
+   returned. It is written `started` before the handoff. The updater's verdict is read from its own
+   `rig-update.json` (`pending`, `refused`, `updated` or `rolled_back`) and only when it was
+   written after the handoff began, so an earlier run's record is never taken as this one's; the
+   applier copies the state and the two versions and none of the updater's free text, so no path,
+   host name or token it prints reaches the record (its output goes to the journal,
+   `journalctl -u rigforge-control-update`). The outcomes:
+
+   | The updater | The record |
+   |---|---|
+   | wrote `pending` (it is rebooting the rig), whether it then exits 0, exits non-zero or is cut off by the bound | `started` with `update.state` `pending`; non-terminal until the boot (the reason says to reboot the rig when the reboot was not confirmed) |
+   | exits non-zero and wrote `refused` | `rejected`, `update.state` `refused`, nothing changed |
+   | exits non-zero without a new verdict, or exits 0 without `pending`, or outlives its bound before writing `pending` | `failed` with a fixed reason |
+   | the run dies before an outcome | `failed` naming the lost run, or, if the updater had already written `pending`, the `started` record above |
+
+   **Settling after the reboot.** While a `started` record is open the applier keeps a marker,
+   `update-settle`, in the state directory holding the boot id of the boot that wrote it, and the
+   path unit also watches that marker. An appliance renders its units under `/run`, and Pithead
+   re-runs RigForge's setup on every boot, which starts the path unit again; the marker is what
+   makes that start fire the oneshot, and the oneshot runs after `pithead-boot.service`, so the
+   updater has normally settled its own record by then. The oneshot settles a `started` record that
+   holds a `pending` verdict from the updater's record for the same target: `updated` becomes
+   `applied` and `rolled_back` becomes `rolled_back` (the updated slot never came up and the
+   bootloader fell back), each with `update.from` and `update.to`. After a boot it polls for two
+   minutes at most; in the same boot it is waiting for the reboot itself and polls for thirty, with
+   the privileged control lock released while it waits and taken again before it claims the next
+   intent. When the wait ends with the updater's record still pending, the update record becomes
+   `failed` ("had not settled the update when the wait ended") and the marker is removed, so a
+   later request is not held behind it; the updater's own record, and the rig's reported OS
+   version, still say what happened. A record that no longer matches the pending update, or a
+   `started` record with no handoff behind it (a run killed hard, which is settled from the
+   updater's record when that was written after the run began and otherwise failed), also ends
+   terminal. While a `started` update record is under three hours old, a second `POST /update`
+   gets `409`. A rollback to a release that has no update verb makes the oneshot disable its
+   watcher and remove both update units instead of running, as for restart.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the

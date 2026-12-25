@@ -1587,6 +1587,7 @@
       "tests/test-control-update-scope.py",
       "tests/test-control-update-status.py",
       "tests/test-control-update.py",
+      "tests/test-control-update.sh",
       "tests/test-control-upgrade.sh",
       "tests/test-coverage-cache.sh",
       "tests/test-dependabot-coverage.sh",

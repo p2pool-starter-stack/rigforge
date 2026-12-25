@@ -2434,7 +2434,7 @@ assert_eq "apply with api disabled removes the refresh timer (#99)" "$([ -f "$AR
 # install_control's disabled branch only tears down units that already exist (confirmed by reading
 # install_control, rigforge.sh:1194-1220 — same idempotent shape as install_api's disabled branch).
 echo "== black-box: apply reconciles the writable control path to config (#236) =="
-cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ARC/systemd/"
+cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ROOT/systemd/rigforge-control-update.service.template" "$ROOT/systemd/rigforge-control-update.path.template" "$ARC/systemd/"
 arc_control() { # <enabled|disabled>
     (
         source "$SCRIPT"
@@ -3272,7 +3272,7 @@ assert_rc "unknown setup arg errors (#146)" "${setup_arg_rc:-0}" "1"
 # -v/-h flag spellings are deliberately excluded by the ^[a-z]+$ filter.
 echo "== black-box: completion script + verb-list drift guard (#145) =="
 comp_out="$(bash "$SCRIPT" completion bash)"
-dispatch_verbs="$(sed -n '/_RIGFORGE_SOURCED" = "0" \]; then/,/^fi$/p' "$SCRIPT" | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n' | grep -E '^[a-z][a-z-]*$' | grep -vE '^(api-refresh|msr-apply|control-apply|control-upgrade|control-restart|package-upgrade|shared-host-check|shared-host-run)$' | sort -u | tr '\n' ' ')"
+dispatch_verbs="$(sed -n '/_RIGFORGE_SOURCED" = "0" \]; then/,/^fi$/p' "$SCRIPT" | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n' | grep -E '^[a-z][a-z-]*$' | grep -vE '^(api-refresh|msr-apply|control-apply|control-upgrade|control-restart|control-update|package-upgrade|shared-host-check|shared-host-run)$' | sort -u | tr '\n' ' ')"
 completed_verbs="$(printf '%s\n' "$comp_out" | sed -n 's/^_rigforge_verbs="\(.*\)"$/\1/p' | tr ' ' '\n' | sort | tr '\n' ' ')"
 assert_eq "completion verbs match the dispatch case exactly (#145)" "$completed_verbs" "$dispatch_verbs"
 pkg_idle="$(RIGFORGE_PKG_STATE="$SANDBOX" bash "$SCRIPT" package-upgrade 2>&1)"
@@ -7565,7 +7565,7 @@ assert_absent "control_upgrade is a known key (no unknown-key warning) (#308)" "
 echo "== black-box: install_control units enable/disable (#236) =="
 CPS="$(mktemp -d "$SANDBOX/cps.XXXXXX")"
 mkdir -p "$CPS/systemd"
-cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-upgrade.service.template" "$ROOT/systemd/rigforge-control-upgrade.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$CPS/systemd/"
+cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-upgrade.service.template" "$ROOT/systemd/rigforge-control-upgrade.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ROOT/systemd/rigforge-control-update.service.template" "$ROOT/systemd/rigforge-control-update.path.template" "$CPS/systemd/"
 cp -R "$ROOT/util" "$CPS/" 2>/dev/null || true
 run_control_install() { # <disabled|enabled> [port]
     (
@@ -7616,6 +7616,12 @@ assert_eq "control enable writes the restart oneshot and watcher without any opt
 assert_contains "restart path globs restart-*.json" "$(cat "$CPS/systemd/rigforge-control-restart.path")" "PathExistsGlob=/var/lib/rigforge-control/spool/restart-*.json"
 assert_absent "restart path does NOT reuse the apply or upgrade globs (#874)" "$(cat "$CPS/systemd/rigforge-control-restart.path")" "pending-*.json"
 assert_contains "restart oneshot runs control-restart only from a checkout that ships the restart unit" "$(cat "$CPS/systemd/rigforge-control-restart.service")" '/systemd/rigforge-control-restart.service.template" ]; then exec "$$0/rigforge.sh" control-restart; fi;'
+assert_eq "control enable writes the update oneshot and watcher without any opt-in (#957)" "$([ -f "$CPS/systemd/rigforge-control-update.service" ] && [ -f "$CPS/systemd/rigforge-control-update.path" ] && echo y || echo n)" "y"
+assert_contains "update path globs a sixteen-character change id, so it never fires on an update-check intent (#957)" "$(cat "$CPS/systemd/rigforge-control-update.path")" "PathExistsGlob=/var/lib/rigforge-control/spool/update-????????????????.json"
+assert_contains "update oneshot runs control-update only from a checkout that ships the update unit (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" '/systemd/rigforge-control-update.service.template" ]; then exec "$$0/rigforge.sh" control-update'
+assert_contains "update path also watches the boot marker, so a path unit started at boot settles a pending verdict after the reboot (#957)" "$(cat "$CPS/systemd/rigforge-control-update.path")" "PathExists=/var/lib/rigforge-control/update-settle"
+assert_absent "update oneshot has no [Install] section, because an appliance renders it under /run and a wants link would not survive the reboot (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "[Install]"
+assert_eq "update oneshot runs after the appliance boot unit and is bounded past its own handoff limit (#957)" "$(grep -cxE 'After=pithead-boot.service|TimeoutStartSec=11400' "$CPS/systemd/rigforge-control-update.service")" "2"
 assert_contains "upgrade oneshot runs control-upgrade" "$(cat "$CPS/systemd/rigforge-control-upgrade.service")" "rigforge.sh control-upgrade"
 assert_contains "upgrade oneshot baked with the operator handback" "$(cat "$CPS/systemd/rigforge-control-upgrade.service")" "RIGFORGE_OPERATOR=rfop"
 assert_contains "apply oneshot gets the shared root-only runtime (#479)" "$(cat "$CPS/systemd/rigforge-control-apply.service")" "RuntimeDirectory=rigforge-control"
@@ -7631,6 +7637,7 @@ assert_eq "control_upgrade off keeps the apply path (control still on)" "$([ -f 
 out="$(CU=enabled run_control_install enabled)"
 out="$(run_control_install disabled)"
 assert_eq "control disable tears down the restart units too (#874)" "$([ -f "$CPS/systemd/rigforge-control-restart.path" ] || [ -f "$CPS/systemd/rigforge-control-restart.service" ] && echo y || echo n)" "n"
+assert_eq "control disable tears down the update units too (#957)" "$([ -f "$CPS/systemd/rigforge-control-update.path" ] || [ -f "$CPS/systemd/rigforge-control-update.service" ] && echo y || echo n)" "n"
 assert_eq "control disable tears down the upgrade path too (#308)" "$([ -f "$CPS/systemd/rigforge-control-upgrade.path" ] && echo y || echo n)" "n"
 run_ctl_fw() { # <api_mode> <control_mode> -> the rendered nft rule
     (
@@ -8860,6 +8867,7 @@ assert_eq "the recorded rollback backup really exists on disk (#435)" "$([ -f "$
 
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-upgrade.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-restart.sh"
+PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-update.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-fetch-proxy.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-package-mode.sh"
 source "$ROOT/tests/test-log-redact.sh"
