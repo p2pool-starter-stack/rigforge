@@ -884,8 +884,8 @@ How a change flows:
    returns `202` with a change id; the receiver downloads and verifies nothing itself, and the
    applier revalidates the staged intent before acting on it. The body is strict JSON carrying only
    the optional `tag` and `coordinator_version` fields: a non-object body, any unknown field, or any
-   URL, host or path gets `400`. A `tag` must be a bare release tag of the form `vX.Y.Z`, which
-   resolves only to the fixed RigForge release host, and `coordinator_version` must be a version of
+   URL, host or path gets `400`. A `tag` must be a bare release tag of the form `vX.Y.Z`, so a
+   request cannot say where to download from, and `coordinator_version` must be a version of
    the form `X.Y.Z`. With `tag` absent the target defaults to latest. A target equal to or below
    the running version (taken from `RIGFORGE_VERSION`, rendered into the control unit from
    `VERSION` at `apply` time) or above `coordinator_version`, compared semantically, gets `400`
@@ -1159,105 +1159,46 @@ left untouched and never migrated, so the first upgrade after this change starts
 The design and the decisions behind it are recorded in
 [ADR 0001](../docs/adr/0001-writable-worker-config-control-path.md).
 
-### Update routes (opt-in, update scope)
+### Updating a rig without a Pithead
 
-The update routes let a Pithead stack or a LAN client trigger an OS update on the rig. They are
-separate from the tuning and remote-upgrade paths and have their own auth, rate limit, and
-single-flight guards. They are off by default — no endpoint listens until the routes are enabled — and
-require `control: "enabled"` on the rig.
+A RigForge-only appliance (a rig set up from the appliance image) takes an OS update from an API
+call to its control port, with no Pithead dashboard involved. It needs RigForge 1.20.0 or later on the rig. A DIY install
+refuses this call: update it on the rig with [`upgrade`](#upgrading-xmrig-check-out-the-new-release-and-redeploy).
 
-The control server validates the request body, stages it in a dedicated update spool, and returns
-`202 Accepted` with a change id; the root oneshot that consumes the intent applies the update. A
-separate `GET /update/status` route reports progress and the terminal outcome.
+Before you start:
 
-| Route | Method | Purpose |
-|---|---|---|
-| `/update-check` | `POST` | Ask the rig which OS and RigForge updates are available. Starts the image's Tor helper, reads the release channel, returns available versions and the last-seen listing time, then stops Tor. |
-| `/update` | `POST` | Trigger an update. Defaults to the latest available release. Returns `202 Accepted` with a change id. |
-| `/update/status` | `GET` | Report progress and terminal outcome for an in-flight or completed update. Survives a reboot. |
+- **Where to call from.** The rig's firewall accepts the control port only from the rig's
+  `api_allow_from`. The appliance image sets that itself, to the IPv4 address of the pool host the
+  rig was set up with, so run the commands below on that machine. A rig whose pool has no IPv4
+  address has control off and cannot take the call.
+- **The token.** Use the rig's `ACCESS_TOKEN`, which the appliance setup page shows once, on the
+  rig card. A derived read token is refused.
 
-**Token scope.** Only the control (master) token may call these routes. A derived read bearer
-is always refused with `401`. A named consumer token is refused with `403` unless it is explicitly
-granted an update scope. A missing or wrong token returns `401`.
-
-**Rate limit.** Failed-auth attempts and update requests are rate-limited per source address,
-with a small global cap on top so a spread of sources cannot bypass it. A request over the limit
-returns `429`. The limit resets after a short window.
-
-**Single-flight.** Only one update request may be in flight at a time. A second `POST /update`
-while one is pending returns `409 Conflict`. The single-flight guard is scoped to the update path;
-it does not block the config-apply or remote-upgrade routes.
-
-**Body.** The `/update` body is strict JSON with at most two optional fields. Unknown fields
-are refused with `400`. The `tag` field must match the strict release-tag regex
-(`^v[0-9]+\.[0-9]+\.[0-9]+$`).
-
-| Field | Type | Default | Meaning |
-|---|---|---|---|
-| `tag` | string | latest | The release tag to update to. Must match the release-tag regex. |
-| `coordinator_version` | string | none | A semantic version ceiling. Any target above this value is refused with `400`. Equal or unsupported targets are also refused. |
-
-**Refusals.** The route returns `400` for an invalid body, an unsupported target, or a target that
-equals the currently running version. On an appliance rig the request hands off to the image
-updater (`pithead rig-update`); on a standalone DIY install the route is refused unless
-`tor_socks5` is set (the update path requires Tor egress).
-
-**Status values.** `GET /update/status` returns a JSON object with:
-
-| `status` | Meaning |
-|---|---|
-| `pending` | The update has been staged but not yet started. Carries `accepted_at`. |
-| `started` | The root oneshot has claimed the intent and begun fetching/applying. Carries `accepted_at`. |
-| `applied` | The update completed successfully. Carries `applied_at` and `reason` (the landed version). |
-| `rolled_back` | The update failed and the rig was restored to its prior state. Carries `reason`. |
-| `noop` | The rig was already on the requested version; no update was needed. |
-| `throttled` | The request is inside the anti-beacon window; retry later. |
-| `failed` | The update failed for a reason that is not throttle or version-match. Carries `reason`. |
-
-Every response also carries a derived `age_seconds` next to its own timestamp (`accepted_at` while
-pending/started, `applied_at` once terminal), computed fresh on each request.
-
-**Polling.** After `POST /update` returns `202` with a change id, poll
-`GET /update/status?change_id=<the-16-hex-id>` to track progress. The no-arg form
-(`GET /update/status`) returns the most recent outcome.
-
-**Reboot behaviour.** A `202` from `/update` means the request is staged. The connection drops
-when the root oneshot claims it; the poller should reconnect. After a reboot, `GET /update/status`
-returns the latest recorded outcome (`pending`, `started`, or a terminal value) so the caller
-can see where the rig left off. No tokens or paths are exposed.
-
-**No background timers.** With no call, the rig makes no update-related request and runs no
-update timer. Everything is on-demand.
-
-### Standalone update call (no Pithead)
-
-A rig owner can update a rig without a Pithead dashboard from any LAN computer. The steps are:
-
-1. Find the rig's master token (the `ACCESS_TOKEN` value from `config.json`, or the rig name if
-   that is used as the token).
-2. Ask the rig what updates are available:
+1. Start the update. An empty object asks for the latest OS release:
 
    ```bash
-   curl -s -H "Authorization: Bearer <the-token>" \
-        -H "Content-Type: application/json" \
-        http://<rig-ip>:8082/update-check
+   RIG=<rig-ip>
+   read -rs TOKEN
+   curl -sS -X POST "http://$RIG:8082/update" \
+     -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{}'
    ```
 
-3. Trigger the update:
+   `read -rs` waits for you to paste the token, which keeps it out of your shell history. The reply
+   is `202` with a `change_id`. To name a release, send `{"tag": "vX.Y.Z"}` instead. On
+   an appliance the tag is the OS release the image updater installs, not a RigForge release.
+
+2. Poll until the answer carries your `change_id` and a final `status`:
 
    ```bash
-   curl -s -X POST -H "Authorization: Bearer <the-token>" \
-        -H "Content-Type: application/json" \
-        -d '{"tag": "v1.20.0"}' \
-        http://<rig-ip>:8082/update
+   curl -sS "http://$RIG:8082/update/status" -H "Authorization: Bearer $TOKEN"
    ```
 
-4. Poll the status until terminal:
+   Wait at least 10 seconds between polls. Until the rig picks your request up, the route shows an
+   earlier record, or answers `503` if it has none. The connection fails while the rig reboots, so
+   keep polling. `started` is not final. `applied` means the new image is running; `rejected`,
+   `failed` and `rolled_back` come with a `reason`.
 
-   ```bash
-   curl -s -H "Authorization: Bearer <the-token>" \
-        http://<rig-ip>:8082/update/status?change_id=<the-id-from-step-3>
-   ```
-
-The same token that authenticates the read API (`:8080` / `:8081`) works here. On appliance
-rigs the update runs the image updater; on DIY rigs it requires `tor_socks5` to be configured.
+The other answers, the request limits and every status value are described under
+[Writable control path](#writable-control-path-opt-in).
