@@ -422,7 +422,7 @@ reboot).
 
 ## Running on macOS
 
-**macOS is best effort**: Ubuntu 24.04 is the fully supported deployment platform, and on macOS most
+**macOS is best effort**: Ubuntu 24.04 and 26.04 LTS are the fully supported deployment platforms, and on macOS most
 of RigForge works while the degraded features are listed below (no CI coverage or bench for macOS). On macOS,
 `sudo ./rigforge.sh` still does the core work: it installs dependencies (via Homebrew), compiles XMRig
 from source, and writes a tuned `config.json`. What it doesn't do is the Linux-only system integration:
