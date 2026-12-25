@@ -66,20 +66,28 @@ class Guest:
                              "capture-output": True})["pid"]
 
     def run(self, script, timeout=60, label="guest command"):
-        pid = self.start(script)
         deadline = time.monotonic() + timeout
+        try:
+            pid = self.start(script)
+            status = self.wait(pid, deadline)
+        except PlatformError as error:
+            raise PlatformError(f"{label}: {error}") from error
+        if status is not None:
+            if status.get("exitcode") != 0 or "signal" in status:
+                outcome = f"exit {status['exitcode']}" if "exitcode" in status else f"signal {status['signal']}"
+                raise ReplayError(f"{label} failed ({outcome}):\n{self._diagnostic(self._output(status))}")
+            if status.get("out-truncated"):
+                raise ReplayError(f"{label} output was truncated:\n{self._diagnostic(self._output(status))}")
+            return base64.b64decode(status.get("out-data", "")).decode()
+        raise ReplayError(f"{label} timed out; discard the disposable VM")
+
+    def wait(self, pid, deadline):
         while time.monotonic() < deadline:
             status = self.agent("guest-exec-status", pid=pid)
             if status["exited"]:
-                output = self._output(status)
-                if status.get("exitcode") != 0 or "signal" in status:
-                    outcome = f"exit {status['exitcode']}" if "exitcode" in status else f"signal {status['signal']}"
-                    raise ReplayError(f"{label} failed ({outcome}):\n{self._diagnostic(output)}")
-                if status.get("out-truncated"):
-                    raise ReplayError(f"{label} output was truncated:\n{self._diagnostic(output)}")
-                return output
+                return status
             time.sleep(1)
-        raise ReplayError(f"{label} timed out; discard the disposable VM")
+        return None
 
     def _output(self, status):
         parts = []

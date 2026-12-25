@@ -86,6 +86,18 @@ class Agent(unittest.TestCase):
                                         r"installed check failed \(exit 3\):\nstdout line\nstderr line"):
                 self.guest.run("true\n", label="installed check")
 
+    def test_exec_success_returns_stdout_without_stderr(self):
+        status = {"exited": True, "exitcode": 0,
+                  "out-data": base64.b64encode(b"value\n").decode(),
+                  "err-data": base64.b64encode(b"warning\n").decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            self.assertEqual(self.guest.run("true\n"), "value\n")
+
+    def test_platform_error_names_the_step(self):
+        with patch.object(self.guest, "agent", side_effect=PlatformError("libvirt command failed")):
+            with self.assertRaisesRegex(PlatformError, "documented setup: libvirt command failed"):
+                self.guest.run("true\n", label="documented setup")
+
     def test_exec_failure_output_is_bounded_to_tail(self):
         status = {"exited": True, "exitcode": 1,
                   "out-data": base64.b64encode(b"x" * 9000 + b"tail").decode()}
