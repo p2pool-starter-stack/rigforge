@@ -1162,17 +1162,20 @@ The design and the decisions behind it are recorded in
 ### Updating a rig without a Pithead
 
 A RigForge-only appliance (a rig set up from the appliance image) takes an OS update from an API
-call to its control port, with no Pithead dashboard involved. A DIY install refuses this call, with
-`403`, or with `202` and then a `rejected` status when `tor_socks5` is set: update it on the rig with
+call to its control port, with no Pithead dashboard involved. A DIY install with `control` enabled
+refuses this call, with `403`, or with `202` and then a `rejected` status when `tor_socks5` is set.
+Update a DIY rig on the rig itself with
 [`upgrade`](#upgrading-xmrig-check-out-the-new-release-and-redeploy).
 
 Before you start:
 
 - **The image.** It needs RigForge 1.20.0 or later and Pithead's image updater, an executable
   `pithead` that has the `rig-update` command. The rig accepts the call before it looks for the
-  updater, so an image without one answers `202` and then records `rejected` with the reason
-  `this appliance image carries no pithead updater; nothing was updated`. Update that rig
-  [from USB](https://github.com/p2pool-starter-stack/pithead/blob/develop/docs/appliance.md#updating-a-rig).
+  updater, so an image without one still answers `202`. With no executable `pithead` it then records
+  `rejected` and `this appliance image carries no pithead updater; nothing was updated`. With a
+  `pithead` too old to know `rig-update` it records `failed` and a reason that starts
+  `the image updater refused the update`, which other updater errors share. Update a rig whose image
+  lacks the updater [from USB](https://github.com/p2pool-starter-stack/pithead/blob/develop/docs/appliance.md#updating-a-rig).
 - **Where to call from.** For remote connections, the rig's firewall accepts the control port only
   from the rig's `api_allow_from`. The appliance image sets that itself, to the IPv4 address of the
   pool host the rig was set up with, so run the commands below on that machine. The call cannot be
@@ -1181,8 +1184,8 @@ Before you start:
 - **The network.** The token grants writes and travels in plain HTTP, and the firewall rule does not
   hide it from other devices on the path. Make the call only over a mining LAN that is
   [isolated from untrusted devices](../SECURITY.md#what-rigforge-exposes-and-what-it-doesnt).
-  `--noproxy '*'` in the commands keeps `curl` from sending the token through a proxy set in your
-  environment.
+  In the commands, `-q` makes `curl` ignore your `~/.curlrc` and `--noproxy '*'` keeps it from
+  sending the token through a proxy set in your environment.
 - **The token.** Use the rig's `ACCESS_TOKEN`, which the appliance setup page shows once, on the
   rig card. A derived read token is refused.
 
@@ -1190,17 +1193,17 @@ Before you start:
    nothing is echoed and it stays out of your shell history:
 
    ```bash
-   read -rs TOKEN
+   unset TOKEN; read -rs TOKEN
    ```
 
 2. Start the update. Replace `<rig-ip>` with the rig's address before you run the block. An empty
    object asks for the latest OS release. The token reaches `curl` on standard input, so it does not
-   show in the process list:
+   show in the process list. The last line printed is the HTTP status code:
 
    ```bash
    RIG='<rig-ip>'
-   printf 'Authorization: Bearer %s\n' "$TOKEN" | curl --noproxy '*' -sS -X POST "http://$RIG:8082/update" \
-     -H @- -H 'Content-Type: application/json' -d '{}'
+   printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -q --noproxy '*' -sS -w '\n%{http_code}\n' \
+     -X POST "http://$RIG:8082/update" -H @- -H 'Content-Type: application/json' -d '{}'
    ```
 
    The reply is `202` with a `change_id`. To name a release, send `{"tag": "vX.Y.Z"}` instead. On
@@ -1211,7 +1214,8 @@ Before you start:
 
    ```bash
    ID='<change-id>'
-   printf 'Authorization: Bearer %s\n' "$TOKEN" | curl --noproxy '*' -sS "http://$RIG:8082/status?change_id=$ID" -H @-
+   printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -q --noproxy '*' -sS -w '\n%{http_code}\n' \
+     "http://$RIG:8082/status?change_id=$ID" -H @-
    ```
 
    Wait at least 10 seconds between polls. The route answers `404` until the rig picks the request
@@ -1222,6 +1226,8 @@ Before you start:
    Stop and look at the rig itself if the answer is still `404` after ten minutes, if it stays
    `started` for more than three hours, or if the rig does not come back from its reboot. Do not
    send the update again until you know what happened.
+
+4. Run `unset TOKEN` when you are done, so the token does not stay in the shell.
 
 `GET :8082/update/status` answers with the rig's latest shared result, which a later update or check
 replaces, so do not use it to follow one request. The other answers, the request limits and every
