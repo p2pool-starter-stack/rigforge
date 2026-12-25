@@ -54,7 +54,7 @@ on, to show nothing since has moved the numbers.
 ## Fixture run, container (this script)
 
 Raw rows: `results/refresh-fixture-container.tsv`. A Linux container on an
-otherwise idle 8-core host, warm cache, 7 measured repetitions after 1
+8-core host, warm cache, 7 measured repetitions after 1
 discarded warm-up, three arms interleaved. Median, with the spread in
 brackets.
 
@@ -164,5 +164,6 @@ is the only per-program figure it reports.
 At one tick per 15 seconds there are 5,760 ticks a day. On the fixture the
 post-#818 arm costs 0.240 CPU-seconds per tick, about 23 CPU-minutes a day,
 against about 57 for the pre-#818 arm. A mining rig's real cost includes
-contention with the miner, which none of these runs measured. No
+contention with the miner, which these fixture runs
+were not set up to measure. No
 hashrate impact is claimed by this report.
