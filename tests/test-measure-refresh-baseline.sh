@@ -36,7 +36,9 @@ if [ "$(uname -s)" != Linux ]; then
     fi
 fi
 
-if [ "$(uname -s)" = Linux ]; then
+if [ "$(uname -s)" = Linux ] && ! command -v python3 >/dev/null 2>&1; then
+    echo "  SKIP: python3 not present (kcov container) — the measurement run is covered by the other CI jobs"
+elif [ "$(uname -s)" = Linux ]; then
     OUT="$(mktemp -d)/raw.tsv"
     if bash "$ROOT/tests/measure-refresh-baseline.sh" --reps 2 --warmup 1 --label control-arm --out "$OUT" >"$OUT.stdout" 2>"$OUT.stderr"; then
         ok "measurement run completes on Linux"

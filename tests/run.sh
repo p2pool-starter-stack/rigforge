@@ -7372,11 +7372,6 @@ assert_eq "api-refresh: tune.json still updates despite the health failure (#276
 assert_eq "api-refresh: summary.json still updates despite the health failure (#276)" "$(jq -r '.rigforge.xmrig_version' "$APIQ/data/summary.json")" "x"
 source "$ROOT/tests/test-api-refresh-liveness.sh"
 bash "$ROOT/tests/test-api-refresh-spawns.sh" "$SCRIPT" >/dev/null 2>&1 && ok "api-refresh starts a bounded number of programs and parses config as before (#818)" || bad "api-refresh starts a bounded number of programs and parses config as before (#818)" "regression failed"
-if command -v python3 >/dev/null 2>&1 || [ "$(uname -s)" != Linux ]; then
-    bash "$ROOT/tests/test-measure-refresh-baseline.sh" >/dev/null 2>&1 && ok "refresh baseline measurement reports medians, spawns and verb timings (#704)" || bad "refresh baseline measurement reports medians, spawns and verb timings (#704)" "regression failed"
-else
-    echo "  SKIP: python3 not present (kcov container) — the refresh baseline measurement suite runs in the other CI jobs"
-fi
 bash "$ROOT/tests/test-tune-files-regular.sh" "$SCRIPT" >/dev/null 2>&1 && ok "tune feed reads only regular files" || bad "tune feed reads only regular files" "regression failed"
 out="$( (RIGFORGE_HOME="$APIQ" bash "$SCRIPT" api-refresh </dev/null) 2>&1 || true)"
 if [ "$(uname -s)" = Linux ]; then

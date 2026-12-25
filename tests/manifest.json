@@ -50,6 +50,18 @@
       "needs": []
     },
     {
+      "name": "measure-refresh-baseline",
+      "file": "tests/test-measure-refresh-baseline.sh",
+      "phases": [],
+      "timeout_seconds": 300,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "staged-rebuild",
       "file": "tests/test-staged-rebuild.sh",
       "phases": [],
