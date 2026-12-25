@@ -106,6 +106,14 @@ with tempfile.TemporaryDirectory() as d:
         json.dump({"status": "applied"}, open(os.path.join(state, "status.json"), "w"))
         assert call("/update-check", MASTER)[0] == 202
         reset()
+        record = os.path.join(state, "update-status.json")
+        json.dump({"status": "started", "verb": "update"}, open(record, "w"))
+        code, body = call("/update-check", MASTER)
+        assert code == 409 and body["error"] == "an update is already in flight" and not staged("update-check-"), (code, body)
+        json.dump({"status": "applied", "verb": "update"}, open(record, "w"))
+        assert call("/update-check", MASTER)[0] == 202
+        os.unlink(record)
+        reset()
         old = time.time() - 3600
         active = os.path.join(state, "active-update-check")
         open(active, "w").write("1")
