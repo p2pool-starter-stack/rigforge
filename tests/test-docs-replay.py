@@ -2,6 +2,7 @@ import base64
 import ipaddress
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import unittest
@@ -251,7 +252,7 @@ class Sequence(unittest.TestCase):
         self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
         self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 21 +
                                       ["a" * 64 + "\n", "backups/rigforge-backup-20261117-010203.tar.gz\n"] +
-                                      [""] * 9)
+                                      [""] * 10)
         self.config = json.dumps({
             "pools": [{"url": f"fixture-{os.getpid()}:12345", "user": "docs-replay", "pass": "x"}],
             "DONATION": 0, "api_allow_from": "127.0.0.1/32"}).encode()
@@ -264,7 +265,7 @@ class Sequence(unittest.TestCase):
             replay(self.root, self.guest, self.config)
         commands = recipes(self.root)
         scripts = [call.args[0] for call in self.guest.run.call_args_list]
-        self.assertEqual(len(scripts), 33)
+        self.assertEqual(len(scripts), 34)
         self.assertIn("mktemp -d /opt/rigforge-docs.XXXXXX", scripts[0])
         self.assertNotIn("/tmp", scripts[0])
         self.assertTrue(scripts[1].endswith(commands["clone"]))
@@ -286,14 +287,27 @@ class Sequence(unittest.TestCase):
                               (25, "restore --yes backups/rigforge-backup-20261117-010203.tar.gz"),
                               (26, "E2E_RESTORED_CONFIG_SHA256=" + "a" * 64),
                               (27, "uninstall --yes"), (28, " removed "),
-                              (30, "RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh"), (31, " appliance ")):
+                              (30, "/dev/tcp/github.com/443"), (31, "RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh"),
+                              (32, " appliance ")):
             with self.subTest(marker=marker):
                 self.assertIn(marker, scripts[index])
         steps = [call.kwargs.get("step") for call in self.guest.run.call_args_list if call.kwargs.get("step")]
-        self.assertEqual(steps, ["candidate setup", "uninstall", "appliance config", "appliance setup", "appliance uninstall"])
+        self.assertEqual(steps, ["candidate setup", "uninstall", "appliance config", "network wait", "appliance setup",
+                                 "appliance uninstall"])
         self.assertTrue(all(call.kwargs.get("merge") for call in self.guest.run.call_args_list if call.kwargs.get("step")))
         self.assertEqual([call.args[0] for call in self.guest.reboot.call_args_list],
                          [commands["reboot"]] * 3)
+
+    def test_network_wait_is_bounded_and_succeeds_only_once_the_clone_host_accepts(self):
+        self.assertTrue(docs_replay.NETWORK_WAIT.startswith("timeout 180 bash -c "))
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            port = listener.getsockname()[1]
+            reachable = docs_replay.NETWORK_WAIT.replace("github.com/443", f"127.0.0.1/{port}")
+            self.assertEqual(subprocess.run(["bash", "-se"], input=reachable, text=True, timeout=30).returncode, 0)
+        unreachable = docs_replay.NETWORK_WAIT.replace("github.com/443", f"127.0.0.1/{port}").replace("180", "3")
+        self.assertEqual(subprocess.run(["bash", "-se"], input=unreachable, text=True, timeout=30).returncode, 124)
 
     def test_bad_digest_or_archive_path_stops_before_restore(self):
         for digest, archive, stop in (
