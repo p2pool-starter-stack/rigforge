@@ -212,8 +212,8 @@ checks their quick-start commands agree, and executes them unchanged through the
 guest agent. It inserts the prepared config before the documented dry run and
 setup. The battery installs the release pinned by the documentation first — the
 documented install itself is never swapped for the candidate — then moves the
-guest's checkout to the exact candidate commit with `git fetch`, `git checkout`
-and `rigforge.sh upgrade`, and runs the remaining legs there. Marker and command
+guest to the exact candidate commit through the control receiver, and runs the
+remaining legs there. Marker and command
 agreement lint runs in `tests/run.sh` without Python. The host-driver regression
 and guest-check negative controls run under `make test-suite`.
 
@@ -250,7 +250,9 @@ driver clones under `/opt`: `xmrig.service` sets `PrivateTmp=true`, which hides 
 and `/var/tmp` from the miner, so a checkout under either never starts it. A passing run
 emits only fixed progress messages. A failed guest step is reported with its name, exit
 code or signal and the last 4000 characters of its output (a step that times out has none
-to show); the verifier merges stderr into stdout and names the line of a failing command.
+to show). Before truncating, the driver replaces the exact configured strings for the pool
+URL, pool host and `api_allow_from` with `<pool-url>`, `<pool-host>` and `<api-allow-from>`
+placeholders; the verifier merges stderr into stdout and names the line of a failing command.
 That output goes to the job log and can name the guest or the fixture endpoint: do not
 paste it into public text. When xmrig is not
 active within the wait (after the reboot or after the upgrade), the verifier first
