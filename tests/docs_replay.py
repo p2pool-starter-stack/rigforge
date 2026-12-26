@@ -40,8 +40,10 @@ def recipes(root):
 
 
 class Guest:
-    def __init__(self, domain):
+    def __init__(self, domain, redactions=()):
         self.domain = str(uuid.UUID(domain))
+        self.redactions = sorted(((value, placeholder) for value, placeholder in redactions if value),
+                                 key=lambda pair: len(pair[0]), reverse=True)
 
     def virsh(self, *args):
         try:
@@ -100,6 +102,8 @@ class Guest:
         return "".join(parts)
 
     def _diagnostic(self, text):
+        for value, placeholder in self.redactions:
+            text = text.replace(value, placeholder)
         text = text.rstrip()
         if len(text) > 4000:
             text = "...<truncated>...\n" + text[-4000:]
@@ -188,6 +192,13 @@ def check_config(config):
         raise ReplayError("prepared pool must be a plain endpoint without credentials")
 
 
+def redactions(config):
+    data = json.loads(config)
+    url = data["pools"][0]["url"]
+    return ((url, "<pool-url>"), (urlsplit("//" + url).hostname or "", "<pool-host>"),
+            (data.get("api_allow_from", ""), "<api-allow-from>"))
+
+
 def main():
     root = Path(__file__).resolve().parent.parent
     if os.environ.get("E2E_DOCS_DISPOSABLE") != "1":
@@ -195,7 +206,7 @@ def main():
     domain = os.environ.get("E2E_DOCS_VM_UUID", "")
     config = Path(os.environ["E2E_DOCS_CONFIG"]).read_bytes()
     check_config(config)
-    replay(root, Guest(domain), config)
+    replay(root, Guest(domain, redactions(config)), config)
 
 
 if __name__ == "__main__":

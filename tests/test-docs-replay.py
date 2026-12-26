@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from docs_replay import Guest, PlatformError, ReplayError, block, check_config, recipes, replay
+from docs_replay import Guest, PlatformError, ReplayError, block, check_config, recipes, redactions, replay
 
 
 class Markers(unittest.TestCase):
@@ -85,6 +85,27 @@ class Agent(unittest.TestCase):
             with self.assertRaisesRegex(ReplayError,
                                         r"installed check failed \(exit 3\):\nstdout line\nstderr line"):
                 self.guest.run("true\n", label="installed check")
+
+    def test_exec_failure_redacts_pool_and_allowlist_before_truncation(self):
+        url = "fixture-pool.invalid:8332"
+        guest = Guest("00000000-0000-4000-8000-000000000001",
+                      redactions(json.dumps({"pools": [{"url": url}],
+                                             "api_allow_from": "10.11.12.13/32"}).encode()))
+        output = ("pool: " + url + " host fixture-pool.invalid\n"
+                  "pinned to 10.11.12.13/32\n" + "x" * 5000 + "\npool: " + url +
+                  " host fixture-pool.invalid pinned to 10.11.12.13/32\n")
+        status = {"exited": True, "exitcode": 1,
+                  "out-data": base64.b64encode(output.encode()).decode()}
+        with patch.object(guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as caught:
+                guest.run("true\n", label="documented setup")
+        message = str(caught.exception)
+        self.assertNotIn(url, message)
+        self.assertNotIn("fixture-pool.invalid", message)
+        self.assertNotIn("10.11.12.13/32", message)
+        self.assertIn("<pool-url>", message)
+        self.assertIn("<pool-host>", message)
+        self.assertIn("<api-allow-from>", message)
 
     def test_exec_success_returns_stdout_without_stderr(self):
         status = {"exited": True, "exitcode": 0,
