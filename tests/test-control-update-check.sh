@@ -20,7 +20,8 @@ cuc_run() {
     garble) printf '#!/bin/sh\necho "hello"\n' >"$d/pithead" ;;
     slow) printf '#!/bin/sh\nsleep 5\n' >"$d/pithead" ;;
     esac
-    [ -f "$d/pithead" ] && chmod +x "$d/pithead"
+    [ -f "$d/pithead" ] && chmod "${CUC_FILE_PERM:-755}" "$d/pithead"
+    chmod "${CUC_DIR_PERM:-755}" "$d"
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -40,6 +41,12 @@ cuc_run() {
         else
             RIGFORGE_PITHEAD_DIR="${CUC_PITHEAD_DIR:-$d}"
         fi
+        if [ "${CUC_ROOT:-}" = 1 ]; then
+            RIGFORGE_TRUST_USER="${CUC_OWNER:-$(command id -un)}"
+            mkdir -p "$d/bin"
+            printf '#!/bin/sh\n[ "$*" = "-u" ] && echo 0 || exec /usr/bin/id "$@"\n' >"$d/bin/id"
+            chmod +x "$d/bin/id"
+        fi
         CONTROL_UPDATE_CHECK_TIMEOUT=1
         RIGFORGE_CONTROL_STATE="$d/state"
         RIGFORGE_CONTROL_PROCESSING="$SANDBOX/cuc-proc"
@@ -57,7 +64,7 @@ cuc_run() {
             [ ! -e "$d/state/active-update-check" ] || echo active >>"$d/handoff"
         }
         set +e
-        PATH="$STUBS:$PATH" control_update_check >/dev/null 2>"$d/stderr"
+        PATH="$d/bin:$STUBS:$PATH" control_update_check >/dev/null 2>"$d/stderr"
     )
     cat "$d/state/update-check-status.json" 2>/dev/null
 }
@@ -86,6 +93,16 @@ s="$(cuc_run 1 slow free)"
 assert_contains "update-check: an updater that outlives the bound is cut off and recorded" "$s" "did not finish within 1 seconds"
 s="$(CUC_PITHEAD_DIR="$SANDBOX/cuc-run/no-such" cuc_run 1 offer free)"
 assert_contains "update-check: an appliance without the updater says so" "$s" "carries no pithead updater"
+cuc_trust() { printf '%s|%s|%s' "$(uj "$1" .status)" "$(uj "$1" .reason)" "$([ -e "$SANDBOX/cuc-run/ran" ] && echo ran || echo idle)"; }
+CUC_REFUSED="failed|refused: the image updater is not root-owned or is writable by others; nothing was changed|idle"
+s="$(CUC_ROOT=1 cuc_run 1 offer free)"
+assert_eq "update-check: a root oneshot runs an updater only its owner can write" "$(cuc_trust "$s")" "applied|null|ran"
+s="$(CUC_ROOT=1 CUC_FILE_PERM=775 cuc_run 1 offer free)"
+assert_eq "update-check: a root oneshot refuses an updater script its group can write, never running it" "$(cuc_trust "$s")" "$CUC_REFUSED"
+s="$(CUC_ROOT=1 CUC_DIR_PERM=777 cuc_run 1 offer free)"
+assert_eq "update-check: a root oneshot refuses an updater directory that others can write, never running it" "$(cuc_trust "$s")" "$CUC_REFUSED"
+s="$(CUC_ROOT=1 CUC_OWNER=nobody cuc_run 1 offer free)"
+assert_eq "update-check: a root oneshot refuses an updater the trusted user does not own, never running it" "$(cuc_trust "$s")" "$CUC_REFUSED"
 s="$(cuc_run 0 gh free)"
 assert_eq "update-check: a standalone check reports RigForge only, no OS, and says to use the git upgrade" "$(uj "$s" '.status + "|" + .update_check.kind + "|" + (.update_check.os | tostring) + "|" + .update_check.rigforge.running + "|" + .update_check.rigforge.available + "|" + (.update_check.rigforge.newer | tostring)')" "applied|standalone|null|1.20.0|1.21.0|true"
 assert_eq "update-check: a standalone check never runs the image updater" "$([ -e "$SANDBOX/cuc-run/ran" ] && echo ran || echo idle)" "idle"

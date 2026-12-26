@@ -822,8 +822,7 @@ How a change flows:
    **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
    within 60 seconds, every request from that address gets `429` until its oldest failure ages out
    of the window, and each failure is logged to the journal with the source address (never the
-   token). Update-scoped routes (`GET /update/status` and `POST /update`; `POST /update-check` joins them with
-   #700) accept only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`:
+   token). Update-scoped routes (`GET /update/status`, `POST /update` and `POST /update-check`) accept only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`:
    a missing, wrong or derived read token gets `401`, an ungranted named token `403`, and a request
    that would start an update while one is staged or running `409`. `/upgrade` keeps its current
    any-configured-token access. At most
@@ -865,7 +864,9 @@ How a change flows:
    On an **appliance** the oneshot runs the image's `./pithead rig-update check` from `/data/pithead`
    (the directory that holds the image's `pithead` script and its `machine-role`), which starts the
    image's on-demand Tor client, reads the release channel, and stops Tor again; nothing is
-   downloaded or installed. `os.available` is the release the channel offers (`newer` is false
+   downloaded or installed. As with the update applier below, root refuses to run an updater
+   directory or script that is not root-owned or that others can write, and the check ends as
+   `failed` with that reason. `os.available` is the release the channel offers (`newer` is false
    when it equals the running version), `rigforge.available` is `null` because RigForge travels
    inside the OS bundle, and `note` carries the channel's own warning when its listing looks stale
    or replayed (one of two fixed sentences, never the updater's own wording). `listing_seen_at` is
@@ -940,7 +941,8 @@ How a change flows:
    with a reason. On a DIY rig — no appliance Tor posture and no `tor_socks5` in `config.json` —
    the route is refused with `403` and a reason naming the git `/upgrade` path as the DIY route.
    Single flight is receiver-side and applier-side together: a second `POST /update` while an
-   `update-*.json` intent is staged or an update is running gets `409`, and the applier's control
+   `update-*.json` intent is staged or an update is running gets `409`, as does one made while an
+   update check is staged or running (retry when the check ends, at most a few minutes), and the applier's control
    lock claims the staged intent so the two cannot disagree. An accepted intent is staged as
    `update-*.json` in the spool, counted in the same 20-request queue cap as the other verbs.
 

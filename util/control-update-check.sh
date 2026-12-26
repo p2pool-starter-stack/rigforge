@@ -19,10 +19,15 @@ _control_update_check_run() {
     if [ "${RIGFORGE_APPLIANCE:-0}" = 1 ]; then
         out=$(
             cd "${RIGFORGE_PITHEAD_DIR:-/data/pithead}" 2>/dev/null && [ -f ./pithead ] && [ -x ./pithead ] || exit 127
+            _control_update_trusted . ./pithead || exit 126
             timeout "${CONTROL_UPDATE_CHECK_TIMEOUT:-240}" ./pithead rig-update check 2>&1
         ) || rc=$?
         if [ "$rc" -eq 127 ] && [ -z "$out" ]; then
             UPDATE_CHECK_FAIL="this appliance image carries no pithead updater; nothing was checked"
+            return 1
+        fi
+        if [ "$rc" -eq 126 ] && [ -z "$out" ]; then
+            UPDATE_CHECK_FAIL="refused: the image updater is not root-owned or is writable by others; nothing was changed"
             return 1
         fi
         printf '%s\n' "$out" | while IFS= read -r line; do printf 'control-update-check: %s\n' "$line" >&2; done

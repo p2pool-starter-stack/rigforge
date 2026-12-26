@@ -325,6 +325,9 @@ def update_request(state_dir, stage, body, cfg_path, running):
         staged["tag"] = tag
     if coord is not None:
         staged["coordinator_version"] = ".".join(str(x) for x in coord)
+    busy = update_check_blocker(state_dir)
+    if busy:
+        return 409, "Conflict", {"error": busy}
     return stage_response(state_dir, stage, "update", json.dumps(staged).encode(), os.urandom(8).hex())
 
 try:

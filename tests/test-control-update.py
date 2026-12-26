@@ -175,6 +175,14 @@ with tempfile.TemporaryDirectory() as d:
         assert len(names) == 1 and names[0].startswith("update-"), names
         assert json.load(open(os.path.join(state, "spool", names[0]))) == {"tag": "v1.20.0", "coordinator_version": "1.20.0"}
         assert call(base, MASTER, {"tag": "v1.21.0"})[0] == 409
+        os.rename(os.path.join(state, "spool", names[0]), os.path.join(d, "taken.json"))
+        for marker in (os.path.join(state, "spool", "update-check-" + "a" * 16 + ".json"), os.path.join(state, "active-update-check")):
+            open(marker, "w").close()
+            code, body = call(base, MASTER, {})
+            assert code == 409 and b"an update check is already in flight" in body, (marker, code, body)
+            assert not [n for n in staged_files() if not n.startswith("update-check-")]
+            os.unlink(marker)
+        os.rename(os.path.join(d, "taken.json"), os.path.join(state, "spool", names[0]))
         assert call(base, "tok-g", {})[0] == 409
         os.unlink(os.path.join(state, "spool", names[0]))
         code, body = call(base, MASTER, {})
