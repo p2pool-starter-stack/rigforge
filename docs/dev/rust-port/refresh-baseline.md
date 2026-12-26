@@ -40,7 +40,8 @@ root; no cold run is claimed here. Peak RSS is the `%M` of GNU
 verb's tree and not the measuring harness; a host without `/usr/bin/time`
 reports it as unavailable. CPU time is the harness's child accounting and
 includes `time` itself, well under a millisecond. The raw file records the
-commit of each arm, with `-dirty` when its tree had uncommitted changes.
+commit of each arm, with `-dirty` when `rigforge.sh`, `util/`, `VERSION` or
+the harness differed from it.
 
 The verbs are `version` (script parse and start-up, almost no spawns),
 `api-refresh`, `status`, `doctor --json` and `apply --dry-run`. `doctor
@@ -104,22 +105,22 @@ stand-ins skip checks the shell makes, so they are a ceiling, not a product.
 
 ## KVM guest
 
-Raw rows: `results/refresh-kvm-guest.tsv`, from `rigforge/tier4-kvm` job 5419
-at `06c00c9`. The documented clone in the guest checks out the released tag,
+Raw rows: `results/refresh-kvm-guest.tsv`, from `rigforge/tier4-kvm` job 5436
+at `78f7a55`. The documented clone in the guest checks out the released tag,
 so the `docs_replay` driver fetches the commit under test into a second
 directory after setup has installed `jq`, and measures there. Single arm,
-warm cache, 3 measured repetitions after 1 discarded warm-up, so this run is
-below the five repetitions of the other two and is read as a cross-check.
-Median, with the spread in brackets. The measurement step passed; the job as
-a whole failed in a later check that also fails on `develop` (#964).
+warm cache, 5 measured repetitions after 1 discarded warm-up, no `xmrig`
+process running. Median, with the spread in brackets. The measurement step
+passed; the job as a whole failed in a later check that also fails on
+`develop` (#964).
 
 | Verb | Wall s | CPU s | Peak RSS KiB | Counted programs | of which `jq` |
 |---|---|---|---|---|---|
-| `version` | 0.072 (0.002) | 0.073 (0.002) | 10112 | 3 | 0 |
-| `api-refresh` | 0.414 (0.017) | 0.478 (0.019) | 11008 | 88 | 52 |
-| `status` | 0.264 (0.014) | 0.293 (0.012) | 10112 | 41 | 32 |
-| `doctor --json` | 0.342 (0.009) | 0.362 (0.010) | 9984 | 69 | 38 |
-| `apply --dry-run` | 0.306 (0.009) | 0.342 (0.008) | 11008 | 57 | 36 |
+| `version` | 0.071 (0.002) | 0.072 (0.003) | 10112 | 3 | 0 |
+| `api-refresh` | 0.416 (0.032) | 0.483 (0.036) | 11008 | 87 | 52 |
+| `status` | 0.258 (0.004) | 0.285 (0.006) | 9984 | 41 | 32 |
+| `doctor --json` | 0.315 (0.002) | 0.330 (0.004) | 10112 | 60 | 37 |
+| `apply --dry-run` | 0.298 (0.006) | 0.332 (0.007) | 11008 | 54 | 36 |
 
 ## Rig-class host
 

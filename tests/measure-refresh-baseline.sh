@@ -188,7 +188,7 @@ _measure_commit() {
         printf 'unknown\n'
         return 0
     }
-    if [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ]; then
+    if [ -n "$(git -C "$dir" status --porcelain -- rigforge.sh util VERSION tests/measure-refresh-baseline.sh 2>/dev/null)" ]; then
         sha="$sha-dirty"
     fi
     printf '%s\n' "$sha"

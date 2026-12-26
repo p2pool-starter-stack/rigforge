@@ -121,6 +121,8 @@ elif [ "$(uname -s)" = Linux ]; then
     git -C "$GD" init -q && git -C "$GD" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x
     clean="$(_measure_commit "$GD")"
     printf x >"$GD/f"
+    eq "an unrelated file does not mark the measured code dirty" "$(_measure_commit "$GD")" "$clean"
+    printf x >"$GD/rigforge.sh"
     dirty="$(_measure_commit "$GD")"
     [ "$dirty" = "$clean-dirty" ] && ok "a dirty tree is marked in the recorded commit" || bad "a dirty tree is marked in the recorded commit" "$clean vs $dirty"
     rm -rf "$GD"
