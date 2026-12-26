@@ -1,6 +1,8 @@
+use std::io::Read;
+
 use crate::emit::pretty;
 use crate::error::{Error, Result};
-use crate::json::{Value, parse_one};
+use crate::json::{Value, parse_all};
 use crate::limits::CONFIG;
 use crate::num::JqMode;
 use crate::ops::{alt, jq_len, set_key};
@@ -135,9 +137,59 @@ fn redact_value(value: Value) -> Result<Value> {
 }
 
 pub fn redact_bytes(input: &[u8]) -> Result<Vec<u8>> {
-    let value = parse_one(input, &CONFIG)?;
-    let redacted = redact_value(value)?;
-    let mut out = pretty(&redacted, JqMode::Literal);
-    out.push('\n');
+    let mut out = String::new();
+    let mut last = Ok(());
+    for doc in parse_all(input, &CONFIG)? {
+        last = redact_value(doc).map(|redacted| {
+            out.push_str(&pretty(&redacted, JqMode::Literal));
+            out.push('\n');
+        });
+    }
+    last?;
     Ok(out.into_bytes())
+}
+
+const CHUNK: usize = 64 * 1024;
+
+fn is_json_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+pub fn redact_reader<R: Read>(mut reader: R) -> Result<Vec<u8>> {
+    let mut compact: Vec<u8> = Vec::new();
+    let mut chunk = vec![0u8; CHUNK];
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut spaced = false;
+    loop {
+        let read = reader.read(&mut chunk).map_err(|_| Error::Syntax)?;
+        if read == 0 {
+            break;
+        }
+        for &byte in chunk.iter().take(read) {
+            if in_string {
+                compact.push(byte);
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == b'"' {
+                    in_string = false;
+                }
+            } else if is_json_space(byte) {
+                if !spaced {
+                    compact.push(b' ');
+                }
+                spaced = true;
+            } else {
+                spaced = false;
+                in_string = byte == b'"';
+                compact.push(byte);
+            }
+            if compact.len() > CONFIG.bytes {
+                return Err(Error::Size);
+            }
+        }
+    }
+    redact_bytes(&compact)
 }

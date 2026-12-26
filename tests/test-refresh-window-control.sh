@@ -66,6 +66,7 @@ source "$ROOT/tests/e2e-pithead-control.sh"
 phase() { :; }
 appliance_pool_refusal() { :; }
 control_restart_leg() { :; }
+control_release_leg() { :; }
 ok() { printf '%s\n' "$1"; }
 bad() {
     printf '%s\n' "$1" >&2

@@ -82,7 +82,7 @@ word `rigforge.sh` actually passes to `_control_status` AND every `"status": "<w
 source, `grep` over call sites — not a hand-maintained list, and not just one side of the wire). A
 new status word landing in *either* file can't land without the guard noticing, fixture or not.
 Current vocabulary: `applied`, `failed`, `noop`, `pending`, `rejected`, `rolled_back`, `started`,
-`throttled`. `noop`/`throttled`/`started` are the non-terminal / idempotent additions from #320;
+`superseded`, `throttled`. `superseded` (#817) is the terminal record of a staged change a newer one replaced before it ran. `noop`/`throttled`/`started` are the non-terminal / idempotent additions from #320;
 `pending` (#344) is `stage_pending()`'s own non-terminal status for a change accepted but not yet
 run — it never comes from `_control_status`, only from the receiver itself.
 

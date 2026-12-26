@@ -37,6 +37,7 @@ T="$D/tree"
 mkdir -p "$T" "$D/work"
 cp "$SCRIPT" "$T/rigforge.sh"
 cp -R "$SRC/util" "$T/util"
+sed -i.bak 's/^_IMPL_NATIVE_VERBS=.*/_IMPL_NATIVE_VERBS=""/' "$T/util/impl-handover.sh"
 MARK="$T/.rigforge-impl"
 
 T2="$D/t2"
@@ -228,6 +229,7 @@ cat >"$D/probe.sh" <<'PROBE'
 printf 'argv0=%s\n' "$(ps -o args= -p $$ | cut -d' ' -f1)"
 printf 'argc=%s\n' "$#"
 for a in "$@"; do printf 'arg=%s\n' "$a"; done
+printf 'script=%s\n' "$RIGFORGE_SCRIPT"
 printf 'home=%s\nxv=%s\nxc=%s\napp=%s\nclk=%s\n' "$RIGFORGE_HOME" "$XMRIG_VERSION" "$XMRIG_COMMIT" "$RIGFORGE_APPLIANCE" "$MIN_CLOCK_PCT"
 echo to-stderr >&2
 exit 7
@@ -246,6 +248,7 @@ check "exec replaced the shell" "" "$(printf '%s' "$out" | grep returned || true
 has "exec -a passes the name the script was called by" "argv0=stand-in-name" "$out"
 has "the argv is passed unchanged" "$(printf 'argc=2\narg=first\narg=second word')" "$out"
 has "RIGFORGE_HOME is the script directory" "home=$T" "$out"
+has "RIGFORGE_SCRIPT names the script that handed over" "script=$T/rigforge.sh" "$out"
 check "the four load-time values equal the sourced shell's" "$want" "$(printf '%s\n' "$out" | grep -E '^(xv|xc|app|clk)=')"
 out=$(RIGFORGE_HOME="$D/home" RIGFORGE_IMPL=rust RIGFORGE_BIN="$shell_bin" bash -c 'source "$1"; _IMPL_NATIVE_VERBS="$2"; _impl_handover "$2"' x "$T/rigforge.sh" "$D/probe.sh" 2>/dev/null)
 has "an explicit RIGFORGE_HOME is passed on" "home=$D/home" "$out"
@@ -323,7 +326,7 @@ check "the util file names no program to start" 0 "$(grep -cE '\$\(|`' "$SRC/uti
 echo "== unit: every rigforge.sh verb a unit template runs is one the dispatcher knows =="
 verbs=$(printf '%s\n' "$block" | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n')
 units=$(cd "$SRC" && grep -hE 'Exec[A-Za-z]*=' systemd/*.template rigforge.sh | grep -oE 'rigforge\.sh"? +[a-z-]+' | awk '{print $2}' | sort -u)
-check "the units run the six scheduled verbs and msr-apply" "api-refresh autotune control-apply control-restart control-upgrade msr-apply watchdog" "$(printf '%s ' $units | sed 's/ $//')"
+check "the units run the seven scheduled verbs and msr-apply" "api-refresh autotune control-apply control-restart control-update control-upgrade msr-apply watchdog" "$(printf '%s ' $units | sed 's/ $//')"
 for u in $units; do
     check "dispatcher knows the unit verb $u" yes "$(printf '%s\n' "$verbs" | grep -qx -- "$u" && echo yes || echo no)"
 done

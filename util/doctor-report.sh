@@ -44,6 +44,32 @@ _bundle_topology() {
     rm -f "$out"
 }
 
+_bundle_regular() {
+    [ ! -L "$1" ] || return 2
+    [ -f "$1" ] || return 3
+    (
+        exec 9<"$1" || exit 3
+        { [ ! -L "$1" ] && [ "$1" -ef /dev/fd/9 ]; } || exit 2
+        shift
+        "$@" <&9
+    )
+}
+
+_bundle_member() {
+    local src="$1" name="$2" rc=0
+    shift 2
+    _bundle_regular "$src" "$@" >"$STAGE_DIR/$name" 2>/dev/null || rc=$?
+    [ "$rc" -eq 0 ] && _take "$name" && return 0
+    rm -f "$STAGE_DIR/$name"
+    [ "$rc" -ne 2 ] || _skip "$name(not-regular-file)"
+}
+
+_bundle_publish() {
+    [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
+    ln "$1" "$2" 2>/dev/null && return 0
+    [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$1" "$2" 2>/dev/null
+}
+
 doctor_json() (
     local _DR_JSON_FILE rc=0 version
     command -v jq >/dev/null 2>&1 || error "doctor --json requires jq."
