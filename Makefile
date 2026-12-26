@@ -71,7 +71,7 @@ test-e2e: ## Full end-to-end run in disposable Linux containers (needs Docker)
 	bash tests/e2e/linux.sh
 	bash tests/test-deb-install.sh
 
-e2e-docs-replay: ## Replay documented setup and two reboots in an explicitly supplied disposable KVM guest
+e2e-docs-replay: ## Replay documented setup and three reboots in an explicitly supplied disposable KVM guest
 	python3 tests/docs_replay.py
 
 test-e2e-macos: ## Native macOS e2e: real rigforge.sh (brew/git/cmake stubbed) — BSD sed, launchd, nohup (macOS only, best effort, not run in CI)

@@ -1342,7 +1342,7 @@ install_api() {
     fi
     if [ "${API_MODE:-disabled}" = "disabled" ]; then
         if [ -f "$svc" ] || [ -f "$rtmr" ]; then
-            sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-api.service rigforge-api-refresh.timer 2>/dev/null || true
+            _disable_units rigforge-api.service rigforge-api-refresh.timer
             sudo rm -f "$svc" "$rsvc" "$rtmr"
             sudo systemctl daemon-reload 2>/dev/null || true
             log "Sister API disabled."
@@ -2149,12 +2149,12 @@ uninstall() {
         log "Left system user '$_mu' in place — remove it yourself with: sudo userdel $_mu"
     fi
     if [ -f "$SYSTEMD_DIR/rigforge-api.socket" ] || [ -f "$SYSTEMD_DIR/rigforge-api.service" ]; then
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-api.socket rigforge-api.service rigforge-api-refresh.timer 2>/dev/null || true
+        _disable_units rigforge-api.socket rigforge-api.service rigforge-api-refresh.timer
         sudo rm -f "$SYSTEMD_DIR/rigforge-api.socket" "$SYSTEMD_DIR/rigforge-api@.service" \
             "$SYSTEMD_DIR/rigforge-api.service" "$SYSTEMD_DIR/rigforge-api-refresh.service" "$SYSTEMD_DIR/rigforge-api-refresh.timer"
     fi
     if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-restart.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-update.path" ]; then
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path 2>/dev/null || true
+        _disable_units rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path
         sudo rm -f "$SYSTEMD_DIR/rigforge-control.service" "$SYSTEMD_DIR/rigforge-control-apply.service" "$SYSTEMD_DIR/rigforge-control-apply.path" \
             "$SYSTEMD_DIR/rigforge-control-upgrade.service" "$SYSTEMD_DIR/rigforge-control-upgrade.path" \
             "$SYSTEMD_DIR"/rigforge-control-{restart,update}.{service,path}

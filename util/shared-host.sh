@@ -305,3 +305,10 @@ _shared_host_status_report() {
     out=$(_shared_host_report 2>&1) || true
     if [ -n "$out" ]; then printf '%s\n' "$out"; fi
 }
+
+_disable_units() {
+    local u
+    for u in "$@"; do
+        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now "$u" 2>/dev/null || true
+    done
+}

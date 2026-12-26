@@ -667,7 +667,7 @@
       "name": "docs-replay",
       "file": "tests/docs_replay.py",
       "phases": [],
-      "timeout_seconds": 900,
+      "timeout_seconds": 14400,
       "inputs": [
         "E2E_DOCS_DISPOSABLE",
         "E2E_DOCS_VM_UUID",
