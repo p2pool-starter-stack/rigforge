@@ -77,6 +77,36 @@ class Agent(unittest.TestCase):
                 with self.assertRaises(ReplayError):
                     self.guest.run("true\n")
 
+    def test_exec_failure_names_step_exit_and_output(self):
+        status = {"exited": True, "exitcode": 3,
+                  "out-data": base64.b64encode(b"stdout line\n").decode(),
+                  "err-data": base64.b64encode(b"stderr line\n").decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaisesRegex(ReplayError,
+                                        r"installed check failed \(exit 3\):\nstdout line\nstderr line"):
+                self.guest.run("true\n", label="installed check")
+
+    def test_exec_success_returns_stdout_without_stderr(self):
+        status = {"exited": True, "exitcode": 0,
+                  "out-data": base64.b64encode(b"value\n").decode(),
+                  "err-data": base64.b64encode(b"warning\n").decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            self.assertEqual(self.guest.run("true\n"), "value\n")
+
+    def test_platform_error_names_the_step(self):
+        with patch.object(self.guest, "agent", side_effect=PlatformError("libvirt command failed")):
+            with self.assertRaisesRegex(PlatformError, "documented setup: libvirt command failed"):
+                self.guest.run("true\n", label="documented setup")
+
+    def test_exec_failure_output_is_bounded_to_tail(self):
+        status = {"exited": True, "exitcode": 1,
+                  "out-data": base64.b64encode(b"x" * 9000 + b"tail").decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as caught:
+                self.guest.run("true\n", label="documented setup")
+        self.assertLess(len(str(caught.exception)), 4300)
+        self.assertTrue(str(caught.exception).endswith("tail"))
+
     def test_exec_preserves_script_and_decodes_output(self):
         status = {"exited": True, "exitcode": 0,
                   "out-data": base64.b64encode(b"done\n").decode()}
@@ -116,7 +146,7 @@ class Sequence(unittest.TestCase):
         self.root = Path(__file__).resolve().parent.parent
         self.guest = Mock()
         self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-        self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 9
+        self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 9
 
     def test_documents_drive_commands_across_both_reboots(self):
         with patch("builtins.print"):
@@ -134,6 +164,12 @@ class Sequence(unittest.TestCase):
         self.assertIn(" removed ", scripts[9])
         self.assertEqual([call.args[0] for call in self.guest.reboot.call_args_list],
                          [commands["reboot"], commands["reboot"]])
+
+    def test_checkout_is_visible_to_a_miner_unit_with_private_tmp(self):
+        self.assertIn("PrivateTmp=true", (self.root / "systemd/xmrig.service.template").read_text())
+        with patch("builtins.print"):
+            replay(self.root, self.guest, b"{}")
+        self.assertNotRegex(self.guest.run.call_args_list[0].args[0], r"(/var)?/tmp/")
 
     def test_persistent_domain_is_refused_before_mutation(self):
         self.guest.virsh.side_effect = None
@@ -155,7 +191,7 @@ class Sequence(unittest.TestCase):
         self.guest.run.assert_not_called()
 
     def test_failed_dry_run_check_prevents_setup(self):
-        self.guest.run.side_effect = ["/var/tmp/rigforge-docs.TEST\n"] + [""] * 4 + [ReplayError("changed")]
+        self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 4 + [ReplayError("changed")]
         with self.assertRaisesRegex(ReplayError, "changed"):
             replay(self.root, self.guest, b"{}")
         self.guest.reboot.assert_not_called()
