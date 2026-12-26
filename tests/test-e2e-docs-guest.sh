@@ -363,6 +363,57 @@ no_stamp="$(CASE_PHASE=upgrade-leg guest586 FAKE_INSTALLED=1 E2E_CONTROL_TOKEN=t
 assert_rc "refused leg fails without a throttle stamp" "$?" 1
 assert_contains "missing throttle stamp is explicit" "$no_stamp" "no throttle stamp"
 
+HEAD_586="$(printf 'a%.0s' {1..40})"
+forward586() {
+    : >"$T586/ctrlstate/upgrade-last"
+    CASE_PHASE=upgrade-leg guest586 FAKE_INSTALLED=1 E2E_CONTROL_TOKEN=t E2E_UPGRADE_LEG=forward E2E_EXPECTED_HEAD="$HEAD_586" "$@" 2>&1
+}
+rm -f "$T586/state/upgrade-tag"
+no_mirror="$(forward586 FAKE_CONTROL_STATUS=applied)"
+assert_contains "forward leg refuses to run without the mirror" "$no_mirror" "local mirror state is missing"
+echo v1.19.1000 >"$T586/state/upgrade-tag"
+forward586 FAKE_CONTROL_STATUS=applied >/dev/null
+assert_rc "forward leg proves an applied remote upgrade onto the candidate" "$?" 0
+assert_rc "forward leg clears the throttle stamp the refused leg left" "$([ -e "$T586/ctrlstate/upgrade-last" ] && echo 1 || echo 0)" 0
+rolled="$(forward586 FAKE_CONTROL_STATUS=rolled_back)"
+assert_rc "forward leg fails a rolled-back upgrade" "$?" 1
+assert_contains "rolled-back forward leg is explicit" "$rolled" "ended 'rolled_back'"
+off_head="$(forward586 FAKE_CONTROL_STATUS=applied FAKE_HEAD="$(printf 'b%.0s' {1..40})")"
+assert_rc "forward leg fails when the upgrade lands elsewhere" "$?" 1
+assert_contains "forward leg head mismatch is explicit" "$off_head" "did not land on the candidate commit"
+rm -f "$T586/state/upgrade-tag"
+
+M586="$T586/mirror"
+git586() { git -c user.name=fixture -c user.email=fixture@localhost -c init.defaultBranch=main "$@"; }
+git586 init --quiet "$M586/origin"
+echo 1.19.0 >"$M586/origin/VERSION"
+git586 -C "$M586/origin" add VERSION
+git586 -C "$M586/origin" commit --quiet -m release
+git586 clone --quiet "$M586/origin" "$M586/clone"
+git586 -C "$M586/origin" checkout --quiet -b candidate
+git586 -C "$M586/origin" commit --quiet --allow-empty -m candidate
+cand586="$(git -C "$M586/origin" rev-parse HEAD)"
+git -C "$M586/clone" fetch --quiet origin "$cand586"
+git -C "$M586/clone" merge-base --is-ancestor "$cand586" origin/main
+assert_rc "the candidate is not on origin/main before the mirror" "$?" 1
+mirror586() {
+    E2E_EXPECTED_HEAD="$cand586" bash "$ROOT/tests/e2e-docs-guest.sh" "$1" "$M586/clone" "$M586/state" 2>&1
+}
+mirror586 mirror-setup >/dev/null
+assert_rc "mirror setup runs against real git" "$?" 0
+git -C "$M586/clone" fetch --quiet --tags origin
+assert_eq_586 "the mirror tags the candidate one patch series above the installed release" "$(git -C "$M586/clone" rev-parse -q --verify 'refs/tags/v1.19.1000^{commit}')" "$cand586"
+git -C "$M586/clone" merge-base --is-ancestor "$cand586" origin/main
+assert_rc "the tagged candidate passes the product's origin/main ancestry guard" "$?" 0
+mirror586 mirror-restore >/dev/null
+assert_rc "mirror restore runs against real git" "$?" 0
+assert_eq_586 "origin is restored" "$(git -C "$M586/clone" remote get-url origin)" "$M586/origin"
+git -C "$M586/clone" merge-base --is-ancestor "$cand586" origin/main
+assert_rc "restored origin/main no longer holds the candidate" "$?" 1
+assert_eq_586 "the synthetic tag and mirror are removed" "$(git -C "$M586/clone" tag -l)$([ -e "$M586/state/upgrade-mirror.git" ] && echo mirror)" ""
+again="$(E2E_EXPECTED_HEAD=nothex bash "$ROOT/tests/e2e-docs-guest.sh" mirror-setup "$M586/clone" "$M586/state" 2>&1)"
+assert_contains "mirror setup refuses a missing candidate" "$again" "expected candidate commit is missing"
+
 : >"$T586/curl-count"
 : >"$T586/nft-present"
 bad_head="$(CASE_PHASE=upgraded guest586 FAKE_INSTALLED=1 FAKE_PEER=present E2E_EXPECTED_HEAD="$(printf 'b%.0s' {1..40})" 2>&1)"

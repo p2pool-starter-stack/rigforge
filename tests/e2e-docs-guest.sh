@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 usage() {
-    echo "usage: $0 <baseline|dry-run-check|installed|allowlist-refuse|allowlist-accept|control-apply|control-revert|upgrade-leg|upgraded|reapplied|restored|appliance|appliance-removed|removed> <clone-root> <state-dir>" >&2
+    echo "usage: $0 <baseline|dry-run-check|installed|allowlist-refuse|allowlist-accept|control-apply|control-revert|mirror-setup|upgrade-leg|mirror-restore|upgraded|reapplied|restored|appliance|appliance-removed|removed> <clone-root> <state-dir>" >&2
     exit 2
 }
 
@@ -543,9 +543,47 @@ phase_control_revert() {
     _assert_accepted_shares
 }
 
+phase_mirror_setup() {
+    local mirror="$STATE_DIR/upgrade-mirror.git" version tag origin
+    [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "expected candidate commit is missing"
+    version="$(tr -d '[:space:]' <"$CLONE_ROOT/VERSION")"
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "installed VERSION is not a release version"
+    tag="v${version%.*}.$((${version##*.} + 1000))"
+    origin="$(git -C "$CLONE_ROOT" remote get-url origin)" || fail "origin is unreadable"
+    git -C "$CLONE_ROOT" fetch --quiet origin "$EXPECTED_HEAD" || fail "the candidate commit could not be fetched"
+    git init --quiet --bare "$mirror" || fail "the local upgrade mirror could not be created"
+    git -C "$CLONE_ROOT" push --quiet "$mirror" "$EXPECTED_HEAD:refs/heads/main" || fail "the local upgrade mirror could not be filled"
+    git -C "$mirror" tag "$tag" "$EXPECTED_HEAD" || fail "the candidate could not be tagged in the local mirror"
+    printf '%s\n' "$origin" >"$STATE_DIR/origin-url"
+    printf '%s\n' "$tag" >"$STATE_DIR/upgrade-tag"
+    git -C "$CLONE_ROOT" remote set-url origin "$mirror" || fail "origin could not be pointed at the local mirror"
+}
+
+phase_mirror_restore() {
+    local origin tag
+    [ -f "$STATE_DIR/origin-url" ] && [ -f "$STATE_DIR/upgrade-tag" ] || fail "the local mirror state is missing"
+    origin="$(cat "$STATE_DIR/origin-url")"
+    tag="$(cat "$STATE_DIR/upgrade-tag")"
+    git -C "$CLONE_ROOT" remote set-url origin "$origin" || fail "origin could not be restored"
+    git -C "$CLONE_ROOT" tag -d "$tag" >/dev/null || fail "the local upgrade tag could not be removed"
+    git -C "$CLONE_ROOT" fetch --quiet --prune origin || fail "the restored origin could not be fetched"
+    rm -rf "$STATE_DIR/upgrade-mirror.git"
+}
+
 phase_upgrade_leg() {
-    local before_head before_version payload
+    local before_head before_version payload tag
     case "$UPGRADE_LEG" in
+    forward)
+        [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "expected candidate commit is missing"
+        [ -f "$STATE_DIR/upgrade-tag" ] || fail "the local mirror state is missing"
+        tag="$(cat "$STATE_DIR/upgrade-tag")"
+        systemctl is-active --quiet rigforge-control.service || fail "control receiver is not active"
+        rm -f "$CONTROL_STATE_DIR/upgrade-last"
+        _control_post_and_poll upgrade "{\"version\":\"$tag\"}" applied
+        [ "$(git -C "$CLONE_ROOT" rev-parse HEAD)" = "$EXPECTED_HEAD" ] || fail "the remote upgrade did not land on the candidate commit"
+        systemctl is-active --quiet xmrig.service || fail "xmrig is not active after the forward leg"
+        return 0
+        ;;
     noop | refused) ;;
     *) fail "upgrade leg is not selected" ;;
     esac
@@ -858,7 +896,9 @@ allowlist-refuse) phase_allowlist_refuse ;;
 allowlist-accept) phase_allowlist_accept ;;
 control-apply) phase_control_apply ;;
 control-revert) phase_control_revert ;;
+mirror-setup) phase_mirror_setup ;;
 upgrade-leg) phase_upgrade_leg ;;
+mirror-restore) phase_mirror_restore ;;
 upgraded) phase_upgraded ;;
 reapplied) phase_reapplied ;;
 restored) phase_restored ;;

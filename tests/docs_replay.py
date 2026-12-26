@@ -198,11 +198,12 @@ def replay(root, guest, config):
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=refused E2E_CONTROL_PROBE_TAG={PROBE_TAG} "
               f"{check} upgrade-leg {args}\n", timeout=900, label="upgrade refused leg")
     print("PASS: remote-upgrade chain reached noop and refused a forged tag with the checkout intact", flush=True)
-    guest.run(f"cd {quoted}/rigforge\ngit fetch --quiet --tags origin\n"
-              f"git fetch --quiet origin {commit}\ngit checkout --quiet --force FETCH_HEAD\n"
-              "sudo ./rigforge.sh upgrade\n", timeout=2400, label="upgrade to the candidate")
+    guest.run(f"E2E_EXPECTED_HEAD={commit} {check} mirror-setup {args}\n", timeout=600, label="local upgrade mirror")
+    guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=forward E2E_EXPECTED_HEAD={commit} E2E_CONTROL_TIMEOUT=900 "
+              f"{check} upgrade-leg {args}\n", timeout=1200, label="remote upgrade to the candidate")
+    guest.run(f"{check} mirror-restore {args}\n", timeout=600, label="restore origin")
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} upgraded {args}\n", timeout=900, label="upgraded check")
-    print("PASS: upgrade from the previous release to the candidate checkout kept shares landing", flush=True)
+    print("PASS: remote upgrade from the previous release to the candidate kept shares landing", flush=True)
     guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600, label="candidate setup")
     guest.reboot(commands["reboot"])
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} reapplied {args}\n", timeout=900, label="reapplied check")

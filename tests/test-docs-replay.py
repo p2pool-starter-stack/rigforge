@@ -177,7 +177,7 @@ class Sequence(unittest.TestCase):
         self.root = Path(__file__).resolve().parent.parent
         self.guest = Mock()
         self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-        self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 21 +
+        self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 23 +
                                       ["a" * 64 + "\n", "backups/rigforge-backup-20261117-010203.tar.gz\n"] +
                                       [""] * 10)
         self.config = json.dumps({
@@ -192,7 +192,7 @@ class Sequence(unittest.TestCase):
             replay(self.root, self.guest, self.config)
         commands = recipes(self.root)
         scripts = [call.args[0] for call in self.guest.run.call_args_list]
-        self.assertEqual(len(scripts), 34)
+        self.assertEqual(len(scripts), 36)
         self.assertIn("mktemp -d /opt/rigforge-docs.XXXXXX", scripts[0])
         self.assertNotIn("/tmp", scripts[0])
         self.assertTrue(scripts[1].endswith(commands["clone"]))
@@ -205,19 +205,22 @@ class Sequence(unittest.TestCase):
                               (13, " control-apply "), (14, " control-revert "),
                               (15, "git tag v99.99.99"), (16, "E2E_UPGRADE_LEG=noop"),
                               (17, "E2E_UPGRADE_LEG=refused"),
-                              (18, f"git fetch --quiet origin {self.CANDIDATE}"),
-                              (19, f"E2E_EXPECTED_HEAD={self.CANDIDATE}"), (19, "check.sh upgraded"),
-                              (19, "E2E_CONTROL_TOKEN="),
-                              (20, commands["setup"]), (21, "check.sh reapplied"),
-                              (21, f"E2E_EXPECTED_HEAD={self.CANDIDATE}"), (21, "E2E_CONTROL_TOKEN="),
-                              (22, "sha256sum config.json"), (23, "backup --yes"),
-                              (25, "restore --yes backups/rigforge-backup-20261117-010203.tar.gz"),
-                              (26, "E2E_RESTORED_CONFIG_SHA256=" + "a" * 64),
-                              (27, "uninstall --yes"), (28, " removed "),
-                              (30, "RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh"), (31, " appliance "),
-                              (32, "uninstall --yes"), (33, " appliance-removed ")):
+                              (18, f"E2E_EXPECTED_HEAD={self.CANDIDATE} "), (18, "check.sh mirror-setup"),
+                              (19, "E2E_UPGRADE_LEG=forward"), (19, f"E2E_EXPECTED_HEAD={self.CANDIDATE} "),
+                              (19, "check.sh upgrade-leg"), (20, "check.sh mirror-restore"),
+                              (21, f"E2E_EXPECTED_HEAD={self.CANDIDATE}"), (21, "check.sh upgraded"),
+                              (21, "E2E_CONTROL_TOKEN="),
+                              (22, commands["setup"]), (23, "check.sh reapplied"),
+                              (23, f"E2E_EXPECTED_HEAD={self.CANDIDATE}"), (23, "E2E_CONTROL_TOKEN="),
+                              (24, "sha256sum config.json"), (25, "backup --yes"),
+                              (27, "restore --yes backups/rigforge-backup-20261117-010203.tar.gz"),
+                              (28, "E2E_RESTORED_CONFIG_SHA256=" + "a" * 64),
+                              (29, "uninstall --yes"), (30, " removed "),
+                              (32, "RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh"), (33, " appliance "),
+                              (34, "uninstall --yes"), (35, " appliance-removed ")):
             with self.subTest(marker=marker):
                 self.assertIn(marker, scripts[index])
+        self.assertNotIn("rigforge.sh upgrade\n", "".join(scripts))
         labels = [call.kwargs.get("label") for call in self.guest.run.call_args_list]
         self.assertNotIn(None, labels)
         self.assertEqual(len(labels), len(set(labels)))
@@ -226,18 +229,18 @@ class Sequence(unittest.TestCase):
         def written(script):
             return json.loads(base64.b64decode(script.split("printf %s ")[1].split()[0]))
         self.assertNotIn("tor_socks5", written(scripts[2]))
-        self.assertEqual(written(scripts[29]), {**written(scripts[2]), "tor_socks5": None})
+        self.assertEqual(written(scripts[31]), {**written(scripts[2]), "tor_socks5": None})
         self.assertEqual([call.args[0] for call in self.guest.reboot.call_args_list],
                          [commands["reboot"]] * 3)
 
     def test_bad_digest_or_archive_path_stops_before_restore(self):
         for digest, archive, stop in (
-                ("not-a-digest", "backups/rigforge-backup-20261117-010203.tar.gz", 23),
-                ("a" * 64, "backups/untrusted.tar.gz", 24)):
+                ("not-a-digest", "backups/rigforge-backup-20261117-010203.tar.gz", 25),
+                ("a" * 64, "backups/untrusted.tar.gz", 26)):
             with self.subTest(archive=archive):
                 self.guest.reset_mock()
                 self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-                self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 21 +
+                self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 23 +
                                               [digest + "\n", archive + "\n"])
                 with patch("builtins.print"), self.assertRaisesRegex(ReplayError, "digest|archive"):
                     replay(self.root, self.guest, self.config)
@@ -267,6 +270,15 @@ class Sequence(unittest.TestCase):
         with self.assertRaisesRegex(PlatformError, "KVM"):
             replay(self.root, self.guest, self.config)
         self.guest.run.assert_not_called()
+
+    def test_failed_remote_upgrade_stops_the_battery(self):
+        self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 18 +
+                                      [ReplayError("control apply ended 'rolled_back'")])
+        with patch("builtins.print") as printed, self.assertRaisesRegex(ReplayError, "rolled_back"):
+            replay(self.root, self.guest, self.config)
+        self.assertEqual(self.guest.run.call_count, 20)
+        self.assertEqual(self.guest.run.call_args.kwargs["label"], "remote upgrade to the candidate")
+        self.assertNotIn("remote upgrade from the previous release", str(printed.call_args_list))
 
     def test_failed_dry_run_check_prevents_setup(self):
         self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 4 + [ReplayError("changed")]
