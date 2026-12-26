@@ -208,7 +208,10 @@ not silently replace that release with the candidate branch. The driver clones
 under `/opt`: `xmrig.service` sets `PrivateTmp=true`, which hides `/tmp` and
 `/var/tmp` from the miner, so a checkout under either never starts it. A failed
 guest step is reported with its name, exit code or signal and the last 4000
-characters of its output; a step that times out has no output to show. Marker
+characters of its output; a step that times out has no output to show. Before
+truncating, the driver replaces the exact configured strings for the pool URL,
+pool host and `api_allow_from` with `<pool-url>`, `<pool-host>` and
+`<api-allow-from>` placeholders. Marker
 and command agreement lint runs in `tests/run.sh` without Python. The
 host-driver regression and guest-check negative controls run under `make
 test-suite`.
