@@ -168,8 +168,6 @@ source "${RIGFORGE_LIB:-$(_script_dir)}/util/feed-identity.sh"
 # shellcheck source=util/host-egress-audit.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/host-egress-audit.sh"
 
-# --- Helpers: idempotent edits, build math & GRUB cmdline ---
-
 # Append a single line to a file only if that exact line is not already present (idempotent).
 # Uses sudo so it works on root-owned system files; harmless when the file is user-writable.
 append_once() {
