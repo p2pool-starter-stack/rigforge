@@ -107,6 +107,20 @@ class Agent(unittest.TestCase):
         self.assertIn("<pool-host>", message)
         self.assertIn("<api-allow-from>", message)
 
+    def test_exec_failure_redacts_before_truncation_boundary(self):
+        url = "Fixture-Pool.INVALID:8332"
+        guest = Guest("00000000-0000-4000-8000-000000000001",
+                      redactions(json.dumps({"pools": [{"url": url}],
+                                             "api_allow_from": "10.11.12.13/32"}).encode()))
+        output = "x" * 3990 + url + "y" * 3980
+        status = {"exited": True, "exitcode": 1,
+                  "out-data": base64.b64encode(output.encode()).decode()}
+        with patch.object(guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaises(ReplayError) as caught:
+                guest.run("true\n", label="documented setup")
+        self.assertNotIn("INVALID", str(caught.exception))
+        self.assertNotIn("Fixture-Pool", str(caught.exception))
+
     def test_exec_success_returns_stdout_without_stderr(self):
         status = {"exited": True, "exitcode": 0,
                   "out-data": base64.b64encode(b"value\n").decode(),

@@ -192,10 +192,14 @@ def check_config(config):
         raise ReplayError("prepared pool must be a plain endpoint without credentials")
 
 
+def _host(url):
+    return url[1:url.index("]")] if url.startswith("[") else url.split(":", 1)[0]
+
+
 def redactions(config):
     data = json.loads(config)
     url = data["pools"][0]["url"]
-    return ((url, "<pool-url>"), (urlsplit("//" + url).hostname or "", "<pool-host>"),
+    return ((url, "<pool-url>"), (_host(url), "<pool-host>"),
             (data.get("api_allow_from", ""), "<api-allow-from>"))
 
 
