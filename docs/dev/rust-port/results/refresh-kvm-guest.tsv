@@ -1,0 +1,33 @@
+commit	kvm-guest	78f7a5537f132998ec61f557ae5384168cfc4ce7
+miner	not-running	not-running
+arm	verb	rc	wall_s	cpu_s	peak_rss_kib	spawns	jq_spawns	cache
+kvm-guest	api-refresh	0	0.444	0.513	10752	87	52	warm
+kvm-guest	status	0	0.259	0.289	9984	41	32	warm
+kvm-guest	doctor --json	1	0.315	0.333	10112	60	37	warm
+kvm-guest	apply --dry-run	0	0.300	0.335	11008	54	36	warm
+kvm-guest	version	0	0.071	0.073	10112	3	0	warm
+kvm-guest	status	0	0.260	0.288	9984	41	32	warm
+kvm-guest	doctor --json	1	0.313	0.330	10112	60	37	warm
+kvm-guest	apply --dry-run	0	0.295	0.328	10880	54	36	warm
+kvm-guest	version	0	0.070	0.072	10112	3	0	warm
+kvm-guest	api-refresh	0	0.417	0.483	11008	87	52	warm
+kvm-guest	doctor --json	1	0.314	0.329	9984	60	37	warm
+kvm-guest	apply --dry-run	0	0.296	0.328	10752	54	36	warm
+kvm-guest	version	0	0.069	0.070	10112	3	0	warm
+kvm-guest	api-refresh	0	0.412	0.477	11008	87	52	warm
+kvm-guest	status	0	0.258	0.285	9984	41	32	warm
+kvm-guest	apply --dry-run	0	0.301	0.333	11008	54	36	warm
+kvm-guest	version	0	0.071	0.073	10112	3	0	warm
+kvm-guest	api-refresh	0	0.416	0.483	11008	87	52	warm
+kvm-guest	status	0	0.256	0.284	10112	41	32	warm
+kvm-guest	doctor --json	1	0.315	0.332	10112	60	37	warm
+kvm-guest	version	0	0.071	0.072	10112	3	0	warm
+kvm-guest	api-refresh	0	0.415	0.482	11008	87	52	warm
+kvm-guest	status	0	0.256	0.283	9984	41	32	warm
+kvm-guest	doctor --json	1	0.315	0.330	9984	60	37	warm
+kvm-guest	apply --dry-run	0	0.298	0.332	11008	54	36	warm
+SUMMARY	kvm-guest	version	warm	wall_s median=0.071 spread=0.002 (min 0.069 max 0.071) cpu_s median=0.072 spread=0.003 (min 0.070 max 0.073) peak_rss_kib median=10112 spread=0.000 (min 10112 max 10112) spawns median=3 spread=0.000 (min 3 max 3) jq_spawns median=0
+SUMMARY	kvm-guest	api-refresh	warm	wall_s median=0.416 spread=0.032 (min 0.412 max 0.444) cpu_s median=0.483 spread=0.036 (min 0.477 max 0.513) peak_rss_kib median=11008 spread=256.000 (min 10752 max 11008) spawns median=87 spread=0.000 (min 87 max 87) jq_spawns median=52
+SUMMARY	kvm-guest	status	warm	wall_s median=0.258 spread=0.004 (min 0.256 max 0.260) cpu_s median=0.285 spread=0.006 (min 0.283 max 0.289) peak_rss_kib median=9984 spread=128.000 (min 9984 max 10112) spawns median=41 spread=0.000 (min 41 max 41) jq_spawns median=32
+SUMMARY	kvm-guest	doctor --json	warm	wall_s median=0.315 spread=0.002 (min 0.313 max 0.315) cpu_s median=0.330 spread=0.004 (min 0.329 max 0.333) peak_rss_kib median=10112 spread=128.000 (min 9984 max 10112) spawns median=60 spread=0.000 (min 60 max 60) jq_spawns median=37
+SUMMARY	kvm-guest	apply --dry-run	warm	wall_s median=0.298 spread=0.006 (min 0.295 max 0.301) cpu_s median=0.332 spread=0.007 (min 0.328 max 0.335) peak_rss_kib median=11008 spread=256.000 (min 10752 max 11008) spawns median=54 spread=0.000 (min 54 max 54) jq_spawns median=36
