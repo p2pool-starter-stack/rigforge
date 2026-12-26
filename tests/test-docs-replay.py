@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import docs_replay
 from docs_replay import (Guest, PlatformError, ReplayError, block, candidate,
-                         check_config, recipes, replay, source_vocabulary)
+                         check_config, recipes, replay)
 
 
 class Markers(unittest.TestCase):
@@ -106,107 +106,35 @@ class Agent(unittest.TestCase):
                 with self.assertRaises(ReplayError):
                     self.guest.run("true\n")
 
-    def test_exec_failure_reports_only_bounded_check_messages(self):
-        noise = b"token=secret-value\nunrelated output\n"
-        marked = b"".join(f"e2e-docs-guest: step {i}\n".encode() for i in range(9))
+    def test_exec_failure_names_step_exit_and_output(self):
+        status = {"exited": True, "exitcode": 3,
+                  "out-data": base64.b64encode(b"stdout line\n").decode(),
+                  "err-data": base64.b64encode(b"stderr line\n").decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            with self.assertRaisesRegex(ReplayError,
+                                        r"installed check failed \(exit 3\):\nstdout line\nstderr line"):
+                self.guest.run("true\n", label="installed check")
+
+    def test_exec_success_returns_stdout_without_stderr(self):
+        status = {"exited": True, "exitcode": 0,
+                  "out-data": base64.b64encode(b"value\n").decode(),
+                  "err-data": base64.b64encode(b"warning\n").decode()}
+        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
+            self.assertEqual(self.guest.run("true\n"), "value\n")
+
+    def test_platform_error_names_the_step(self):
+        with patch.object(self.guest, "agent", side_effect=PlatformError("libvirt command failed")):
+            with self.assertRaisesRegex(PlatformError, "documented setup: libvirt command failed"):
+                self.guest.run("true\n", label="documented setup")
+
+    def test_exec_failure_output_is_bounded_to_tail(self):
         status = {"exited": True, "exitcode": 1,
-                  "out-data": base64.b64encode(noise + marked).decode()}
+                  "out-data": base64.b64encode(b"x" * 9000 + b"tail").decode()}
         with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
             with self.assertRaises(ReplayError) as caught:
-                self.guest.run("true\n")
-        self.assertEqual(str(caught.exception),
-                         "guest check or documented command failed: e2e-docs-guest: step 2"
-                         " | e2e-docs-guest: step 3 | e2e-docs-guest: step 4 | e2e-docs-guest: step 5"
-                         " | e2e-docs-guest: step 6 | e2e-docs-guest: step 7 | e2e-docs-guest: step 8")
-
-    def test_exec_failure_detail_is_capped_and_sanitised(self):
-        hostile = (b"e2e-docs-guest: a\x1b[31m[x](http://h) @user <b>\n"
-                   b"e2e-docs-guest: " + b"x" * 400 + b"\n"
-                   b"e2e-docs-guest: first\rforged: line\n")
-        status = {"exited": True, "exitcode": 1, "out-data": base64.b64encode(hostile).decode()}
-        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
-            with self.assertRaises(ReplayError) as caught:
-                self.guest.run("true\n")
-        parts = str(caught.exception).split(": ", 1)[1].split(" | ")
-        self.assertEqual(parts[0], "e2e-docs-guest: a??31m?x?(http://h) ?user ?b?")
-        self.assertEqual(parts[1], "e2e-docs-guest: " + "x" * 184)
-        self.assertEqual(parts[2], "e2e-docs-guest: first")
-
-    def test_exec_failure_reports_masked_product_errors_and_the_step(self):
-        text = (b"\x1b[0;32m[INFO]\x1b[0m starting 10.77.0.1:3333\n"
-                b"\x1b[1;33m[WARN]\x1b[0m cannot read /boot/grub/grub.cfg for user alice.\n"
-                b"\x1b[0;31m[ERROR]\x1b[0m Appliance mode refuses pool bench.example:3333, token=hunter2.\n")
-        status = {"exited": True, "exitcode": 1, "out-data": base64.b64encode(text).decode()}
-        self.guest.vocabulary = frozenset({"cannot", "read", "for", "user", "appliance", "mode", "refuses", "pool"})
-        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
-            with self.assertRaises(ReplayError) as caught:
-                self.guest.run("true\n", step="appliance setup")
-        message = str(caught.exception)
-        self.assertEqual(message, "guest check or documented command failed (step appliance setup): "
-                         "rigforge warn: cannot read _ for user _ | "
-                         "rigforge error: Appliance mode refuses pool _")
-        for leaked in ("10.77.0.1", "grub.cfg", "alice", "bench.example", "hunter2", "INFO"):
-            self.assertNotIn(leaked, message)
-
-    def test_identifying_and_marker_words_are_masked_even_when_the_product_uses_them(self):
-        self.guest.vocabulary = frozenset({"error", "pass", "fail", "bench", "root", "token", "pool", "mode"})
-        text = b"[ERROR] PASS: bench root token pool mode fail.\n"
-        status = {"exited": True, "exitcode": 1, "out-data": base64.b64encode(text).decode()}
-        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
-            with self.assertRaises(ReplayError) as caught:
-                self.guest.run("true\n")
-        self.assertEqual(str(caught.exception),
-                         "guest check or documented command failed: rigforge error: _ pool mode _")
-
-    def test_source_vocabulary_is_the_products_own_words(self):
-        vocabulary = source_vocabulary(Path(__file__).resolve().parent.parent)
-        for word in ("appliance", "uninstall", "error"):
-            self.assertIn(word, vocabulary)
-        self.assertNotIn("alice", vocabulary)
-
-    def test_a_failed_step_also_reports_masked_output_lines_and_the_exit_code(self):
-        self.guest.vocabulary = frozenset({"fatal", "could", "not", "resolve", "host", "aborted", "while", "compiling", "xmrig", "build", "output", "last", "lines", "error", "rigforge"})
-        text = (b"fatal: unable to access 'https://github.com/xmrig/xmrig.git/': Could not resolve host: github.com\n"
-                b"[ERROR] rigforge aborted while compiling XMRig (exit 128).\n"
-                b"  Build output is in: /root/work/build.log last lines:\n")
-        status = {"exited": True, "exitcode": 1, "out-data": base64.b64encode(text).decode()}
-        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
-            with self.assertRaises(ReplayError) as caught:
-                self.guest.run("true\n", step="appliance setup")
-        message = str(caught.exception)
-        self.assertIn("rigforge output: fatal: _ Could not resolve host: _", message)
-        self.assertIn("rigforge error: rigforge aborted while compiling XMRig exit=128", message)
-        for leaked in ("github", "xmrig.git", "/root", "build.log"):
-            self.assertNotIn(leaked, message)
-        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
-            with self.assertRaises(ReplayError) as quiet:
-                self.guest.run("true\n")
-        self.assertNotIn("rigforge output", str(quiet.exception))
-        self.assertIn("rigforge error: rigforge aborted while compiling XMRig exit=128", str(quiet.exception))
-
-    def test_merge_prefixes_the_script_with_a_stderr_redirect(self):
-        status = {"exited": True, "exitcode": 0, "out-data": ""}
-        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]) as agent:
-            self.guest.run("echo x\n", merge=True)
-            sent = base64.b64decode(agent.call_args_list[0].kwargs["input-data"])
-        self.assertEqual(sent, b"exec 2>&1\necho x\n")
-
-    def test_exec_failure_with_non_text_output_stays_generic(self):
-        for data in (1, ["x"], "***not-base64***"):
-            with self.subTest(data=data):
-                status = {"exited": True, "exitcode": 1, "out-data": data}
-                with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
-                    with self.assertRaises(ReplayError) as caught:
-                        self.guest.run("true\n")
-                self.assertEqual(str(caught.exception), "guest check or documented command failed")
-
-    def test_exec_failure_without_check_messages_stays_generic(self):
-        status = {"exited": True, "exitcode": 1,
-                  "out-data": base64.b64encode(b"token=secret-value\n").decode()}
-        with patch.object(self.guest, "agent", side_effect=[{"pid": 42}, status]):
-            with self.assertRaises(ReplayError) as caught:
-                self.guest.run("true\n")
-        self.assertEqual(str(caught.exception), "guest check or documented command failed")
+                self.guest.run("true\n", label="documented setup")
+        self.assertLess(len(str(caught.exception)), 4300)
+        self.assertTrue(str(caught.exception).endswith("tail"))
 
     def test_exec_preserves_script_and_decodes_output(self):
         status = {"exited": True, "exitcode": 0,
@@ -290,9 +218,11 @@ class Sequence(unittest.TestCase):
                               (32, "uninstall --yes"), (33, " appliance-removed ")):
             with self.subTest(marker=marker):
                 self.assertIn(marker, scripts[index])
-        steps = [call.kwargs.get("step") for call in self.guest.run.call_args_list if call.kwargs.get("step")]
-        self.assertEqual(steps, ["candidate setup", "uninstall", "appliance config", "appliance setup", "appliance uninstall"])
-        self.assertTrue(all(call.kwargs.get("merge") for call in self.guest.run.call_args_list if call.kwargs.get("step")))
+        labels = [call.kwargs.get("label") for call in self.guest.run.call_args_list]
+        self.assertNotIn(None, labels)
+        self.assertEqual(len(labels), len(set(labels)))
+        for label in ("candidate setup", "documented uninstall", "appliance config", "appliance setup", "appliance uninstall"):
+            self.assertIn(label, labels)
         def written(script):
             return json.loads(base64.b64decode(script.split("printf %s ")[1].split()[0]))
         self.assertNotIn("tor_socks5", written(scripts[2]))
@@ -312,6 +242,12 @@ class Sequence(unittest.TestCase):
                 with patch("builtins.print"), self.assertRaisesRegex(ReplayError, "digest|archive"):
                     replay(self.root, self.guest, self.config)
                 self.assertEqual(self.guest.run.call_count, stop)
+
+    def test_checkout_is_visible_to_a_miner_unit_with_private_tmp(self):
+        self.assertIn("PrivateTmp=true", (self.root / "systemd/xmrig.service.template").read_text())
+        with patch("builtins.print"):
+            replay(self.root, self.guest, self.config)
+        self.assertNotRegex(self.guest.run.call_args_list[0].args[0], r"(/var)?/tmp/")
 
     def test_persistent_domain_is_refused_before_mutation(self):
         self.guest.virsh.side_effect = None

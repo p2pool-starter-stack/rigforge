@@ -68,7 +68,7 @@
             "bash scripts/build-apt.sh verify apt-feed \"$RUNNER_TEMP/pinned/rigforge.asc\" \"$pinned\"",
             "bash scripts/build-apt.sh verify \"$dir\" \\"
           ],
-          "digest": "9ca77943c7a05c8c593ef5e52ab681cfe8216a2a05fd6ea8d09d070f01178afe",
+          "digest": "acbd46f82f1b1658690c1f932e1758266ed16afc2bb250932a79c0b0135fceb8",
           "files": [
             "scripts/build-apt.sh"
           ],
@@ -83,7 +83,7 @@
             "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
             "uses=actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d",
             "uses=actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346",
-            "uses=actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9"
+            "uses=actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf"
           ],
           "variants": []
         },
@@ -472,7 +472,7 @@
           "commands": [
             "bash scripts/build-homebrew-formula.sh \"$RELEASE_TAG\" release/SHA256SUMS formula.rb \"release/rigforge-$RELEASE_TAG.tar.gz\""
           ],
-          "digest": "45416580d02ac32eebb793ec4159cfef3d731560aff86d9ca0a7fd6f9a8686fe",
+          "digest": "e45f1fed17247c25ac39d4085a90eb508c01217ccf084ab451fbe7d48fb278d8",
           "files": [
             "scripts/build-homebrew-formula.sh"
           ],
@@ -484,7 +484,7 @@
           "settings": [
             "if=${{ !github.event.release.draft && !github.event.release.prerelease && vars.FORMULA_BOT_APP_ID != '' }}",
             "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            "uses=actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+            "uses=actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e"
           ],
           "variants": []
         }

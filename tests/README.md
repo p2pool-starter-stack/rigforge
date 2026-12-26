@@ -244,12 +244,13 @@ from the post-uninstall snapshot, HugePages reserved at runtime, and accepted sh
 at donation zero. Its uninstall must leave no RigForge unit files or links,
 processes, listeners or nft table. An appliance rig fetches through a local Tor SOCKS proxy by default and the stock guest runs none, so the appliance leg's config sets `tor_socks5` to `null`, the documented direct opt-out (the default itself is covered by `test-fetch-proxy.sh`). A stopped or unreachable guest after reboot is a platform failure
 (exit 2), never an autostart failure. Other failed assertions exit 1. The
-controller emits only fixed progress messages; raw guest output stays out of public
-evidence. A failed guest step adds only the last seven lines starting `e2e-docs-guest:`
-the verifier printed (its assertion messages, or the line of a failing command),
-cut to 200 characters each with everything but letters, digits, spaces and
-`._:'()/=,-` replaced by `?`, so a red row names the failing assertion without
-exposing any other guest output or passing markup through. A failed step the driver itself runs (the setup re-run, uninstall and the appliance commands) also names the step and adds up to three rigforge `[ERROR]`/`[WARN]` lines and the last four other output lines with stderr merged in, and the numeric exit code, in which every word that does not occur in `rigforge.sh` or `util/*.sh` (and every token with digits, paths, colons or addresses) is replaced by `_`. When xmrig is not
+driver clones under `/opt`: `xmrig.service` sets `PrivateTmp=true`, which hides `/tmp`
+and `/var/tmp` from the miner, so a checkout under either never starts it. A passing run
+emits only fixed progress messages. A failed guest step is reported with its name, exit
+code or signal and the last 4000 characters of its output (a step that times out has none
+to show); the verifier merges stderr into stdout and names the line of a failing command.
+That output goes to the job log and can name the guest or the fixture endpoint: do not
+paste it into public text. When xmrig is not
 active within the wait (after the reboot or after the upgrade), the verifier first
 prints the unit's `ActiveState`, `SubState`, `Result`, `ExecMainCode`, `ExecMainStatus`
 and `NRestarts` (values of 1 to 32 characters from `[A-Za-z0-9_-]`, otherwise `?`;
