@@ -230,7 +230,7 @@ the dead pool gone from `config.json` and the miner following, and finally resto
 donation zero. The remote-upgrade chain runs a noop leg and a forged-tag leg that
 must roll back leaving the checkout, VERSION and throttle stamp intact; the forward
 leg moves the checkout to the candidate commit and runs `rigforge.sh upgrade`
-locally (the remote path only upgrades to a published release tag), then re-proves
+locally (the remote path only upgrades to a version tag on a commit reachable from `origin/main`, which a candidate is not), then re-proves
 mining. The documented setup is then re-run on the candidate, and after a reboot the
 GRUB defaults, the generated GRUB config, the booted command line and the reserved
 2 MiB pages must carry the HugePages reservation. A backup, a deliberate config edit
