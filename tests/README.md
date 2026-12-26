@@ -204,19 +204,28 @@ The driver extracts the marked Bash blocks from the README and walkthrough,
 checks their quick-start commands agree, and executes them unchanged through the
 guest agent. It inserts the prepared config before the documented dry run and
 setup. This deliberately tests the release pinned by the documentation; it does
-not silently replace that release with the candidate branch. Marker and command
-agreement lint runs in `tests/run.sh` without Python. The host-driver regression
-and guest-check negative controls run under `make test-suite`.
+not silently replace that release with the candidate branch. The driver clones
+under `/opt`: `xmrig.service` sets `PrivateTmp=true`, which hides `/tmp` and
+`/var/tmp` from the miner, so a checkout under either never starts it. A failed
+guest step is reported with its name, exit code or signal and the last 4000
+characters of its output; a step that times out has no output to show. Marker
+and command agreement lint runs in `tests/run.sh` without Python. The
+host-driver regression and guest-check negative controls run under `make
+test-suite`.
 
-The job snapshots the system changes before dry run, checks autostart after a new
-boot ID, donation zero, the configured pool as the only miner peer, increasing
-accepted shares with no rejects, and a refused base-API write. After uninstall and
-a second new boot ID it checks units, processes, listeners, pool sockets, the nft
-table, 2 MiB HugePages and GRUB restoration. A stopped or unreachable guest after
-reboot is a platform failure (exit 2), never an autostart failure. Other failed
-assertions exit 1. The controller emits only fixed progress messages; raw guest
-output stays out of public evidence. Always discard the fixture after success,
-failure or timeout; the driver never deletes a caller-owned VM.
+The job snapshots the system changes before dry run, checks autostart after a
+new boot ID, donation zero, the configured pool as the only miner peer,
+increasing accepted shares with no rejects, and a refused base-API write. After
+uninstall and a second new boot ID it checks units, processes, listeners, pool
+sockets, the nft table, 2 MiB HugePages and the restoration of the GRUB
+defaults; the regenerated `grub.cfg` must carry no RigForge kernel flag, but
+need not match the cloud image's original byte for byte. A stopped or
+unreachable guest after reboot is a platform failure (exit 2), never an
+autostart failure. Other failed assertions exit 1. A passing run emits only
+fixed progress messages. A failed step's guest output goes to the job log, which
+can name the guest or the fixture endpoint: do not paste it into public text.
+Always discard the fixture after success, failure or timeout; the driver never
+deletes a caller-owned VM.
 
 The existing worker-to-stack `network` phase also makes a bounded request from a
 temporary network namespace, bracketed by successful requests from the allowed

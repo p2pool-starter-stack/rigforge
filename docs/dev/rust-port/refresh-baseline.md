@@ -124,31 +124,30 @@ passed; the job as a whole failed in a later check that also fails on
 
 ## Rig-class host
 
-Raw rows: `results/refresh-rig-class.tsv`, from `rigforge/tier4-e2e` job 5331
-at `cc95405` (phase `refresh-baseline`, passed). A borrowed rig-class host,
+Raw rows: `results/refresh-rig-class.tsv`, from `rigforge/tier4-e2e` job 5481
+at `32e2a48` (phase `refresh-baseline`, passed). A borrowed rig-class host,
 single arm (the tree under test, which contains #818), warm cache, 5 measured
-repetitions after 1 discarded warm-up, fixture inputs, the miner not running
-on the fixture. Median, with the spread in brackets.
+repetitions after 1 discarded warm-up, fixture inputs. An `xmrig` process was
+running both before and after the measurement, so these times were taken on a
+host that was not idle. Median, with the spread in brackets.
 
 | Verb | Wall s | CPU s | Peak RSS KiB | Counted programs | of which `jq` |
 |---|---|---|---|---|---|
-| `version` | 0.109 (0.003) | 0.107 (0.001) | 9216 | 3 | 0 |
-| `api-refresh` | 0.683 (0.030) | 0.747 (0.033) | 9468 | 88 | 52 |
-| `status` | 0.421 (0.017) | 0.438 (0.015) | 9516 | 41 | 32 |
-| `doctor --json` | 0.741 (0.121) | 0.571 (0.010) | 9440 | 69 | 38 |
-| `apply --dry-run` | 0.493 (0.027) | 0.527 (0.008) | 9216 | 57 | 36 |
+| `version` | 0.110 (0.014) | 0.106 (0.002) | 9216 | 3 | 0 |
+| `api-refresh` | 0.716 (0.052) | 0.767 (0.022) | 9588 | 87 | 52 |
+| `status` | 0.436 (0.016) | 0.458 (0.007) | 9720 | 41 | 32 |
+| `doctor --json` | 0.626 (0.185) | 0.532 (0.012) | 9780 | 60 | 37 |
+| `apply --dry-run` | 0.504 (0.024) | 0.522 (0.008) | 9984 | 54 | 36 |
 
-The counted programs match the container run except `apply --dry-run`, 57
-here and in the guest against 56 in the container, so one program depends on
-the host; the time is about 3 times the container's per verb, so the
-rig's cores are slower per process start. The start-up floor is 0.107 of
-0.747 CPU-seconds, about 14% of a tick, close to the container's 12%. A
-tick costs 0.75 CPU-seconds here, about 72 CPU-minutes a day at one tick per
-15 seconds, on an idle fixture; it is not the mining-time figure. The earlier
-audit reading (a 96-thread host mining on every thread, systemd CPU accounting
-over 40 runs) put one pre-#818 tick at a mean of 2.54 CPU-seconds, about 17%
-of one core; that figure includes contention with the miner and is not
-comparable to the fixture numbers. The pre-#818 arm was not run on the rig.
+The counted programs match the container and guest runs. CPU time is about
+3 times the container's per verb; this run cannot separate the host's cores
+from the running miner as the cause. The start-up floor is 0.106 of 0.767
+CPU-seconds, about 14% of a tick. A tick costs 0.77 CPU-seconds here, about
+74 CPU-minutes a day at one tick per 15 seconds. The earlier audit reading (a
+96-thread host mining on every thread, systemd CPU accounting over 40 runs)
+put one pre-#818 tick at a mean of 2.54 CPU-seconds, about 17% of one core;
+it used a live rig's inputs, so it is not comparable to the fixture numbers.
+The pre-#818 arm was not run on the rig.
 
 ## Interpreter startup versus spawns
 
@@ -166,6 +165,6 @@ is the only per-program figure it reports.
 At one tick per 15 seconds there are 5,760 ticks a day. On the fixture the
 post-#818 arm costs 0.240 CPU-seconds per tick, about 23 CPU-minutes a day,
 against about 57 for the pre-#818 arm. A mining rig's real cost includes
-contention with the miner, which these fixture runs
-were not set up to measure. No
+contention with the miner. The rig-class run had the miner running but no
+idle run on the same host, so these runs do not measure that contention. No
 hashrate impact is claimed by this report.
