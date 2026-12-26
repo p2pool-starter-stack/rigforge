@@ -134,6 +134,15 @@ removed_rc=$?
 assert_rc "guest verifier fails when uninstall leaves the nft table" "$removed_rc" 1
 assert_contains "leftover nft negative control names the residue" "$removed_err" "inet rigforge nft table remains"
 rm "$T586/nft-present"
+printf 'regenerated grub fixture\n' >"$T586/grub.cfg"
+CASE_PHASE=removed guest586
+assert_rc "guest verifier accepts a regenerated GRUB config without managed flags" "$?" 0
+printf 'linux /vmlinuz ro hugepages=2\n' >"$T586/grub.cfg"
+removed_err="$(CASE_PHASE=removed guest586 2>&1)"
+removed_rc=$?
+assert_rc "guest verifier fails when the GRUB config keeps a managed flag" "$removed_rc" 1
+assert_contains "leftover GRUB flag negative control names the residue" "$removed_err" "managed kernel flags"
+printf 'generated grub fixture\n' >"$T586/grub.cfg"
 for failure in "FAKE_NFT_MODE=fail:nft" "FAKE_SS_FAIL=1:socket" "FAKE_SYSTEMCTL_FAIL=1:unit"; do
     setting="${failure%%:*}"
     label="${failure##*:}"
