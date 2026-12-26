@@ -1583,6 +1583,7 @@
       "tests/test-control-scope-config.sh",
       "tests/test-control-spool-cap.py",
       "tests/test-control-status-write.sh",
+      "tests/test-control-update-check.py",
       "tests/test-control-update-scope.py",
       "tests/test-control-update-status.py",
       "tests/test-control-update.py",
