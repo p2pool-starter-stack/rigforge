@@ -3,10 +3,11 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from docs_replay import Guest, PlatformError, ReplayError, block, check_config, recipes, redactions, replay
+from docs_replay import Guest, PlatformError, ReplayError, block, check_config, main, recipes, redactions, replay
 
 
 class Markers(unittest.TestCase):
@@ -120,6 +121,34 @@ class Agent(unittest.TestCase):
                 guest.run("true\n", label="documented setup")
         self.assertNotIn("INVALID", str(caught.exception))
         self.assertNotIn("Fixture-Pool", str(caught.exception))
+
+    def test_main_redacts_failed_step_output(self):
+        url = "fixture-pool.invalid:8332"
+        config = {"pools": [{"url": url, "user": "docs-replay", "pass": "x"}],
+                  "api_allow_from": "10.11.12.13/32"}
+        status = {"exited": True, "exitcode": 1,
+                  "out-data": base64.b64encode(
+                      f"pool: {url} host fixture-pool.invalid\npinned to 10.11.12.13/32\n".encode()).decode()}
+        def drive(root, guest, prepared):
+            guest.run("true\n", label="documented setup")
+        with tempfile.TemporaryDirectory() as scratch:
+            config_path = Path(scratch) / "config.json"
+            config_path.write_text(json.dumps(config))
+            env = {"E2E_DOCS_DISPOSABLE": "1",
+                   "E2E_DOCS_VM_UUID": "00000000-0000-4000-8000-000000000001",
+                   "E2E_DOCS_CONFIG": str(config_path)}
+            with patch.dict(os.environ, env), patch.object(Guest, "agent",
+                                                           side_effect=[{"pid": 42}, status]), \
+                 patch("docs_replay.replay", side_effect=drive):
+                with self.assertRaises(ReplayError) as caught:
+                    main()
+        message = str(caught.exception)
+        self.assertNotIn(url, message)
+        self.assertNotIn("fixture-pool.invalid", message)
+        self.assertNotIn("10.11.12.13/32", message)
+        self.assertIn("<pool-url>", message)
+        self.assertIn("<pool-host>", message)
+        self.assertIn("<api-allow-from>", message)
 
     def test_exec_success_returns_stdout_without_stderr(self):
         status = {"exited": True, "exitcode": 0,
