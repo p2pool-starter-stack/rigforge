@@ -2429,13 +2429,9 @@ arc_api disabled >/dev/null
 assert_eq "apply with api disabled removes the server (#99)" "$([ -f "$ARC/systemd/rigforge-api.service" ] && echo y || echo n)" "n"
 assert_eq "apply with api disabled removes the refresh timer (#99)" "$([ -f "$ARC/systemd/rigforge-api-refresh.timer" ] && echo y || echo n)" "n"
 
-# #236/#273: apply is the config-change path for the writable control server too — toggling `control`
-# on/off via apply must install/remove its units without a full setup, the same as the sister API above.
-# install_control's disabled branch only tears down units that already exist (confirmed by reading
-# install_control, rigforge.sh:1194-1220 — same idempotent shape as install_api's disabled branch).
 echo "== black-box: apply reconciles the writable control path to config (#236) =="
 cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ROOT/systemd/rigforge-control-update.service.template" "$ROOT/systemd/rigforge-control-update.path.template" "$ROOT/systemd/rigforge-control-update-check.service.template" "$ROOT/systemd/rigforge-control-update-check.path.template" "$ARC/systemd/"
-arc_control() { # <enabled|disabled>
+arc_control() {
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -3266,10 +3262,6 @@ done <<<"$apply_reconciles"
 bash "$SCRIPT" setup --bogus >/dev/null 2>&1 || setup_arg_rc=$?
 assert_rc "unknown setup arg errors (#146)" "${setup_arg_rc:-0}" "1"
 
-# #145: `completion` prints a static tab-completion script. Static means drift is the one real risk,
-# so this diffs the script's verb list against the dispatch case itself — adding a verb without
-# updating _rigforge_verbs fails here. Hyphenated internal verbs (api-refresh, msr-apply) and the
-# -v/-h flag spellings are deliberately excluded by the ^[a-z]+$ filter.
 echo "== black-box: completion script + verb-list drift guard (#145) =="
 comp_out="$(bash "$SCRIPT" completion bash)"
 dispatch_verbs="$(sed -n '/_RIGFORGE_SOURCED" = "0" \]; then/,/^fi$/p' "$SCRIPT" | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n' | grep -E '^[a-z][a-z-]*$' | grep -vE '^(api-refresh|msr-apply|control-apply|control-upgrade|control-restart|control-update|control-update-check|package-upgrade|shared-host-check|shared-host-run)$' | sort -u | tr '\n' ' ')"
@@ -7562,7 +7554,7 @@ CPS="$(mktemp -d "$SANDBOX/cps.XXXXXX")"
 mkdir -p "$CPS/systemd"
 cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-upgrade.service.template" "$ROOT/systemd/rigforge-control-upgrade.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ROOT/systemd/rigforge-control-update.service.template" "$ROOT/systemd/rigforge-control-update.path.template" "$ROOT/systemd/rigforge-control-update-check.service.template" "$ROOT/systemd/rigforge-control-update-check.path.template" "$CPS/systemd/"
 cp -R "$ROOT/util" "$CPS/" 2>/dev/null || true
-run_control_install() { # <disabled|enabled> [port]
+run_control_install() {
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -7634,7 +7626,7 @@ out="$(run_control_install disabled)"
 assert_eq "control disable tears down the restart (#874) and update-check (#700) units too" "$([ -f "$CPS/systemd/rigforge-control-restart.path" ] || [ -f "$CPS/systemd/rigforge-control-restart.service" ] || [ -f "$CPS/systemd/rigforge-control-update-check.path" ] || [ -f "$CPS/systemd/rigforge-control-update-check.service" ] && echo y || echo n)" "n"
 assert_eq "control disable tears down the update units too (#957)" "$([ -f "$CPS/systemd/rigforge-control-update.path" ] || [ -f "$CPS/systemd/rigforge-control-update.service" ] && echo y || echo n)" "n"
 assert_eq "control disable tears down the upgrade path too (#308)" "$([ -f "$CPS/systemd/rigforge-control-upgrade.path" ] && echo y || echo n)" "n"
-run_ctl_fw() { # <api_mode> <control_mode> -> the rendered nft rule
+run_ctl_fw() {
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -9373,31 +9365,9 @@ else
     unset RIG_LOCK_FILE RIG_LOCK_HOLDER
 fi
 
-# ---------------------------------------------------------------------------
 echo "== contract guard: wire-shape fixtures (#351) =="
-# Cross-repo tripwire: pithead's fakes fetch and byte-compare tests/contract/v1/*.json against a
-# live worker. Regenerate the SAME shapes here through the real code (api_refresh / _control_status,
-# not hand-written JSON), normalize the couple of fields that legitimately vary release-to-release
-# or run-to-run, and diff against the committed fixture — see tests/contract/v1/README.md for the
-# normalization list and the change rule. This is what makes a wire-shape drift fail HERE instead of
-# only ever surfacing as a manual live run against a real pithead stack.
-#
-# _control_status (rigforge.sh) is only HALF the wire: util/control-server.py's own do_GET serves a
-# 503 no-history body of its own, stage_pending() writes a `pending` record neither rigforge.sh nor
-# _control_status ever produces, and _with_age() injects a derived age_seconds into EVERY served body
-# — none of that exists on disk for _control_status()-side generation to find. Regenerating only
-# through rigforge.sh made the guard structurally blind to anything the Python receiver adds or emits
-# itself. The vocabulary check below is unioned across both sources, and the record-shape check below
-# that drives the REAL util/control-server.py over HTTP (same harness as the "#236 black-box: the
-# control server" section above) for exactly the three things only IT can produce.
 CONTRACT_DIR="$ROOT/tests/contract/v1"
 
-# --- vocabulary: every literal status word rigforge.sh hands to _control_status (the call sites, not
-# a hand-maintained list) UNIONED with every `"status": "<word>"` literal control-server.py itself
-# writes to a file GET /status can serve (stage_pending's `pending`; a same-line `_send(202, ...)` is
-# excluded — that's the synchronous POST /apply|/upgrade accept ack, a different value than anything
-# a later GET /status call returns, so it does not belong in this vocabulary). A new status word from
-# EITHER side can't land without this noticing, fixture update or not.
 live_statuses_bash="$(grep -ohE '_control_status "\$(status|3)" [a-z_]+' "$SCRIPT" "$ROOT/util/control-guards.sh" "$ROOT/util/control-update-check.sh" | awk '{print $3}')"
 live_statuses_py="$(grep -v '_send(202' "$ROOT/util/control-server.py" | grep -oE '"status": "[a-z_]+"' | sed -E 's/.*"([a-z_]+)"$/\1/')"
 live_statuses="$(printf '%s\n%s\n' "$live_statuses_bash" "$live_statuses_py" | sort -u | jq -R . | jq -cs .)"
