@@ -59,7 +59,7 @@ private-key detection, a large-file guard, and final-newline and trailing-whites
 - A file over **400 lines** must have a row in `docs/dev/file-budget.tsv` recording its current line
   count. Over **800** with no row, the refusal names the hard ceiling instead — a new file has no
   reason to be born that big.
-- **Ceilings only ever go down.** The gate compares your budget file against `develop` and rejects
+- **Ceilings only ever go down.** The gate compares your budget file against its merge base with `develop` (so a ceiling `develop` lowered after you branched is not a raise) and rejects
   any row whose ceiling rose. A row's *first* appearance must record the file's real count, not
   reserve headroom above it. A file that shrinks back to 400 or under drops its row.
 
@@ -90,6 +90,8 @@ to stdout, and a contributor deliberately redirects and reviews it.
 ### Test manifest
 
 `tests/manifest.json` lists every suite the Makefile or a workflow runs, with its `file`, `phases`, `all_runs`, `timeout_seconds`, `inputs`, `exit_codes` and `needs`. Phases exist only for harnesses that dispatch on their first argument (`tests/e2e-real.sh`, `tests/e2e-pithead.sh`, `tests/e2e/linux.sh`); every other suite runs whole and has an empty list. `all_runs` is the subset the `all` phase runs. `needs` draws on `needs_vm`, `needs_hardware`, `needs_docker`, `needs_root` and `needs_macos`. The manifest names no CI system, host or status context. `tests/manifest-selftest.sh` runs in `make test-suite` and fails when the phases, `all_runs` or documented inputs drift from the harnesses, or when the Makefile or a workflow runs a `tests/` script that has no suite, so update the manifest in the same change that adds a suite, phase or input. A documented input is any `E2E_*` name in a harness's leading comment block, or any `NAME=` there that the harness does not set itself.
+
+The bench-ci egress recorder classes a rig's public GitHub flows on port 443 as `github-fetch`. A borrowing `tier4-e2e` job runs only `tests/e2e-pithead.sh <phase>` on the rig, never `tests/e2e-real.sh`. Its public GitHub flows are bench-ci's own `git fetch -q origin <commit>` that checks out the tested head at job start, which uses no proxy, and RigForge's `_fetch_git` xmrig source clone in `compile_xmrig`, which the `dev-fee` phase forces by deleting the donate-min marker before `rigforge.sh upgrade` (the `config-ownership` phase skips the rebuild, and no e2e-pithead phase reaches the control upgrade). `_fetch_git` goes through Tor when `tor_socks5` is set, or when it is unset and `RIGFORGE_APPLIANCE=1` (default `127.0.0.1:9050`), and goes direct otherwise. The recorder attributes every flow to phase `start`, so which flow is which is inferred from the code and the job log, not traced. The tested head commit carries `Bench-CI-Egress: tier4-e2e github-fetch <reason>` so the run reports no egress row; the scope has no phase, so it also hides any other non-consensus 443-only rig flow in that job. bench-ci reads only the message of the head it tests, so every new head on the PR, and the squash-merge message, must repeat the trailer.
 
 ### Config & docs linting
 
@@ -134,7 +136,7 @@ honest.
 Why the workflows look the way they do: the lint, coverage and stock-home checkouts and the gitleaks
 checkout fetch full history, because gitleaks scans every commit, diff-cover compares against the
 base branch, and `FILE_BUDGET_REQUIRE_BASE=1` makes the file-budget gate fail rather than skip its
-ceilings-only-go-down half when `origin/develop` is missing. Tool installs (shellcheck, shfmt,
+ceilings-only-go-down half when `origin/develop` or its merge base with HEAD is missing (a shallow checkout). Tool installs (shellcheck, shfmt,
 actionlint, gitleaks) are pinned and checksum-verified; the lint job unpacks shellcheck and shfmt in
 `RUNNER_TEMP` so the file-budget gate never counts an unpacked toolchain as a source file; keep
 `GITLEAKS_VERSION` in lockstep with the gitleaks pre-commit hook. gitleaks runs with `--redact` so a
@@ -191,6 +193,9 @@ and `JQ18` and print a `SKIPPED` line when the variable is unset (CI sets both).
 applies each row of `tests/rust/mutants.tsv` (file, exact text, replacement, test filter) to a
 scratch copy and requires the named tests to fail; a row whose text is not found exactly once is
 refused.
+The `unit_*` Rust tests compare the native unit renderer with the real `envsubst` and fail when it is
+missing (it is not skipped); `unit_templates` also reads `systemd/` and `rigforge.sh`, so a mutation row
+may name only `unit_rules`, which reads no repository file.
 
 ## Branching
 

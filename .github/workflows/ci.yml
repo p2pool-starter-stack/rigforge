@@ -68,7 +68,7 @@ jobs:
         name: "setup: Checkout"
         with:
           persist-credentials: false # zizmor: artipacked
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         id: setup_node
         name: "setup: Install Node.js 22"
         with:
@@ -146,6 +146,9 @@ jobs:
           persist-credentials: false # zizmor: artipacked
       - name: "assert: test suite (make test-suite)"
         id: assert_test_suite
+        env:
+          RIGFORGE_SUITE_PROFILE: "1"
+          RIGFORGE_IMPL: bash
         run: make test-suite
       - name: "assert: categorize outcome"
         id: assert_categorize
@@ -176,6 +179,32 @@ jobs:
         if: always()
         env:
           CAT_ASSERT_APT_FEED: ${{ steps.assert_apt_feed.outcome }}
+          CAT_SETUP_CHECKOUT: ${{ steps.setup_checkout.outcome }}
+          CAT_SETUP_PACKAGING_TOOLS: ${{ steps.setup_packaging_tools.outcome }}
+        run: bash scripts/ci-categorize.sh "$GITHUB_JOB"
+
+  apt-channel:
+    name: APT channel lifecycle (local file:// feed)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: setup_checkout
+        name: "setup: Checkout"
+        with:
+          persist-credentials: false
+      - name: "setup: Install packaging tools"
+        id: setup_packaging_tools
+        run: sudo apt-get update && sudo apt-get install -y apt-utils
+      - name: "assert: install, upgrade, remove and purge from a local feed"
+        id: assert_apt_channel
+        run: bash scripts/verify-apt-channel.sh selftest
+      - name: "assert: categorize outcome"
+        id: assert_categorize
+        if: always()
+        env:
+          CAT_ASSERT_APT_CHANNEL: ${{ steps.assert_apt_channel.outcome }}
           CAT_SETUP_CHECKOUT: ${{ steps.setup_checkout.outcome }}
           CAT_SETUP_PACKAGING_TOOLS: ${{ steps.setup_packaging_tools.outcome }}
         run: bash scripts/ci-categorize.sh "$GITHUB_JOB"
@@ -348,6 +377,7 @@ jobs:
           brew tap p2pool-starter-stack/rigforge "$GITHUB_WORKSPACE"
           brew install p2pool-starter-stack/rigforge/rigforge
           brew test p2pool-starter-stack/rigforge/rigforge
+          brew audit --strict p2pool-starter-stack/rigforge/rigforge
           want=$(sed -n 's/^  url ".*\/rigforge-v\([0-9.]*\)\.tar\.gz"$/\1/p' Formula/rigforge.rb)
           test "$(rigforge --version)" = "RigForge $want"
           test -f "$(brew --prefix rigforge)/libexec/.rigforge-package"

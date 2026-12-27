@@ -65,9 +65,19 @@ if [ ! -f "$PKI/ready" ]; then
     docker logs "$UP" 2>&1 | tail -30
     exit 1
 fi
-docker run -d --name "$RIG" --platform linux/amd64 --network "$NET" -v "$ROOT:/src:ro" -v "$PKI:/pki" "$PREP_IMAGE" sleep infinity >/dev/null || exit 1
+rig_args=()
+if [ -n "${ISOLATION_RIGFORGE_BIN:-}" ]; then
+    [ -x "$ISOLATION_RIGFORGE_BIN" ] || {
+        echo "FATAL: ISOLATION_RIGFORGE_BIN=$ISOLATION_RIGFORGE_BIN is not an executable file."
+        exit 1
+    }
+    rig_args=(-v "$ISOLATION_RIGFORGE_BIN:/opt/rigforge-rs:ro")
+fi
+docker run -d --name "$RIG" --platform linux/amd64 --network "$NET" -v "$ROOT:/src:ro" -v "$PKI:/pki" "${rig_args[@]}" "$PREP_IMAGE" sleep infinity >/dev/null || exit 1
 
-docker exec -e RF_PROXY="$UP:1080" "$RIG" bash /src/tests/e2e/isolation-rig.sh
+exec_args=()
+[ -z "${ISOLATION_RIGFORGE_BIN:-}" ] || exec_args=(-e RIGFORGE_IMPL=rust)
+docker exec -e RF_PROXY="$UP:1080" "${exec_args[@]}" "$RIG" bash /src/tests/e2e/isolation-rig.sh
 rc=$?
 if [ "$rc" != 0 ]; then
     echo "--- proxy log ---"

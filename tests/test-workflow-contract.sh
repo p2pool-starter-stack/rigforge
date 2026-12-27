@@ -35,6 +35,7 @@ FORK_GUARD = ("github.event_name != 'pull_request' || "
               "github.event.pull_request.head.repo.full_name == github.repository")
 JOB_IF_ALLOWED = {
     "apt-feed": FORK_GUARD,
+    "apt-channel": FORK_GUARD,
     "gitleaks": "github.event_name != 'schedule'",
     "backlog-expiry": "github.event_name == 'pull_request' && (github.base_ref == 'develop' || startsWith(github.base_ref, 'develop-v'))",
     "zizmor-issue": "${{ always() && (github.event_name == 'schedule' || inputs.file_issue) && (needs.zizmor.result == 'success' || needs.zizmor.result == 'failure') }}",
@@ -247,6 +248,9 @@ for want in \
     'run: diff-cover coverage/cobertura.xml --compare-branch="origin/$BASE_REF" --fail-under="${PATCH_COVERAGE_MIN}"'; do
     grep -qxF "        $want" "$CI" || fail "ci.yml gate weakened: '$want' is no longer the exact step command"
 done
+
+grep -qxF '. "$ROOT/tests/stock-home-report.sh"' tests/test-stock-home.sh || fail "test-stock-home.sh no longer sources the failure report that the fixture test covers"
+grep -qxF '	bash tests/test-stock-home-report.sh' Makefile || fail "Makefile test-suite no longer runs the stock-home report fixture"
 
 for want in \
     'FILE_BUDGET_REQUIRE_BASE: "1"' \
