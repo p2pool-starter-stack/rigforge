@@ -86,6 +86,29 @@ expect_key "documented key check rejects an extra key before the pinned one" "$(
 expect_key "documented key check rejects an extra secret key" "$(key pub $pin && key sec $other)" MISMATCH 1
 expect_key "documented key check rejects another key" "$(key pub $other)" MISMATCH 1
 expect_key "documented key check rejects an empty key file" "" MISMATCH 1
+remove_row=$(grep '^| Remove |' "$ROOT/docs/getting-started.md" || true)
+for col in 4 5; do
+    cell=$(printf '%s' "$remove_row" | cut -d'|' -f"$col")
+    if [[ $cell == *'rigforge disable`'*'stop`'* || $cell == *'rigforge.sh disable`'*'stop`'* ]]; then
+        printf 'PASS: Remove column %s stops the macOS miner\n' "$col"
+    else
+        printf 'FAIL: Remove column %s gives macOS no disable and stop step\n' "$col" >&2
+        fail=1
+    fi
+done
+stubs='run() { echo "ran $*" >&2; [[ "$*" != $BROKEN* ]]; }
+for c in curl sha256sum tar cd cp mkdir sudo brew rigforge; do eval "$c() { run $c \"\$@\"; }"; done'
+expect_stop() {
+    local block got
+    block=$(awk -v m="$2" '/^```bash$/{f=1; b=""; next} f && /^```$/{if (index(b, m)) printf "%s", b; f=0; next} f{b = b $0 "\n"}' "$ROOT/docs/getting-started.md")
+    got=$(BROKEN=$3 bash -c "$stubs"$'\n'"$block" 2>&1 || true)
+    if [[ $got == *"ran $3"* && ! $got =~ $4 ]]; then printf 'PASS: %s\n' "$1"; else
+        printf 'FAIL: %s\n' "$1" >&2
+        fail=1
+    fi
+}
+expect_stop "a failed checksum stops the tarball upgrade" 'tar -xzf' 'sha256sum -c' 'ran (tar|cd|cp|sudo) '
+expect_stop "a failed backup stops the brew upgrade" 'brew upgrade rigforge' 'rigforge backup' 'ran (brew upgrade|rigforge restore|sudo)'
 [ "$n" -gt 0 ] || {
     echo 'FAIL: no documented clone found; the lint would pass vacuously' >&2
     fail=1

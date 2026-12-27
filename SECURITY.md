@@ -199,7 +199,8 @@ variable, keep the backup discipline of two passphrase-protected offline copies,
 signing run; users pick the new key up by re-running the [keyring step](docs/getting-started.md#install-with-apt-debian--ubuntu-on-linux). Recovery after loss
 or exposure: publish a revocation note as a regular release, rotate as above with the new key,
 and have users re-pin the fingerprint — the apt trust boundary never silently follows a new key,
-and old feeds stay verifiable by users who still hold the old one.
+and the first deploy signed with the new key drops the archived feeds signed with the old one, so only
+already saved copies stay verifiable with the old public key.
 
 ## Supported versions
 

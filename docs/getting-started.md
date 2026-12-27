@@ -48,7 +48,7 @@ You don't need to install build dependencies yourself. RigForge installs the too
 | First run | `sudo rigforge setup` | `sudo "$(command -v rigforge)" setup` | `sudo ./rigforge.sh` |
 | Upgrade | `sudo apt update && sudo apt upgrade rigforge` | `brew update && brew upgrade rigforge`; from v1.19.0 or older, [back up first](#upgrading-brew-from-v1190-or-older) | git: `git fetch --tags && git checkout vX.Y.Z`, then `sudo ./rigforge.sh upgrade`. Tarball: [these steps](#upgrading-a-tarball-tree) |
 | Hold | `sudo apt-mark hold rigforge` (undo: `unhold`) | `brew pin rigforge` (undo: `unpin`) | stay on your tag |
-| Remove | `sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge` | on Linux after setup, `sudo "$(command -v rigforge)" uninstall`; then `brew uninstall rigforge` | `sudo ./rigforge.sh uninstall` |
+| Remove | `sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge` | macOS: `rigforge disable`, then `rigforge stop`. Linux after setup: `sudo "$(command -v rigforge)" uninstall`. Then `brew uninstall rigforge` | Linux: `sudo ./rigforge.sh uninstall`. macOS: `./rigforge.sh disable`, then `./rigforge.sh stop` |
 | Purge | `sudo rigforge uninstall` if you ran setup, then `sudo apt purge rigforge` | remove, then `brew untap p2pool-starter-stack/rigforge` and `rm -rf "$(brew --prefix)/var/rigforge"` | remove, then delete the directory, which takes `config.json` with it |
 
 What each remove keeps: `apt remove` stops and disables the units `setup` rendered for the package and
@@ -58,6 +58,11 @@ keeps `/var/lib/rigforge` (config and state). `apt purge` deletes that directory
 the installed tree, which `brew uninstall` deletes, so
 [back up and copy the archive out](#upgrading-brew-from-v1190-or-older) first. `rigforge uninstall` removes
 the service and the system changes and keeps `config.json`.
+
+**On macOS, stop the miner before you remove the code.** `uninstall` is Linux only, and neither
+`brew uninstall` nor deleting a directory stops a miner or removes its login agent. `rigforge disable`
+removes the agent that `rigforge enable` installed, and `rigforge stop` ends a miner started by hand. Run
+both, without `sudo`, or the miner can keep running and start again at each login.
 
 **Neither remove nor purge reverts system tuning.** `apt remove`, `apt purge` and `brew uninstall` leave
 GRUB, HugePages, MSR, fstab, limits and sysctl as `setup` left them. Only `rigforge uninstall` undoes
@@ -140,14 +145,14 @@ archive out before upgrading:
 
 ```bash
 rigforge stop
-mkdir -p "$(brew --prefix)/var/rigforge"
-cp "$(brew --prefix)/opt/rigforge/libexec/config.json" "$(brew --prefix)/var/rigforge/"
-rigforge backup
-cp "$(brew --prefix)/opt/rigforge/libexec/backups/"rigforge-backup-*.tar.gz ~/
-brew update && brew upgrade rigforge
-rigforge restore ~/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz
-sudo "$(command -v rigforge)" setup
-rigforge start
+mkdir -p "$(brew --prefix)/var/rigforge" &&
+  cp "$(brew --prefix)/opt/rigforge/libexec/config.json" "$(brew --prefix)/var/rigforge/" &&
+  rigforge backup &&
+  cp "$(brew --prefix)/opt/rigforge/libexec/backups/"rigforge-backup-*.tar.gz ~/ &&
+  brew update && brew upgrade rigforge &&
+  rigforge restore ~/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz &&
+  sudo "$(command -v rigforge)" setup &&
+  rigforge start
 ```
 
 `setup` rebuilds the miner, because the old build went with the old tree. If you had run `rigforge enable`,
@@ -164,13 +169,14 @@ config and tuning across. In the old directory, `sudo ./rigforge.sh backup` prin
 Then, from the parent directory, with `vX.Y.Z` set to the new release:
 
 ```bash
-curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/rigforge-vX.Y.Z.tar.gz
-curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/SHA256SUMS
-sha256sum -c SHA256SUMS --ignore-missing && tar -xzf rigforge-vX.Y.Z.tar.gz
-cd rigforge-vX.Y.Z
-cp /path/to/old/config.json .
-sudo ./rigforge.sh restore /path/to/old/backups/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz
-sudo ./rigforge.sh upgrade
+curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/rigforge-vX.Y.Z.tar.gz &&
+  curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/SHA256SUMS &&
+  sha256sum -c SHA256SUMS --ignore-missing &&
+  tar -xzf rigforge-vX.Y.Z.tar.gz &&
+  cd rigforge-vX.Y.Z &&
+  cp /path/to/old/config.json . &&
+  sudo ./rigforge.sh restore /path/to/old/backups/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz &&
+  sudo ./rigforge.sh upgrade
 ```
 
 If the old tree is root-owned, put `sudo` in front of the `curl`, `tar` and `cp` lines and add

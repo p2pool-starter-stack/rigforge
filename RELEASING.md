@@ -308,7 +308,9 @@ ship them in a release so `main` carries the new anchor. Publishing that release
 while the secret and variable are still the old ones: reject that run, do not approve it. Then replace
 the `APT_SIGNING_KEY` secret and the `APT_SIGNING_FINGERPRINT` variable, run `Publish APT feed` from the
 default branch with **Run workflow** and that release's tag, and approve that one signing run. Users re-import the key into `/etc/apt/keyrings` (a new keyring
-file, then `apt-get update`); old releases stay verifiable with the old public key.
+file, then `apt-get update`). The archived `apt/<version>/` feeds disappear at rotation: the first deploy
+signed with the new key drops every feed signed with the old one (see Rollback). Only copies someone
+already saved stay verifiable with the old public key.
 
 Key loss or exposure: revoke the old key with the stored revocation certificate, never sign anything
 new with it, rotate as above, and announce the new fingerprint through SECURITY.md and a regular
