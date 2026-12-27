@@ -65,6 +65,8 @@ printf '{"DONATION":1,"max_temp_c":100,"control_port":8082,"api_port":8081}' >"$
 source "$ROOT/tests/e2e-pithead-control.sh"
 phase() { :; }
 appliance_pool_refusal() { :; }
+control_restart_leg() { :; }
+control_release_leg() { :; }
 ok() { printf '%s\n' "$1"; }
 bad() {
     printf '%s\n' "$1" >&2

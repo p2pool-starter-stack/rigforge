@@ -254,10 +254,34 @@
       "needs": []
     },
     {
+      "name": "apt-retry",
+      "file": "tests/test-apt-retry.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "deb-install",
       "file": "tests/test-deb-install.sh",
       "phases": [],
       "timeout_seconds": 900,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "verify-channel",
+      "file": "tests/test-verify-channel.sh",
+      "phases": [],
+      "timeout_seconds": 300,
       "inputs": [],
       "exit_codes": {
         "0": "pass",
@@ -338,6 +362,18 @@
       "needs": []
     },
     {
+      "name": "stock-home-report",
+      "file": "tests/test-stock-home-report.sh",
+      "phases": [],
+      "timeout_seconds": 60,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "docs-replay-unit",
       "file": "tests/test-docs-replay.py",
       "phases": [],
@@ -364,6 +400,30 @@
     {
       "name": "release-bundle",
       "file": "tests/test-release-bundle.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "impl-dispatch",
+      "file": "tests/test-impl-dispatch.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "fetch-native",
+      "file": "tests/test-fetch-native.sh",
       "phases": [],
       "timeout_seconds": 120,
       "inputs": [],
@@ -523,6 +583,7 @@
         "E2E_RIG_LOCK_UNIT",
         "E2E_SHARE_TIMEOUT",
         "E2E_API_IMPACT_TOLERANCE_PCT",
+        "E2E_API_IMPACT_PAIRS",
         "E2E_DROPOFF_TIMEOUT",
         "E2E_STRESS_MINUTES",
         "E2E_LIVE_TIMEOUT",
@@ -642,6 +703,129 @@
       "exit_codes": {
         "0": "pass",
         "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-inventory",
+      "file": "tests/test-suite-inventory.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-inventory-generate",
+      "file": "tests/test-suite-inventory-generate.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-parallel",
+      "file": "tests/test-suite-parallel.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-parallel-driver",
+      "file": "tests/suite-parallel.py",
+      "phases": [],
+      "timeout_seconds": 3600,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail",
+        "2": "usage"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-profile",
+      "file": "tests/test-suite-profile.sh",
+      "phases": [],
+      "timeout_seconds": 60,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-profile-wrapper",
+      "file": "tests/suite-profile.py",
+      "phases": [],
+      "timeout_seconds": 3600,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail",
+        "2": "usage"
+      },
+      "needs": []
+    },
+    {
+      "name": "proof-manifest",
+      "file": "tests/test-proof-manifest.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-manifest",
+      "file": "tests/test-suite-manifest.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-manifest-compare",
+      "file": "tests/suite-manifest-compare.sh",
+      "phases": [],
+      "timeout_seconds": 3600,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
+      "name": "suite-manifest-tool",
+      "file": "tests/suite-manifest.py",
+      "phases": [],
+      "timeout_seconds": 3600,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail",
+        "2": "usage"
       },
       "needs": []
     }

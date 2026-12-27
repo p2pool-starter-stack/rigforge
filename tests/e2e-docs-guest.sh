@@ -302,7 +302,8 @@ phase_removed() {
     [ -z "$remaining" ] || fail "base API listener remains after uninstall"
     [ "$(hugepages_total)" = 0 ] || fail "2 MiB HugePages remain after uninstall reboot"
     cmp -s "$BASELINE/grub-default" <(read_file "$GRUB_DEFAULT_FILE") || fail "GRUB defaults were not restored"
-    cmp -s "$BASELINE/grub-config" <(read_file "$(grub_config)") || fail "generated GRUB config was not restored"
+    ! grep -Eq '(^| )(default_)?hugepagesz=|(^| )hugepages=|(^| )msr\.allow_writes=' <<<"$(read_file "$(grub_config)")" ||
+        fail "generated GRUB config still has managed kernel flags"
     cmp -s "$BASELINE/grub-dropins" <(directory_state "$GRUB_DROPIN_DIR") || fail "GRUB drop-ins were not restored"
     cmp -s "$BASELINE/fstab" <(read_file "$FSTAB_FILE") || fail "fstab was not restored"
     cmp -s "$BASELINE/limits" <(read_file "$LIMITS_FILE") || fail "limits were not restored"

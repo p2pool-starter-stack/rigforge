@@ -21,6 +21,8 @@
 
     "ACCESS_TOKEN": "",
     "ACCESS_TOKENS": {},
+    "ACCESS_TOKENS_UPDATE": [],
+    "ACCESS_TOKENS_RESTART": [],
     "api_allow_from": "",
     "miner_user": "",
 

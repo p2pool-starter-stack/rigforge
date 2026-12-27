@@ -1,0 +1,9 @@
+[Unit]
+Description=RigForge restart spool watcher (fires the restarter when a restart is staged)
+
+[Path]
+PathExistsGlob=/var/lib/rigforge-control/spool/restart-*.json
+Unit=rigforge-control-restart.service
+
+[Install]
+WantedBy=paths.target

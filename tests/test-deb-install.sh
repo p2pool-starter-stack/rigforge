@@ -27,8 +27,10 @@ doctor_runs() {
 guest() {
     local a=$1 b=$2
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq
-    apt-get install -y -qq "/debs/rigforge_${a}_all.deb" >/dev/null
+    # shellcheck source=tests/apt-retry.sh
+    . /apt-retry.sh
+    apt_retry update -qq
+    apt_retry install -y -qq "/debs/rigforge_${a}_all.deb" >/dev/null
     [ "$(rigforge --version)" = "RigForge $a" ] || {
         echo "FAIL: rigforge --version after install"
         return 1
@@ -68,7 +70,7 @@ guest() {
     printf '[Service]\nEnvironment=RIGFORGE_STATE=/var/lib/rigforge\nExecStart=/var/lib/rigforge/data/worker/xmrig/build/xmrig\n' >/etc/systemd/system/xmrig.service
     printf '[Timer]\nOnCalendar=monthly\n' >/etc/systemd/system/rigforge-autotune.timer
     printf '[Service]\nExecStart=/usr/lib/rigforge/rigforge.sh autotune\n' >/etc/systemd/system/rigforge-autotune.service
-    apt-get install -y -qq "/debs/rigforge_${b}_all.deb" >/dev/null
+    apt_retry install -y -qq "/debs/rigforge_${b}_all.deb" >/dev/null
     [ "$(rigforge --version)" = "RigForge $b" ] || {
         echo "FAIL: rigforge --version after upgrade"
         return 1
@@ -131,5 +133,5 @@ for v in "$A" "$B"; do
     tar -czf "$WORK/rigforge-v$v.tar.gz" -C "$WORK" "rigforge-v$v"
     (cd "$WORK/debs" && bash "$ROOT/scripts/build-deb.sh" "$WORK/rigforge-v$v.tar.gz" "v$v" >/dev/null)
 done
-docker run --rm -v "$WORK/debs:/debs:ro" -v "$ROOT/tests/test-deb-install.sh:/t.sh:ro" "$IMAGE" bash /t.sh --guest "$A" "$B"
+docker run --rm -v "$WORK/debs:/debs:ro" -v "$ROOT/tests/test-deb-install.sh:/t.sh:ro" -v "$ROOT/tests/apt-retry.sh:/apt-retry.sh:ro" "$IMAGE" bash /t.sh --guest "$A" "$B"
 echo "deb install: all checks passed"
