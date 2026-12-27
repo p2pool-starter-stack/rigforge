@@ -177,7 +177,8 @@ sudo ./rigforge.sh restore /path/to/old/backups/rigforge-backup-YYYYMMDD-HHMMSS.
 sudo ./rigforge.sh upgrade
 ```
 
-Copy `config.json` first: `restore` keeps the `HOME_DIR` of the config already in place, and drops it when
+If the old tree is root-owned, put `sudo` in front of the `curl`, `tar` and `cp` lines and add
+`--no-same-owner` to `tar`. Copy `config.json` first: `restore` keeps the `HOME_DIR` of the config already in place, and drops it when
 there is none. If `upgrade` refuses because a non-root user could change the new tree, follow its message
 ([Privileges](operations.md#privileges)). If you set `add_to_path`, then run `sudo ./rigforge.sh` once,
 because only `setup` repoints the `rigforge` command. Keep the old directory until the miner runs from the
@@ -191,8 +192,10 @@ own, so each route needs its proxy set by you, and `socks5h` makes the proxy res
 
 - **Before the first `setup`.** The first-run wizard writes only your pool, so on a rig that must not
   connect directly, create `config.json` yourself first, where your route reads it, with the proxy in it:
-  `{"pools": [{"url": "YOUR_POOL_HOST:3333"}], "tor_socks5": "127.0.0.1:9050"}`. `setup` then sends its
-  package installs and the XMRig clone through the proxy. The exception is `jq`, which `setup` installs
+  `{"pools": [{"url": "YOUR_POOL_HOST:3333", "socks5": "127.0.0.1:9050"}], "tor_socks5": "127.0.0.1:9050"}`.
+  `tor_socks5` sends `setup`'s package installs and the XMRig clone through the proxy, and the pool's
+  `socks5` sends the miner's own connection there; leave `socks5` out only for a pool on your own LAN
+  ([configuration](configuration.md#configuration-reference)). The exception is `jq`, which `setup` installs
   before it can read the file, so install it through the proxy first (on Linux, with the apt file below in
   place, `sudo apt update && sudo apt install jq`).
 - **apt.** Write `/etc/apt/apt.conf.d/90rigforge-tor` with the two lines
