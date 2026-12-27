@@ -189,6 +189,19 @@ def real_phases(path):
     return sorted(arms), all_phases
 
 
+def guest_phases(path):
+    lines = read(path)
+    start = max([i for i, line in enumerate(lines) if line == 'case "$PHASE" in'], default=len(lines))
+    arms = []
+    for line in lines[start + 1 :]:
+        if line.startswith("esac"):
+            break
+        match = re.match(r"^([a-z-]+)\) phase_\w+ ;;$", line)
+        if match:
+            arms.append(match.group(1))
+    return arms
+
+
 def require(value, what):
     if not value:
         sys.stderr.write("proof-manifest: found no %s; the parser no longer matches its source\n" % what)
@@ -207,6 +220,8 @@ def build():
     real_arms, real_all = real_phases("tests/e2e-real.sh")
     require(pithead_phases and pithead_all, "e2e-pithead.sh phases")
     require(real_arms and real_all, "e2e-real.sh phases")
+    guest = guest_phases("tests/e2e-docs-guest.sh")
+    require(guest, "e2e-docs-guest.sh phases")
     return {
         "version": VERSION,
         "generator": "scripts/proof-manifest.py",
@@ -218,7 +233,7 @@ def build():
                 "commands": targets[name]["commands"],
                 "files": sorted(set(make_files(targets, name))),
             }
-            for name in ("test", "test-suite", "test-e2e", "coverage", "lint", "smoke", "e2e-real", "e2e-pithead")
+            for name in ("test", "test-suite", "test-e2e", "coverage", "lint", "smoke", "e2e-real", "e2e-pithead", "e2e-docs-replay")
             if name in targets
         },
         "suite_blocks": {"run_sh_sections": sections, "chained_or_sourced_suites": chained},
@@ -228,7 +243,13 @@ def build():
                 "phases": pithead_phases,
                 "all_phases": pithead_all,
                 "platforms": ["real-rig"],
-            }
+            },
+            "tier4-kvm": {
+                "runner": "tests/docs_replay.py",
+                "guest_checks": "tests/e2e-docs-guest.sh",
+                "phases": guest,
+                "platforms": ["kvm-guest"],
+            },
         },
         "release_gates": {
             "e2e-real": {"runner": "tests/e2e-real.sh", "phases": real_arms, "all_phases": real_all, "platforms": ["real-rig"]},
