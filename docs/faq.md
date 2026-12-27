@@ -95,8 +95,8 @@ reboot. See [Operations › Troubleshooting](operations.md#troubleshooting).
 
 Yes. `setup` is idempotent. It skips the recompile when the pinned XMRig is already built, never
 duplicates system-file edits (`fstab`, `limits.conf`, `/etc/modules`), merges (not overwrites) GRUB
-parameters, and archives a prior install rather than clobbering it. To rebuild only when the pinned
-version changes, use [`upgrade`](operations.md#upgrading-xmrig-check-out-the-new-release-and-redeploy).
+parameters, and archives a prior install rather than clobbering it. To redeploy and rebuild when the pin changes, the compiled-minimum marker is missing/nonzero, or the
+binary checksum fails, use [`upgrade`](operations.md#upgrading-xmrig-check-out-the-new-release-and-redeploy).
 
 ---
 
@@ -117,12 +117,21 @@ Not for a LAN pool, the normal case. An `.onion` pool needs a Tor SOCKS proxy: i
 Tor yourself, then set the pool’s `socks5` address. First-run setup offers `127.0.0.1:9050` for an
 onion pool and lets you override it. RigForge does not install, start, or supervise Tor.
 
+To keep RigForge's own fetches off the clearnet as well, set the top-level `tor_socks5` key (host:port,
+for example `127.0.0.1:9050`). It covers `upgrade --check`, the pinned XMRig clone, the remote-upgrade
+oneshot's `git fetch`, and `setup`'s package-manager installs (`apt`, `dnf`, `pacman`, `brew`), with
+remote DNS and no direct fallback. Only the `jq` bootstrap — which runs before `config.json` can be
+read — stays yours to route, for example with `Acquire::http::Proxy` for apt. An appliance rig already
+defaults the key to `127.0.0.1:9050` at first `setup` and never runs a package manager; there, `DONATION`
+must stay `0`, because the donation pool would dial direct. RigForge does not install or run Tor.
+See [Configuration](configuration.md#configuration-reference).
+
 ---
 
 ## Is macOS supported?
 
-**Deprecated as of 2026-09-14: unsupported and untested going forward** — no CI coverage, no bench.
-Ubuntu is the supported deployment target. The Darwin code paths still work today (RigForge builds
+**Best effort**: most of RigForge works on macOS and some features are degraded; there is no CI
+coverage or bench for it. Ubuntu 24.04 is the fully supported deployment target. The Darwin code paths still work today (RigForge builds
 and configures XMRig there): the Linux-only tuning (HugePages, MSR, systemd, governor) doesn't apply
 on macOS, which the macOS CPU profile accounts for, so the hashrate is lower than a tuned Linux box.
 There's no systemd service either, so the miner doesn't auto-start; launch it with `./rigforge.sh

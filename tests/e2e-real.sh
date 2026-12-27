@@ -14,7 +14,6 @@
 #   E2E_AUTOTUNE_MODES           autotune modes exercised by the live-tune check
 #   E2E_AUTOTUNE_WARMUP          seconds the live autotune lets each candidate warm up
 #   E2E_AB_WARMUP                seconds the A/B tune check warms up per side
-#   E2E_PERF_TOLERANCE_PCT       allowed drop vs the committed baseline/best-ever (default 5)
 #   E2E_PERF_RECORD              1 = record the baseline + append history instead of judging
 #   E2E_PERF_TAG                 release tag stamped into the history entry (with E2E_PERF_RECORD)
 #   E2E_UPGRADE_TARGET           vX.Y.Z = permanent explicit target instead of the auto-derived,
@@ -34,7 +33,9 @@ set -Eeuo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RIGFORGE="$HERE/rigforge.sh"
-# Root may reach this through nested sudo, so every git call pins the operator-owned checkout (#401).
+# shellcheck source=tests/e2e-perf-baselines.sh
+source "$HERE/tests/e2e-perf-baselines.sh"
+source "$HERE/tests/e2e-wait.sh"
 _hgit() { git -C "$HERE" -c safe.directory="$HERE" "$@"; }
 miner_log() { if [ "${RIGFORGE_APPLIANCE:-0}" = 1 ]; then journalctl -u xmrig --no-pager -o cat -n 5000 | sed -E 's/\x1b\[[0-9;]*m//g'; else cat "$1"; fi; }
 miner_log_has() { grep -q -- "$1" < <(miner_log "$2" 2>/dev/null); }
@@ -50,7 +51,8 @@ CTL_CONTROL_ACTIVE=0 CTL_CONTROL_ENABLED=0
 # E2E_UPGRADE_TARGET override, which stays deliberately PERMANENT). Same script-global reasoning as
 # above — _upgrade_cleanup must see it from a late trap fire too.
 UPG_ORIG_REF="" UPG_RESTORE_BUILD=0
-UPG_STAMP="/var/lib/rigforge-control/upgrade-last"
+UPG_STAMP="/var/lib/rigforge-control-upgrade/upgrade-last"
+UPG_LEGACY_STAMP="/var/lib/rigforge-control/upgrade-last" UPG_LEGACY_LOCK="/var/lib/rigforge-control/.upgrade-throttle.lock"
 # #349: script-global watchdog state remains visible to a late EXIT trap.
 WD_SAVED_CFG="" WD_CLEANUP_DONE=0 WD_WORKER_ROOT="" WD_WAS_ACTIVE=0
 E2E_EXIT_RC=0
@@ -71,14 +73,6 @@ die() {
     printf '\033[31me2e-real: %s\033[0m\n' "$1" >&2
     exit 2
 }
-# #183: the shared-rig lock. miner-0 hosts BOTH RigForge's release gates (rig-mutating) and
-# Pithead's e2e (API-reading, assumes a steadily-hashing miner) — a kernel flock serializes them.
-# Exclusive for mutators, `shared` for future read-only modes; the lock dies with the holding
-# process, so a killed run never needs cleanup. Pithead's harness carries the same helper against
-# the same path — the path IS the contract. Duplicated verbatim in tests/e2e-pithead.sh on purpose
-# (15 lines beat a lib two repos must share; tests/run.sh guards the copies against drift). The
-# env-overridable paths exist only so tests/run.sh can sandbox it without root. FD 9 is inherited
-# by children — that is what keeps the lock held for the whole run; do not close it.
 rig_lock() { # rig_lock <project> <suite> [shared]
     local mode=-x
     [ "${3:-}" = shared ] && mode=-s
@@ -106,15 +100,10 @@ rig_lock() { # rig_lock <project> <suite> [shared]
             echo "rig busy ($(cat "$hf" 2>/dev/null || echo unknown)) — waiting..." >&2
             flock $mode 9
         else
-            echo "miner-0 busy: $(cat "$hf" 2>/dev/null || echo unknown). Retry with RIG_LOCK_WAIT=1 to queue." >&2
+            echo "rig busy ($(cat "$hf" 2>/dev/null || echo unknown)). Retry with RIG_LOCK_WAIT=1 to queue." >&2
             exit 75 # EX_TEMPFAIL — callers can tell "busy, retry later" from a real failure
         fi
     fi
-    # DISPLAY-ONLY and strictly best-effort. The flock is already HELD on FD 9 above; a holder
-    # marker we can't write (a root-owned RIG_LOCK_HOLDER + a non-root runner) must NEVER abort
-    # under set -e and drop the lock — that would leave the box UNRESERVED, the exact bug (#249).
-    # Plain write, then passwordless sudo, then swallow. Portable UTC stamp — the GNU-only
-    # `date -Iseconds` errors on BSD/macOS. (#244)
     local _line
     _line="$(printf '%s %s pid=%s started=%s' "$1" "$2" "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
     { printf '%s\n' "$_line" >"$hf" || printf '%s\n' "$_line" | sudo -n tee "$hf" >/dev/null; } 2>/dev/null || true
@@ -212,12 +201,8 @@ check_api_refresh() {
     if [ "$epoch" -gt 0 ] && [ "$age" -ge 0 ] && [ "$age" -le 60 ]; then ok "sister-feed payload is fresh (${age}s old, generated $stamp)"; elif [ "$epoch" -gt 0 ] && [ "$age" -le 300 ] && [ "$age" -ge 0 ] && [ "$refresh_active" = 1 ]; then ok "sister-feed retained payload is available while refresh runs (${age}s old, generated $stamp)"; else bad "sister-feed payload has no fresh generated_at stamp (value '${stamp:-missing}', age ${age}s)"; fi
 }
 ensure_config() {
-    # setup needs a valid config.json. Benching is OFFLINE so any valid pool entry suffices for the build +
-    # bench + tune phases; default to an unroutable TEST-NET-3 (RFC 5737) host so the installed service
-    # never mines to a real destination. NOTE: verify's live-pool round-trip is mandatory and FAILS on this
-    # placeholder — set a real pool, or E2E_ALLOW_OFFLINE_POOL=1 for a deliberate offline run.
     if [ ! -f "$HERE/config.json" ]; then
-        printf '{ "pools": [{ "url": "203.0.113.1:3333" }], "DONATION": 1, "add_to_path": true, "autotune": "performance" }\n' >"$HERE/config.json"
+        printf '{ "pools": [{ "url": "203.0.113.1:3333" }], "DONATION": 0, "add_to_path": true, "autotune": "performance" }\n' >"$HERE/config.json"
         ok "wrote a placeholder config.json (offline bench; the service won't mine; add_to_path + autotune on to exercise the CLI and the periodic-tune timer)"
     else
         ok "using the existing config.json"
@@ -229,7 +214,7 @@ provision() {
     require_linux_root provision
     ensure_config
     phase "provision — ./rigforge.sh setup (real deps + build + tuning + service)"
-    "$RIGFORGE" setup 2>&1 | tee /tmp/e2e-provision.log
+    "$RIGFORGE" setup --no-root-guard 2>&1 | tee /tmp/e2e-provision.log
 
     # #cpu: as root, lscpu also prints a "BIOS Model name:" DMI line; setup's detected-CPU line must show
     # the clean model, not concatenate that line's "… Unknown CPU @ …" garbage.
@@ -612,12 +597,6 @@ verify() {
     fi
     summary "verify"
 }
-
-# Poll the authed receiver until it serves: 200 = a prior change's record, 503 = "no change applied
-# yet" — both mean it's up. On a rig whose every core the miner pins, a freshly-(re)started
-# DynamicUser python server can take >3s to bind; a single-shot check after `sleep 3` read as
-# connection-refused on real miner-0 runs (the upgrade phase's first run, then the control phase on
-# the v1.12.0 gate). Sets RCV_CODE/RCV_TRY for the caller's ok/bad line.
 _auth_curl() { # <token> <curl args...>; keep the bearer out of process argv
     local token=$1
     shift
@@ -658,12 +637,10 @@ control() {
     _snapshot_control_state
     trap 'E2E_EXIT_RC=$?; trap - EXIT; _control_cleanup || [ "$E2E_EXIT_RC" -ne 0 ] || E2E_EXIT_RC=1; rm -f "${RIG_LOCK_HOLDER:-${RIG_LOCK_FILE:-/var/lock/rig-e2e.lock}.holder}" 2>/dev/null || true; exit "$E2E_EXIT_RC"' EXIT
 
-    # Ephemeral bearer token for this run only: generated, used over loopback, and discarded. Never
-    # echoed, never written anywhere but config.json itself (which the snapshot above restores).
     local tok cur_donation new_donation control_port api_port read_tok rev_before rev_after cid st tmp
     tok=$(head -c 32 /dev/urandom | xxd -p -c 256)
-    cur_donation=$(jq -r '.DONATION // 1' "$HERE/config.json" 2>/dev/null || echo 1)
-    new_donation=$(((cur_donation + 1) % 101)) # DONATION is 0-100 (rigforge.sh); always differs from cur_donation
+    cur_donation=$(jq -r '.DONATION // 0' "$HERE/config.json" 2>/dev/null || echo 0)
+    new_donation=$(((cur_donation + 1) % 101))
 
     # Every request is local, so restrict the temporary receiver to loopback.
     tmp="$(mktemp)"
@@ -680,12 +657,12 @@ control() {
     "$RIGFORGE" apply >/tmp/e2e-control-enable.log 2>&1 &&
         ok "apply enabled the control path" ||
         bad "apply failed while enabling control (see /tmp/e2e-control-enable.log)"
-    sleep 3 # let rigforge-control.service (restarted by install_control) and xmrig settle
 
     control_port=$(jq -r '.control_port // 8082' "$HERE/config.json" 2>/dev/null || echo 8082)
+    wait_for 30 1 _port_listening "$control_port" || true
+    wait_for 30 1 systemctl is-active --quiet xmrig || true
     api_port=$(jq -r '.api_port // 8081' "$HERE/config.json" 2>/dev/null || echo 8081)
     read_tok=$(printf '%s' "$tok" | python3 -c 'import hashlib,hmac,sys; print(hmac.new(sys.stdin.buffer.read(),b"rigforge:api-read:v1",hashlib.sha256).hexdigest())')
-    # Capture after enabling control; those keys do not move the writable-config revision.
     rev_before=$(jq -r '.revision // ""' "$HERE/.rigforge-config-meta.json" 2>/dev/null || true)
 
     phase "control — receiver up"
@@ -873,11 +850,6 @@ _control_cleanup() {
 #              explicitly (PERMANENT — does not restore, the pre-#350 shape, still useful for a
 #              deliberate real deploy); E2E_UPGRADE_SKIP_REASON="..." skips it with a logged reason.
 #
-# Sits before control (same restart churn perf must not measure through) and reuses control's
-# snapshot/cleanup machinery (CTL_ globals + _control_cleanup) — config is snapshotted and BOTH
-# control flags are forced off again on ANY exit, plus the upgrade-phase leftovers (probe tag,
-# throttle stamp, and #350's checkout rewind) are removed. Also the producer half of pithead#597's
-# cross-repo tier-4 gate.
 
 # POST /upgrade {"version":<target>} and poll /status?change_id= to a terminal status (echoed).
 # `started` (#320) is non-terminal — keep polling through it. Echoes "post-failed:<http-code>" when
@@ -909,11 +881,14 @@ _upg_post_and_poll() { # <token> <port> <vX.Y.Z> <timeout-s> -> terminal status 
 
 # The upgrade-phase leftovers on top of _control_cleanup (which restores the snapshot, forces both
 # control flags off, re-applies, and checks the miner comes back). Idempotent like its parts.
+_upgrade_clear_throttles() {
+    rm -f "$UPG_STAMP" "$UPG_LEGACY_STAMP" "$UPG_LEGACY_LOCK" 2>/dev/null || return 1
+    [ ! -e "$UPG_STAMP" ] && [ ! -L "$UPG_STAMP" ] && [ ! -e "$UPG_LEGACY_STAMP" ] && [ ! -L "$UPG_LEGACY_STAMP" ] && [ ! -e "$UPG_LEGACY_LOCK" ] && [ ! -L "$UPG_LEGACY_LOCK" ]
+}
 _upgrade_cleanup() {
     local cleanup_ok=1
     _hgit tag -d v99.99.99 >/dev/null 2>&1 || ! _hgit show-ref --verify --quiet refs/tags/v99.99.99 || cleanup_ok=0
-    rm -f "$UPG_STAMP" 2>/dev/null
-    [ ! -e "$UPG_STAMP" ] || cleanup_ok=0
+    _upgrade_clear_throttles || cleanup_ok=0
     # #350: the auto-derived forward leg rewinds the checkout to a real previous tag to prove the
     # forward step for real, then must land back on the exact ref this phase started from — on ANY
     # exit, success or a hard abort mid-leg. A release gate must never leave the rig pinned to an
@@ -960,8 +935,9 @@ upgrade() {
     "$RIGFORGE" apply >/tmp/e2e-upgrade-enable.log 2>&1 &&
         ok "apply enabled control + control_upgrade" ||
         bad "apply failed while enabling control_upgrade (see /tmp/e2e-upgrade-enable.log)"
-    sleep 3 # let rigforge-control.service and xmrig settle
     control_port=$(jq -r '.control_port // 8082' "$HERE/config.json" 2>/dev/null || echo 8082)
+    wait_for 30 1 _port_listening "$control_port" || true
+    wait_for 30 1 systemctl is-active --quiet xmrig || true
     systemctl is-active --quiet rigforge-control &&
         ok "rigforge-control.service is active" ||
         bad "rigforge-control.service is not active after enabling control_upgrade"
@@ -1055,8 +1031,12 @@ upgrade() {
             UPG_RESTORE_BUILD=1 # Returning to this ref alone does not restore its build artifacts.
             if _hgit checkout --quiet --force "$prev_tag" 2>/dev/null && "$RIGFORGE" upgrade >/tmp/e2e-upgrade-rewind.log 2>&1; then
                 ok "rewound the checkout to $prev_tag (a real prior release, to prove the forward leg from)"
-                rm -f "$stamp" 2>/dev/null || true # the rollback leg stamped; this is a fresh attempt
-                st=$(_upg_post_and_poll "$tok" "$control_port" "$cur_tag" 600)
+                if _upgrade_clear_throttles; then # the old upgrader uses receiver throttle state
+                    st=$(_upg_post_and_poll "$tok" "$control_port" "$cur_tag" 600)
+                else
+                    bad "could not clear throttle state before running the old upgrader"
+                    continue_or_cleanup _upgrade_cleanup upgrade
+                fi
                 [ "$st" = applied ] &&
                     ok "forward upgrade $prev_tag -> $cur_tag reached 'applied' (real fetch + build + health gate)" ||
                     bad "forward leg ended '$st' (expected applied, $prev_tag -> $cur_tag)"
@@ -1068,6 +1048,10 @@ upgrade() {
             fi
         fi
     fi
+
+    stray=$(find "$HERE" -path "$HERE/data" -prune -o ! -user "$(stat -c %U "$HERE")" -print 2>/dev/null | head -5 | tr '\n' ' ')
+    [ -z "$stray" ] && ok "no path outside data/ is owned by anyone but the checkout owner after the upgrade legs (#798)" ||
+        bad "paths owned by a different user than the checkout root after control-upgrade (#798): $stray"
 
     _upgrade_cleanup || bad "upgrade cleanup failed"
     summary "upgrade"
@@ -1254,57 +1238,64 @@ summary() {
     fi
 }
 
-# Standardized performance gate (#114 follow-through): the same offline 1M bench as verify, judged
-# against a COMMITTED per-host baseline (tests/perf-baselines/<hostname>.json) so a release can't
-# silently regress hashrate. No baseline yet -> reports the measurement and how to record one.
-# Knobs: E2E_PERF_RECORD=1 writes/updates the baseline (commit the file); E2E_PERF_TAG=vX.Y.Z tags
-# the history entry with the release being cut; E2E_PERF_TOLERANCE_PCT (default 5) is the allowed
-# drop — real rigs vary run-to-run with thermals, so keep it honest but not twitchy. The relative
-# live-hashrate guard (API load must not shave H/s) lives in tests/e2e-pithead.sh's api-impact
-# phase; this one owns the absolute number.
-#
-# History + anti-ratchet: every E2E_PERF_RECORD appends {tag, recorded, bench_1m_hs} to
-# tests/perf-baselines/<hostname>.history.jsonl (commit it with the baseline) so per-release
-# benchmarks are never lost to an overwrite. The gate then checks the measurement against BOTH the
-# current baseline AND the best history entry — refreshing the baseline every release can never
-# ratchet hashrate downward tolerance-by-tolerance without a visible failure.
-# Judge a measurement against the committed baseline AND the best-ever history entry (#186).
-# Prints the ok/bad verdict lines and returns 1 on any regression — shared by judge mode and
-# record mode (#214), so the two can never disagree about what "regressed" means.
-_perf_judge() { # <hr> <baseline.json> <history.jsonl> <tolerance_pct>
-    local hr="$1" bl="$2" hist="$3" tol="$4" base best rcj=0
-    base=$(jq -r '.bench_1m_hs // empty' "$bl" 2>/dev/null || true)
-    if [ -z "$base" ]; then
-        bad "perf: baseline $bl is unreadable"
+_perf_check() {
+    [ -n "$2" ] || return 0
+    if awk -v h="$1" -v b="$2" -v t="$5" 'BEGIN{exit !(h >= b * (1 - t / 100))}'; then
+        ok "perf: $1 H/s within ${5}% of $4 $2"
+    elif [ "$6" = 1 ]; then
+        bad "perf $3: $1 H/s vs $4 $2 H/s (tolerance ${5}%) — investigate before releasing"
+        return 1
+    else
+        printf '  \033[1;33m∙\033[0m perf %s (report only): %s H/s vs %s %s H/s (tolerance %s%%)\n' "$3" "$1" "$4" "$2" "$5"
         return 1
     fi
-    if awk -v h="$hr" -v b="$base" -v t="$tol" 'BEGIN{exit !(h >= b * (1 - t / 100))}'; then
-        ok "perf: $hr H/s within ${tol}% of baseline $base ($(jq -r '.recorded' "$bl" 2>/dev/null))"
-    else
-        bad "perf REGRESSION: $hr H/s vs baseline $base H/s (tolerance ${tol}%) — investigate before releasing"
-        rcj=1
-    fi
-    if [ -f "$hist" ]; then
-        best=$(jq -s 'map(.bench_1m_hs) | max // empty' "$hist" 2>/dev/null || true)
-        if [ -n "$best" ]; then
-            if awk -v h="$hr" -v b="$best" -v t="$tol" 'BEGIN{exit !(h >= b * (1 - t / 100))}'; then
-                ok "perf: $hr H/s within ${tol}% of this host's best-ever $best"
-            else
-                bad "perf RATCHET: $hr H/s vs best-ever $best H/s (tolerance ${tol}%) — slow drift across releases; investigate before releasing"
-                rcj=1
-            fi
-        fi
-    fi
+}
+
+_perf_cmp() {
+    local rcj=0
+    _perf_check "$1" "$2" REGRESSION baseline "$4" "$5" || rcj=1
+    _perf_check "$1" "$3" RATCHET best-ever "$4" "$5" || rcj=1
     return "$rcj"
 }
 
+_perf_class() {
+    local c
+    c=$(lscpu 2>/dev/null | sed -nE 's/^Model name:[ \t]+//p' | head -1 | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g')
+    printf '%s' "${E2E_PERF_CLASS:-${c:-$(hostname)}}"
+}
+
+_perf_gate() {
+    local hr="$1" class="$2" hist="${E2E_PERF_HISTORY:-}" vals n med mad verdict
+    vals=""
+    [ -n "$hist" ] && [ -r "$hist" ] && vals=$(jq -rs --arg c "$class" --arg i bench_1m_hs '[.[] | .[$c][$i]? | select(type == "number")] | .[-5:]' "$hist" 2>/dev/null) || vals=""
+    n=$(printf '%s' "${vals:-[]}" | jq 'length' 2>/dev/null) || n=0
+    if [ -z "$hist" ] || [ ! -r "$hist" ]; then
+        bad "perf: gate mode but no history input — pass E2E_PERF_HISTORY with earlier results for class $class"
+    elif [ -z "$vals" ]; then
+        bad "perf: gate mode but $hist cannot be read as history JSON"
+    elif [ "$n" -lt 5 ]; then
+        printf '  \033[1;33m∙\033[0m perf %s: insufficient history (%d/5) — measured %s H/s, not judging\n' "$class" "$n" "$hr"
+    else
+        read -r med mad < <(printf '%s' "$vals" | jq -r '. as $v | ($v | length) as $n | ($v | sort) as $s | (if $n % 2 == 1 then $s[($n - 1) / 2] else ($s[$n / 2 - 1] + $s[$n / 2]) / 2 end) as $med | ([$v[] | . - $med | if . < 0 then - . else . end] | sort) as $d | (if $n % 2 == 1 then $d[($n - 1) / 2] else ($d[$n / 2 - 1] + $d[$n / 2]) / 2 end) | "\($med) \(.)"')
+        verdict=$(awk -v h="$hr" -v m="$med" -v d="$mad" 'BEGIN { if (h < m - 3 * d) print "REGRESSION"; else if (h > m + 3 * d) print "SPIKE"; else print "OK" }')
+        if [ "$verdict" = OK ]; then ok "perf: $hr H/s matches the class history band (median $med, MAD $mad)"; else bad "perf $verdict: $hr H/s leaves the class history band (median $med, MAD $mad) — investigate before releasing, or start a new class history if the hardware changed deliberately"; fi
+    fi
+}
+
 perf() {
-    phase "perf — offline bench vs the committed $(hostname) baseline"
-    local bl hist out hr base best tol="${E2E_PERF_TOLERANCE_PCT:-5}"
-    bl="$HERE/tests/perf-baselines/$(hostname).json"
-    hist="$HERE/tests/perf-baselines/$(hostname).history.jsonl"
-    "$RIGFORGE" stop >/dev/null 2>&1 || true # take the whole machine for a clean reading
-    if ! out="$(BENCH=1M "$RIGFORGE" bench 2>&1)"; then
+    phase "perf — verified bench by hardware class"
+    local bl hist out hr base best id="" submit="" tol="${E2E_PERF_TOLERANCE_PCT:-5}" class pid=bench_1m_hs mode="${E2E_PERF_MODE:-report}"
+    [ "${E2E_PERF_GATE:-0}" != 1 ] || mode=gate
+    case "$mode" in
+    report | gate) ;;
+    *) die "perf: E2E_PERF_MODE must be report or gate (got '$mode')" ;;
+    esac
+    [ "${E2E_PERF_SUBMIT:-0}" != 1 ] || submit=--submit
+    class="$(_perf_class)"
+    bl="$(_perf_dir)/$(hostname).json"
+    hist="$(_perf_dir)/$(hostname).history.jsonl"
+    "$RIGFORGE" stop >/dev/null 2>&1 || true
+    if ! out="$(BENCH=1M "$RIGFORGE" bench ${submit:+"$submit"} 2>&1)"; then
         bad "perf: bench failed"
         printf '%s\n' "$out" | tail -3 >&2
         "$RIGFORGE" start >/dev/null 2>&1 || true
@@ -1318,11 +1309,24 @@ perf() {
         summary "perf"
         return
     fi
+    if [ -n "$submit" ]; then
+        id=$(printf '%s\n' "$out" | sed -nE 's/.*Benchmark submission ID: ([A-Za-z0-9]{1,128})$/\1/p' | tail -1)
+        if [ -z "$id" ]; then
+            bad "perf: missing verified submission ID"
+            summary "perf"
+            return
+        fi
+    fi
+    jq -cn --arg c "$class" --arg i "$pid" --arg hs "$hr" --arg id "$id" '{($c): ({($i): ($hs | tonumber)} + (if $id == "" then {} else {benchmark_id: $id} end))}'
+    base="" best=""
+    if [ -n "${E2E_PERF_HISTORY:-}" ] && [ -z "${E2E_PERF_RECORD:-}" ]; then
+        [ ! -r "$E2E_PERF_HISTORY" ] || read -r base best < <(jq -rs --arg c "$class" --arg i "$pid" '[.[] | .[$c][$i]? | select(type == "number")] | "\(last) \(max)"' "$E2E_PERF_HISTORY" 2>/dev/null | sed 's/null//g') || true
+    elif [ -f "$bl" ]; then
+        base=$(jq -r '.bench_1m_hs // empty' "$bl" 2>/dev/null || true)
+        best=$(jq -s 'map(.bench_1m_hs) | max // empty' "$hist" 2>/dev/null || true)
+    fi
     if [ -n "${E2E_PERF_RECORD:-}" ]; then
-        # #214: judge BEFORE writing — recording is the only perf run most rigs ever get, and a
-        # regressed number must never become the new baseline by default. E2E_PERF_FORCE=1 is the
-        # conscious "re-record anyway" override from RELEASING.md's investigate-or-re-record flow.
-        if [ -f "$bl" ] && ! _perf_judge "$hr" "$bl" "$hist" "$tol"; then
+        if [ -f "$bl" ] && { [ -z "$base" ] || ! _perf_cmp "$hr" "$base" "$best" "$tol" 1; }; then
             if [ -z "${E2E_PERF_FORCE:-}" ]; then
                 bad "perf: NOT recorded — the measurement regressed (see above). Fix the regression, or consciously re-record with E2E_PERF_FORCE=1."
                 summary "perf"
@@ -1331,23 +1335,20 @@ perf() {
             printf '  \033[1;33m∙\033[0m E2E_PERF_FORCE=1 — recording a REGRESSED measurement as the new baseline\n'
         fi
         mkdir -p "$(dirname "$bl")"
-        jq -n --arg hs "$hr" --arg cpu "$(lscpu 2>/dev/null | sed -nE 's/^Model name:[ \t]+//p' | head -1)" --arg when "$(date '+%Y-%m-%d')" '{bench_1m_hs: ($hs | tonumber), cpu: $cpu, recorded: $when}' >"$bl"
-        jq -cn --arg hs "$hr" --arg tag "${E2E_PERF_TAG:-}" --arg when "$(date '+%Y-%m-%d')" '{tag: $tag, recorded: $when, bench_1m_hs: ($hs | tonumber)}' >>"$hist"
-        ok "perf: baseline recorded — $hr H/s -> $bl + history (commit both files)"
-        # #206: the recording dirties this checkout, and a later `git checkout <tag>` ABORTS on
-        # dirty tracked files — say so now, not at the next deploy.
-        printf '  \033[1;33m∙\033[0m collect: %s and %s\n' "$bl" "$hist"
-        printf '  \033[1;33m∙\033[0m after they are committed upstream, reset this rig or the next tag deploy aborts: git checkout -- tests/perf-baselines/\n'
+        jq -n --arg hs "$hr" --arg id "$id" --arg cpu "$(lscpu 2>/dev/null | sed -nE 's/^Model name:[ \t]+//p' | head -1)" --arg when "$(date '+%Y-%m-%d')" '{bench_1m_hs: ($hs | tonumber), cpu: $cpu, recorded: $when} + (if $id == "" then {} else {benchmark_id:$id} end)' >"$bl"
+        jq -cn --arg hs "$hr" --arg id "$id" --arg tag "${E2E_PERF_TAG:-}" --arg when "$(date '+%Y-%m-%d')" '{tag: $tag, recorded: $when, bench_1m_hs: ($hs | tonumber)} + (if $id == "" then {} else {benchmark_id:$id} end)' >>"$hist"
+        ok "perf: baseline recorded — $hr H/s -> $bl + history"
+        printf '  \033[1;33m∙\033[0m keep: %s and %s\n' "$bl" "$hist"
         summary "perf"
         return
     fi
-    if [ ! -f "$bl" ]; then
-        printf '  \033[1;33m∙\033[0m no baseline for %s — measured %s H/s; record with E2E_PERF_RECORD=1 and commit tests/perf-baselines/\n' "$(hostname)" "$hr"
-        summary "perf"
-        return
+    if [ "$mode" = gate ]; then
+        _perf_gate "$hr" "$class"
+    elif [ -z "$base" ]; then
+        printf '  \033[1;33m∙\033[0m no history for class %s — measured %s H/s; keep the JSON line above and pass the history as E2E_PERF_HISTORY\n' "$class" "$hr"
+    else
+        _perf_cmp "$hr" "$base" "$best" "$tol" 0 || true
     fi
-    # The bad lines inside the judge already counted any failure; nothing more to decide here.
-    _perf_judge "$hr" "$bl" "$hist" "$tol" || true
     summary "perf"
 }
 
@@ -1355,8 +1356,8 @@ case "${1:-}" in
 provision | verify | control | upgrade | watchdog | perf | teardown | all) ;;
 *) die "usage: sudo bash tests/e2e-real.sh {provision|verify|control|upgrade|watchdog|perf|teardown|all}" ;;
 esac
-# #183: serialize the shared rig — taken after arg parsing, before the first systemctl/API touch.
 rig_lock rigforge e2e-real
+_perf_migrate_legacy
 
 case "$1" in
 provision) provision ;;

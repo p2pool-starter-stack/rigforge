@@ -7,6 +7,158 @@ All notable changes to RigForge are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-11-19
+
+### Added
+
+- **Validated XMRig configuration overlay (#526, #604).**
+  A top-level `xmrig` object in `config.json` sets XMRig keys RigForge does not model. It is deep-merged after tuned overrides and before the `threads` cap. `apply` and `apply --dry-run` now validate a staged copy with `xmrig --dry-run` before anything is installed, so they need the built XMRig executable and at least one enabled pool. A parser failure leaves the live config and service untouched. `pools`, `http`, `donate-level`, `donate-over-proxy`, `opencl` and `cuda` are protected and refused. An undocumented key warns but is passed through. A knob set in `xmrig` is operator-owned, so `tune` leaves it alone, and a `tune` candidate that cannot be rendered with the overlay is skipped. `doctor` and `tune` report the pinned dotted key names. The sister feed's `config` block carries the overlay as read-only context when it is non-empty; writes to it through the control path are still refused.
+
+- **RandomX mode and initialization are configurable (#532, #605).**
+  `xmrig.randomx.mode` (`fast` by default, `auto` or `light`), `init` and `init-avx2` are now settable instead of hard-coded. An explicit `light` reserves 2MB HugePages only, so a host with little free memory can mine; `auto` can fall back inside XMRig but still reserves for `fast`. `apply` renders the config. To resize the persistent reservation, re-run `setup` and reboot; the reservation never shrinks automatically. `doctor` reports the configured mode, `doctor` and `status` report the live algorithm when it is not `rx/0`, and `doctor` warns before a `fast` start when available memory plus free HugePages is below about 2080 MiB.
+
+- **Solo mining against a node, with node health reported (#528, #645).**
+  A pool entry accepts a `daemon+http://` or `daemon+https://` URL, or `"daemon": true` on a bare host and port, plus `daemon-poll-interval`, `daemon-job-timeout` and `daemon-zmq-port`. A scheme URL implies `daemon: true`, and an explicit `false` with it is refused. `socks5` and `tls-fingerprint` are refused on a daemon pool because the pinned miner ignores them, and `self-select`, `submit-to-origin` and `spend-secret-key` warn and are dropped. Daemon HTTPS encrypts but does not authenticate the peer, and `doctor`'s HTTPS RPC check uses curl CA verification, so it can warn while the miner connects. The sister feed labels these connections `connection.mode: "daemon"`, inferred from the active configured pool when XMRig's summary lacks it, and `doctor` and `apply` warn on node problems instead of treating missing Stratum shares as an outage.
+
+- **Opt-in shared-host resource profile (#577, #611).**
+  `shared_host` (`cpu_quota_percent` 1 to 10000, `memory_max_mb` 3072 to 1048576, and `existing_host_tuning: "preserve"`) runs the miner and RigForge's own compile and tune helpers inside an owned `rigforge.slice` on a Linux systemd host with cgroup v2 and no swap, leaving at least 1024 MiB outside the ceiling. `existing_host_tuning: "preserve"` is required when converting an already installed dedicated unit, which also means stopping the miner first. RigForge verifies the effective limits after systemd activates them and refuses to start the miner if they cannot be read back. The unit has no auto-restart, so a failed budget check leaves the miner stopped; after a failed `setup` or `upgrade` that stopped it, run `start`. While a loaded unit is out of profile, starts and restarts are refused until `apply` runs, but the watchdog thermal stop still works. The profile uses ordinary pages and leaves existing host settings alone; full `tune`, `bench` and `stress` are refused. Setup and `upgrade` size the rebuild to `memory_max_mb` and stop a running miner first. Disabling the profile stops the slice once it is empty. See [Shared-host profile](docs/shared-host.md).
+
+- **JSON health reports (#440, #606).**
+  `doctor --json` writes one JSON object to stdout (`version`, `exit`, `summary` and `checks` with `id`, `status` and `message`) with stable check IDs, and the human report goes to stderr. Automation should use `exit` rather than row statuses: a critical finding has status `warn`, and `fail` is reserved. On non-Linux hosts the Linux-only check is skipped and `checks` is empty.
+
+- **A warning when the source configuration changes after generation (#445, #609).**
+  `doctor` and `status` report whether `config.json` and the tune overlay still match the last generated miner config, and point at `apply` when they differ. The record is written only when the staged config is published, never for a refused or dry-run `apply`.
+
+- **Benchmark verification and a bounded stress test (#533, #610).**
+  `bench` now runs XMRig's offline benchmark with its known seed and reference hash and reports H/s only for a verified result. Offline `tune` rejects a whole candidate if any iteration fails hash verification. `bench --submit` explicitly publishes the result to the upstream benchmark service, which receives hardware and performance information, and verifies it online; `bench --verify ID` repeats that check. Benchmark state is saved to `rigforge-bench.json` and included in `support-bundle`. `stress [--minutes N]` (default 30, range 1 to 1440) is a Linux offline load test that reports pass or fail and peak temperature, re-runs under sudo like `tune` and `bios`, and has a shell completion entry. On normal completion, error or interrupt it restores the prior miner state, timers included; an over-temperature failure instead leaves the miner stopped under a thermal hold that the watchdog lifts after cooling. Plain `bench`, offline `tune` and `stress` submit nothing. The `bios` confirmation now points to `stress` before retuning.
+
+- **The sister feed identifies the rig (#452, #637, #680, #694).**
+  `rigforge.appliance`, `rigforge.stamp` (the baked `RIGFORGE_REF` provenance), `rigforge.os_version` (the appliance image marker, `null` on standalone rigs) and `rigforge.rig_id` (echoed from the new optional top-level `rig_id` config key, empty by default and never invented) are added. Authenticated summary reads also carry `rigforge.identity` (a truncated MAC prefix, a truncated board UUID and the CPU model). The unauthenticated feed never carries `identity`, and none of these values authenticates anything. Additive: existing consumers are unaffected.
+
+- **RigForge's own fetches can go through a SOCKS5 proxy (#668, #674).**
+  `tor_socks5` (`host:port`) routes `upgrade --check`, the pinned XMRig clone in `setup` and `upgrade`, and the remote-upgrade `git fetch` through one proxy with remote DNS and no direct fallback. The proxy is checked before an upgrade starts, an unreadable config is refused, and `NO_PROXY`, curlrc and git system or global config cannot bypass it. `doctor` gains a `tor-socks5` row. RigForge does not install or run Tor.
+
+### Changed
+
+- **Appliance rigs default to Tor and refuse a non-zero DONATION (#696, #697).**
+  On an appliance rig, `setup` writes `tor_socks5: "127.0.0.1:9050"` into `config.json` once when the key is absent; `upgrade`, `apply` and the control path treat an unset key as that local default. An explicit `null` is the direct opt-out, and plain hosts keep their current behavior. Because the donation pool would dial direct, `DONATION` must be `0` while `tor_socks5` is set: `setup`, `upgrade`, `apply`, `autotune`, `tune`, `bios` and the control applier and upgrader refuse a higher value, and so does the control receiver (HTTP 400; an unreadable config is refused too), including on an appliance rig whose `tor_socks5` is unset. A rig that already carries a non-zero `DONATION` keeps its watchdog (thermal stop and wedge recovery), sister feed, `status` and miner start working; the feed reports the conflict as `health.config_conflict` until `DONATION` is set to `0` (#762, #763). With `tor_socks5` set, `setup`'s package-manager installs (`apt`, `dnf`, `pacman`, `brew`) also go through the proxy; only the `jq` bootstrap, which runs before the config can be read, stays yours to route.
+
+- **XMRig logging defaults to plain output (#530, #693).**
+  Linux rigs now get `colors: false`, so the log and journal carry no ANSI escapes, and the 60 second report cadence is pinned explicitly. `verbose`, `syslog`, `print-time` and `health-print-time` are set through the `xmrig` overlay. The support bundle records the five logging values in effect (`xmrig-logging.json`). The change reaches a running miner at the next `apply`.
+
+- **RigForge owns the generated XMRig config (#529, #608).**
+  The generated `config.json` now sets `autosave: false` and `watch: false`, so XMRig no longer rewrites it or hot-reloads a hand edit. Edit the repo-root `config.json` and run `apply`; a hand edit to the generated file is overwritten at the next regeneration. On Linux, `setup` now restarts the miner when the generated config changed or XMRig was rebuilt; an unchanged `setup` re-run still leaves a running miner alone, and a `setup` with a reboot pending only enables the service. A missing `config.json` after generation no longer aborts `setup`.
+
+- **Pool fields are preserved (#527, #607).**
+  Optional pool keys that RigForge used to drop, including `rig-id`, `nicehash`, `algo`, `coin` and `sni`, now pass through to the generated config, and an invalid `algo` or `coin` is rejected.
+
+- **Stratum password guidance points at the Pithead dashboard (#661).**
+  The setup prompt and the integration guide send you to the **Connect a miner** block for the shared secret, and note that `pithead setup`, `up`, `apply` and `status` say whether authentication is on but never print it.
+
+- **Benchmark claims are qualified (#580, #639).**
+  The README no longer quotes numeric uplifts. The benchmark report presents the earlier results as historical observations with CPU-package (RAPL) power only, adds a candidate comparison protocol, and states that the existing numbers carry no submitted benchmark IDs. A dated report for the baked revision is still outstanding (#580).
+
+- **`rigforge.sh` must stay beside its bundled `util/` directory.**
+  `rigforge.sh` now sources its helpers from the adjacent `util/` directory when it starts, so every command, not only `setup`, needs `util/` beside it. Keep the two together.
+
+### Fixed
+
+- **The `threads` cap is honored (#588, #632, #601).**
+  XMRig 6.26.0 ignores a bare integer `cpu.rx`, so the setup cap was silently dropped and the miner used every core. `cpu.rx` is now written only in forms XMRig honors: an empty profile object `{}` for auto (it was `-1`), a profile object when a count is requested, or the observed auto array. On Linux, a bounded probe finds the profile XMRig picks on the host, and every requested count, the setup cap and each tune candidate, is clamped to it, so a cap cannot raise the thread count above what the probe observed. If the probe cannot run, RigForge warns and applies the cap without that ceiling (see also Known issues). Rigs that set `threads` mined on every core before this fix and will drop to the capped count after `apply`, with a corresponding hashrate change.
+
+- **A failed shared-host safeguard render no longer leaks a secret-bearing temp config (#666, #673).**
+  A failing `jq` exited before the temporary `config.json` (pool passwords, `ACCESS_TOKEN`) was removed, and each retry left another copy in the build directory. The render now returns an error, reports through the normal render-failure path and cleans up.
+
+- **A failed, unloaded control receiver no longer blocks later runs (#659, #675).**
+  After control was disabled while the receiver unit was in the failed state, `setup`, `upgrade` and `apply` refused to run ("control receiver could NOT be reconciled") until `systemctl reset-failed`. A failed, unloaded receiver is now treated as stopped.
+
+- **Upgrade hands the rebuilt tree to `miner_user` before restarting the miner (#660, #676).**
+  A `miner_user` rig used to restart its miner before it owned the rebuilt XMRig tree.
+
+- **The shared-host start guard no longer blocks the watchdog's stop path (#665, #677).**
+  A `shared_host` rig whose loaded unit was out of profile exited every watchdog tick at the guard, so a miner above `max_temp_c` was never stopped and wedge recovery did nothing. The guard now runs only before the two start actions, the thermal-hold lift and the wedge restart.
+
+- **`status` names the shared-host profile instead of staying silent (#744, #745).**
+  When `config.json` exists, `status` now always prints a shared-host profile block: the effective limits when enforced, `Not enforced: <reason>; run apply`, `Unsupported: <reason>`, or `Resource profile: unknown` with the reason when it cannot read `config.json`, for example without sudo. It never prompts for a password and exits 0.
+
+- **Tests and tooling.**
+  - Load requests started by the `api-impact` phase no longer outlive it while holding the rig lock and failing later phases (#653, #671).
+  - The API allowlist's accept rule is proven from a non-loopback source, and `shared-host` is refused as a worker-proof group (#667, #679).
+  - Docs replay, API allowlist and uninstall checks are automated (#586, #617).
+
+### Known issues
+
+- On a host where `xmrig.service` is limited to fewer CPUs than the host has (an `AllowedCPUs=` drop-in or a cpuset), the `threads` cap and a tuned thread count are compared with an auto-selection measured outside that limit, so a value above XMRig's in-service auto-selection can oversubscribe the allowed CPUs. Unrestricted hosts and the shared-host profile are unaffected (#746).
+
+## [1.18.1] - 2026-11-08
+
+### Changed
+
+- **XMRig donation is opt-in, and lowering it takes effect (#602, #603).**
+  Omitted `DONATION` now defaults to zero; explicit values in `config.json` are preserved.
+  Existing XMRig builds rebuild once on upgrade to install a compiled donation minimum of zero.
+  Subsequent donation reductions take effect on `apply`, which restarts XMRig, without rebuilding.
+  `doctor` warns when the donation level XMRig reports differs from the configured value. A rig that omits `DONATION` now reports `0` in the feed's `config` block, where it used to report `1`.
+
+- **Appliance rigs refuse pool edits from the control path (#583, #590).**
+  On an appliance rig Pithead's configuration owns the pool, so a Worker Inspect pool edit used to look applied and then revert at reboot. A control request that contains `pools` now finishes `rejected` with reason `appliance-pools-read-only` before any config write, including a request that mixes pools with tuning. Tuning-only requests still apply, and ordinary rigs still accept pool edits. HTTP 202 still means staged; poll the change ID for the outcome.
+
+- **Quick-start clones are pinned to the release tag, and the upgrade recipe follows (#584, #585).**
+  The README and getting-started guide clone `--branch v1.18.1` instead of the default `develop` branch. A tag checkout is a detached HEAD, so the documented upgrade is now `git fetch --tags && git checkout vX.Y.Z && sudo ./rigforge.sh upgrade`, and the `upgrade --check` hint and help text say the same.
+
+### Fixed
+
+- **A failed XMRig rebuild no longer removes the live miner (#612, #615).**
+  `setup` and `upgrade` used to move the live `xmrig/` tree aside before cloning and building its replacement, so a failed clone or build left no binary or `config.json`, and repeated failures pruned the last good archive. Every existing build rebuilds once on this upgrade (#602), so the rebuild now happens in `xmrig.new` beside the live tree and is swapped in only after it succeeds.
+
+- **A rebuilt miner is activated with a valid configuration (#635, #652).**
+  The candidate `config.json` is written and validated inside the new build before the swap, so a failure leaves the live miner untouched. The swap is recorded before its first rename, and the next `setup` or `upgrade` rolls an interrupted swap forward or restores the archive.
+
+- **A failed config render keeps the last valid miner config (#634, #651).**
+  The XMRig config used to be rendered straight into the live `config.json`, so a failing write truncated it. It is now rendered, overlaid, clamped and validated in a temporary file and installed only when complete, with the previous contents restored if the final write fails; the runtime apply then returns an error instead of restarting the miner on a stale config. A malformed `tune-overrides.json` now fails the render instead of being skipped silently.
+
+- **Setup and upgrade still apply the API firewall when the sister API fails to start (#613, #614).**
+  A failed sister API made `setup` and `upgrade` abort before the firewall, so a new `api_allow_from` was never applied and upgrade also skipped its miner restart and ownership reconciliation. Both now finish the control path, firewall and remaining steps, then warn and exit non-zero, as `apply` already did.
+
+- **The sister API and control receiver start from a private home checkout (#362, #595).**
+  Their unprivileged `DynamicUser` could not open the Python entrypoint under a `0750` home, so the sister API stayed down while `apply` reported success. Each entrypoint is now loaded through systemd credentials beside its config, and `apply` reports sister-API render, start, refresh and listener failures with a non-zero exit after completing the rest of its reconciliation.
+
+- **A rejected miner restart is no longer reported as applied (#630, #648).**
+  `apply` used to swallow a failed `systemctl restart`, so `apply` and the control path recorded the new payout as applied. `apply` now warns, finishes its reconciliation and exits non-zero, and control-apply rolls back with reason `could not restart the miner` unless another failure reason was already set.
+
+- **Remote upgrade fails closed when its throttle state cannot be saved (#636, #650).**
+  A failed `flock` or attempt-timestamp write was ignored, so with an unwritable timestamp every newer-version remote upgrade ran without a rate limit. Either failure now refuses the upgrade as `failed`.
+
+- **The persistent HugePages ceiling holds when reserved headroom is preserved (#633, #642).**
+  With `hugepages_pool_ceiling_mb` set and non-zero reserved headroom, the guard that preserves a co-resident reservation could replace a correctly capped proposal with an oversized existing 2MB reservation. An existing reservation is now kept only when it meets demand and stays within the 2MB ceiling; the 1GB pool is still excluded.
+
+- **The thermal watchdog retries after a failed stop or start (#631, #638).**
+  The hold was recorded even when stopping the miner failed, and cleared before a recovery start succeeded, so later timer ticks could skip the retry, including after `max_temp_c` was removed. The hold is now created only after a successful stop and cleared only after a successful start; a failed command warns and the next tick retries.
+
+- **Tests and tooling.**
+  - The worker↔Pithead gate can bind its results to an exact head, platform and plan and print one `worker-proof:` receipt, checked by a new validator (#620, #641).
+  - The `network` phase waits up to 30 seconds for the sister snapshot to recover after a restart before its wire check (#563, #654).
+  - The coverage runner verifies a cached `jq` against its pinned checksum on every use and clears stale reports before setup (#621, #643).
+  - Contract-harness credentials no longer appear in process arguments (#559, #561).
+  - `make test-suite` fails when the aggregate suite exits early with status zero, and the timer-refresh fixtures run under macOS Bash 3.2 (#549, #593).
+  - markdownlint-cli2 is pinned to 0.23.3 and watched by the weekly tool-pin check (#544, #592).
+  - A hosted CI job runs real `setup` from a `0750` home on fresh Ubuntu 24.04, and the control harness waits for listener readiness before its first POST (#362, #595).
+  - The real-hardware `dev-fee` phase proves the one-time donation rebuild and the runtime reductions on a freshly built miner (#602, #603).
+
+### Security
+
+- **The public configuration revision no longer lets a feed reader test pool-password guesses (#629, #647).**
+  The `revision` served beside the masked feed was a bare SHA-256 of the unmasked config, so anyone holding the feed could check password guesses offline. It is now keyed with a per-rig random secret in `.rigforge-revision-key` (mode 0600, git-ignored, never served, not in backups or support bundles). The first feed refresh after upgrading creates the key, so every rig's revision changes once with no new `last_change_id`; a poller that flags unrecorded revision moves will report one drift per rig. Deleting the key causes the same one-time move.
+
+- **A revoked token can no longer keep writing through a stale control receiver (#626, #640).**
+  When a named token was revoked and the control receiver could not be replaced, the old process kept the token it had loaded and its writes were still applied. The receiver is now stopped before any unit or credential change, and killed if systemd refuses the stop; if both fail, the run warns that revocation is not confirmed. `setup`, `upgrade` and `apply` exit non-zero when the receiver cannot be reconciled, after still reconciling the firewall, and `apply` records a failure reason for the control path. The receiver unit is now `Type=notify` and reports ready only after it has loaded credentials and bound its port. Disabling control now removes the unit files even when remote upgrade was never enabled. `docs/pithead-integration.md` describes where the revocation boundary sits.
+
+- **The writable control receiver stays down when the API firewall fails to load (#628, #646).**
+  On first enable, a rejected `nft` load used to leave the receiver running without its source restriction (bearer auth still applied), and at boot nothing ordered the receiver after the rule load. The receiver unit now loads the firewall in `ExecStartPre` and refuses to start if `nft` rejects the rules, and a settings change stops the receiver, loads the rules, and only then restarts it.
+
+- **The root remote-upgrade throttle no longer uses receiver-writable files (#627, #644).**
+  The root upgrader opened its throttle lock and timestamp in state the unprivileged receiver could write, so a compromised receiver could plant a symlink and redirect a privileged write. Throttle state now lives in the upgrade unit's own `0700` state directory, unsafe objects are refused, and lock or timestamp errors fail closed. The old files are not migrated, so the first remote-upgrade attempt after upgrading starts a fresh cooldown.
+
 ## [1.18.0] - 2026-10-02
 
 ### Added

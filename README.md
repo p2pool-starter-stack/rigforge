@@ -17,8 +17,8 @@ Ubuntu/Debian machine. It installs the toolchain, compiles XMRig from source, ap
 kernel- and CPU-level tuning for RandomX hashrate, and runs it as a managed service. Point it at a
 pool to start mining.
 
-macOS support is **deprecated as of 2026-09-14**: unsupported and untested going forward (no CI
-coverage, no bench). The Darwin code paths still work but get no further investment — see
+Support policy: **Ubuntu 24.04 is fully supported**. **macOS is best effort**: most of RigForge
+works there and some features are degraded (no kernel tuning, no systemd service) — see
 [Running on macOS](docs/operations.md#running-on-macos).
 
 It works against any RandomX Stratum pool, and it's the companion miner for
@@ -56,14 +56,19 @@ you like to your stack's single endpoint.
 - An opt-in `watchdog` restarts a wedged miner (alive but hashing 0 H/s), and with `max_temp_c` set
   it stops the miner above that temperature and resumes once it cools.
 - `doctor` health-checks HugePages, the MSR mod, the governor, the service, and the pool
-  connection (the miner's own view of it); `status` shows live hashrate, pool, uptime, and shares.
+  connection (the miner's own view of it); `doctor --json` emits the same checks for automation,
+  while `status` shows live hashrate, pool, uptime, and shares.
 - `bios` is a guided, resumable walkthrough of the BIOS/UEFI changes RigForge can't make itself
   (XMP/EXPO, SMT, PBO/Eco Mode), and re-verifies what took after the reboot.
+- `stress --minutes 30` checks Linux stability after BIOS changes; `bench` checks the computed hash
+  as well as speed, and offline tuning rejects candidates that fail verification.
 - `backup` and `restore` snapshot your config and tuning; `support-bundle` collects a redacted
   tarball for bug reports; `completion` prints bash/zsh tab-completion.
 - Running a [Pithead](https://github.com/p2pool-starter-stack/pithead) fleet? An opt-in,
   token-authenticated control port lets the dashboard apply config changes remotely (and, behind a
-  second opt-in, trigger a RigForge upgrade) while `config.json` stays authoritative. See
+  second opt-in, trigger a RigForge upgrade) while `config.json` stays authoritative; a token with
+  the update scope can also read the last update check from `GET /update/status` and stage an update
+  intent with `POST /update` (an appliance rig hands it to its image updater; a DIY rig refuses it). See
   [Pithead Integration](docs/pithead-integration.md).
 - `uninstall` removes the service and reverts every system change it made.
 
@@ -71,18 +76,17 @@ you like to your stack's single endpoint.
 
 ## 📊 Does it actually help?
 
-Measured on a Ryzen **7800X3D**, mining live to a real pool (not a synthetic `--bench`):
+RigForge automates upstream XMRig tuning. The benefit depends on the hardware and the starting
+OS configuration.
 
-| | Stock XMRig | RigForge | |
-|---|--:|--:|:--|
-| **Hashrate** | 10,416 H/s | **10,779 H/s** | **+3.5%** |
-| **Power** | 86.8 W | **83.5 W** | **−3.8%** |
-| **Efficiency** | 120.1 H/s/W | **129.2 H/s/W** | **+7.6%** |
+The [historical benchmark report](docs/benchmarks.md) records live-mining observations on a Ryzen
+7800X3D and an EPYC 7642. These are illustrative results, not measurements of the RigForge baked
+into Pithead 2.0.0. Reported power and efficiency use **CPU-package RAPL**, not wall power; they
+do not establish whole-system efficiency or temperature gains.
 
-Without HugePages the CPU stalls on memory, so stock XMRig draws more power for less work. RigForge is
-faster and runs cooler. On a 48-core EPYC the gap is +6.6%, and RigForge matched an expert's
-hand-tuned config while avoiding a prefetch setting that halves RandomX on that chip. Full method,
-both CPUs, and the caveats: [Benchmarks](docs/benchmarks.md).
+No percentage uplift is established here for the current candidate. Numeric launch claims require
+the [candidate comparison protocol](docs/benchmarks.md#candidate-comparison-protocol) and a dated
+report for the exact baked revision.
 
 ---
 
@@ -90,12 +94,16 @@ both CPUs, and the caveats: [Benchmarks](docs/benchmarks.md).
 
 On the machine you want to turn into a miner:
 
+<!-- docs-replay:quick-start:begin -->
+
 ```bash
-git clone --branch v1.18.0 https://github.com/p2pool-starter-stack/rigforge.git
+git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
 cd rigforge
 chmod +x rigforge.sh
 sudo ./rigforge.sh
 ```
+
+<!-- docs-replay:quick-start:end -->
 
 The script needs root to install packages and tune the system. First-run setup asks for your pool URL
 and optional password. For an `.onion` pool it offers a validated SOCKS proxy override, defaulting to
@@ -121,6 +129,30 @@ sha256sum -c SHA256SUMS --ignore-missing
 See [SECURITY.md › Release integrity](SECURITY.md#release-integrity) for what this does and
 doesn't prove — deploying from a git checkout at the release tag is the stronger anchor.
 
+**Prefer `apt`?** Debian and Ubuntu installs can track releases through the project's signed apt
+repository. Install the signing key and check its printed fingerprint against
+[`packaging/apt/fingerprint`](packaging/apt/fingerprint) in this repository:
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://p2pool-starter-stack.github.io/rigforge/apt/rigforge.asc |
+  sudo tee /etc/apt/keyrings/rigforge.asc >/dev/null
+gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.asc | awk -F: '/^fpr/{print $10; exit}'
+```
+
+The printed fingerprint must match the pinned one. Then add the Deb822 source and install:
+
+```bash
+printf 'Types: deb\nURIs: https://p2pool-starter-stack.github.io/rigforge/apt/\nSuites: ./\nSigned-By: /etc/apt/keyrings/rigforge.asc\n' |
+  sudo tee /etc/apt/sources.list.d/rigforge.sources >/dev/null
+sudo apt update && sudo apt install rigforge
+```
+
+`sudo apt upgrade rigforge` keeps the worker current and first-run setup is unchanged
+(`rigforge --version` confirms the install). An upgrade of a configured host is queued outside dpkg and restarts the miner only after it succeeds; `apt-mark hold rigforge` defers it ([operations](docs/operations.md#upgrading-through-apt)). What the signature proves, and how the key is held,
+is in [SECURITY.md › Release integrity](SECURITY.md#release-integrity). Until the first signed
+release is published the feed URL is not live and the pinned fingerprint file is a placeholder.
+
 ---
 
 ## 📚 Documentation
@@ -129,8 +161,9 @@ doesn't prove — deploying from a git checkout at the release tag is the strong
 |---|---|
 | **[Getting Started](docs/getting-started.md)** | Prerequisites, install, first-run setup, the Linux reboot, and verification. |
 | **[Hardware Requirements](docs/hardware.md)** | Worker CPU / RAM / HugePages requirements and the per-CPU tuning profiles. |
-| **[Benchmarks](docs/benchmarks.md)** | Measured stock-vs-tuned hashrate and efficiency on real hardware, with the method and caveats. |
+| **[Benchmarks](docs/benchmarks.md)** | Historical stock-vs-tuned observations, CPU-package (RAPL) power only, not wall power, and the candidate comparison protocol. |
 | **[Configuration](docs/configuration.md)** | Every `config.json` key and default, and how the XMRig config is generated. |
+| **[Shared-host profile](docs/shared-host.md)** | Opt-in CPU and memory bounds for co-resident workloads. |
 | **[Operations & Maintenance](docs/operations.md)** | The full command reference, service management, logs, upgrades, and troubleshooting. |
 | **[How It Works](docs/how-it-works.md)** | What the script actually does: compile, HugePages, MSR, NUMA, governor, service. |
 | **[Pithead Integration](docs/pithead-integration.md)** | The worker ↔ dashboard contract: discovery via `:3333`, the read-only API on `:8080` (plus the optional enriched sister API on `:8081`), and the token rules. |
@@ -170,9 +203,13 @@ RigForge runs as root, so it's worth being explicit about what it does and doesn
   GitHub releases API, but only when you run it — nothing is scheduled and nothing else calls it.)
   The only outbound traffic is
   to *your* pool, to the pinned XMRig source on GitHub (cloned and commit-verified before building),
-  and to your distro's package mirrors.
-- The XMRig donation defaults to **1%**. That's XMRig's own upstream default, not a RigForge markup,
-  and it goes to the XMRig project. Set `"DONATION": 0` to turn it off.
+  to RigForge's own origin for an opted-in remote upgrade, and to your distro's package mirrors.
+  `tor_socks5` routes the GitHub fetches (`upgrade --check`, the XMRig clone, the remote-upgrade fetch)
+  through a SOCKS5 proxy; package installs stay yours to route. Explicit `bench --submit` and `bench --verify ID` also contact
+  the upstream benchmark service; submission publishes hardware and performance information.
+- The XMRig donation defaults to **0%**. Set `"DONATION"` to a nonzero percentage to support
+  the XMRig developers. After the one-time build migration on upgrade, lowering it takes effect
+  with `apply`, without rebuilding. Explicit values in `config.json` are preserved.
 - Each worker exposes XMRig's HTTP API on `:8080` for the
   [Pithead](https://github.com/p2pool-starter-stack/pithead) dashboard. It's `restricted` (read-only,
   can't control the miner) and open by default (set `ACCESS_TOKEN` in `config.json` to require a Bearer token). It binds the LAN by default; if you mine solo or to a public
@@ -191,7 +228,7 @@ CI jobs, so `make test` locally is what CI checks.
 make lint        # shellcheck + shfmt the script, utilities, and test scripts
 make test        # lint + the dependency-free suite (runs on macOS or Linux, no Docker)
 make test-e2e    # full end-to-end in disposable Linux containers (needs Docker)
-make test-e2e-macos # native macOS e2e: real rigforge.sh, real launchctl/nohup/BSD tools (macOS only, deprecated, not run in CI)
+make test-e2e-macos # native macOS e2e: real rigforge.sh, real launchctl/nohup/BSD tools (macOS only, best effort, not run in CI)
 make coverage    # measure rigforge.sh + util coverage via kcov, enforce the floor (needs Docker)
 make smoke       # release pre-tag gate (quick): real xmrig --bench proves the built worker hashes (manual)
 make e2e-real    # release pre-tag gate (full): real build+tune+bench+doctor+uninstall on a rig (root)
@@ -202,21 +239,24 @@ every external/privileged command (`git`, `make`, `cmake`, `sudo`, `systemctl`, 
 `apt-get`, …) and all hardware detection (`uname`, `lscpu`, `sysctl`, `nproc`, `hostname`) replaced by
 fakes on `PATH`. Because the hardware is faked, one run on any machine simulates every supported
 platform. It asserts the generated XMRig config for EPYC / Ryzen X3D / generic-Linux inputs and the
-deprecated macOS path, plus config parsing, `DONATION` validation, host resolution, and a full stubbed
+best-effort macOS path, plus config parsing, `DONATION` validation, host resolution, and a full stubbed
 deployment run (executed twice to prove idempotency).
 
 **What `make test-e2e` adds.** It runs the *real* `rigforge.sh` end-to-end inside a throwaway
 `ubuntu` container (RigForge's documented Linux target, `linux/amd64`), against a real, disposable
 `/etc`. This validates the Linux-only deploy path with genuine tools (GNU `sed`, `envsubst`, the
 `fstab`/`limits`/GRUB edits and their idempotency) which can't run natively on a macOS host. Only the
-heavy XMRig compile and the package install are stubbed. It skips cleanly if Docker isn't available.
+heavy XMRig compile and the package install are stubbed. `make test-e2e` fails when no container runtime is reachable; `make ci` skips it locally and hosted CI treats it as a failure.
 
 No XMRig binary is compiled by the tests; the heavy native build is stubbed. The suite asserts the
 *orchestration* (clone → patch `donate.h` → cmake → make) and the generated configuration instead.
 
-**`make coverage`** measures line coverage of `rigforge.sh` + `util/proposed-grub.sh` by running the
+**`make coverage`** measures line coverage of `rigforge.sh` + the shell helpers in `util/` by running the
 suite under [kcov](https://github.com/SimonKagstrom/kcov) (in a digest-pinned container, since kcov is
-Linux/ptrace based). The black-box tests run the *real* script against a sandbox via `RIGFORGE_HOME`,
+Linux/ptrace based). The black-box tests run the *real* script against a sandbox via `RIGFORGE_HOME`
+and the sandbox overrides (system paths, `XMRIG_VERSION`, `XMRIG_COMMIT`, `API_CMD`, `RIGFORGE_BIN`), which `rigforge.sh`
+honours only with `RIGFORGE_TEST_OVERRIDES=1`; the Makefile exports it, so run a single test file as
+`RIGFORGE_TEST_OVERRIDES=1 bash tests/<file>.sh`. Coverage passes it into the kcov container,
 so both the sourced functions and the command-dispatch paths are credited. CI enforces two gates: a
 committed **total floor** ([`tests/coverage-floor.txt`](tests/coverage-floor.txt), ratcheted up over
 time) and, the important lever, **patch coverage** (`diff-cover` against the PR's base branch,

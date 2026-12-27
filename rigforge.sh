@@ -13,7 +13,6 @@
 #
 
 set -Eeuo pipefail
-
 # --- Logging Utilities ---
 # Color only when stdout is a terminal and NO_COLOR (https://no-color.org) is unset/empty (#144) —
 # pipes, captures, CI logs, and the journal entries timer units write all get plain text. The
@@ -24,9 +23,10 @@ if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then _tty=y; fi
 C_RESET="${_tty:+\033[0m}"
 C_GREEN="${_tty:+\033[1;32m}"
 C_YELLOW="${_tty:+\033[1;33m}"
-C_RED="${_tty:+\033[1;31m}"
+# shellcheck disable=SC2034
 C_BLUE="${_tty:+\033[1;34m}"
-readonly C_RESET C_GREEN C_YELLOW C_RED C_BLUE
+C_RED="${_tty:+\033[1;31m}"
+readonly C_RESET C_GREEN C_YELLOW C_RED
 unset _tty
 
 log() { echo -e "${C_GREEN}[INFO]${C_RESET} $1"; }
@@ -48,35 +48,52 @@ on_err() {
     echo "  Re-run with 'bash -x $0' to trace the exact command." >&2
 }
 
-# --- Global Variables ---
-OS_TYPE="$(uname -s)" # Darwin: DEPRECATED 2026-09-14, unsupported/untested going forward (#493)
-# Resolve symlinks to the real script directory, so an on-PATH link still finds config and assets.
-# Portable (no `readlink -f`, which BSD/macOS lacks): follow links one hop at a time.
+OS_TYPE="$(uname -s)"
 _script_dir() {
-    local src="${1:-${BASH_SOURCE[0]}}" dir
+    local src="${1:-${BASH_SOURCE[0]}}" dir d
     while [ -L "$src" ]; do
-        dir=$(cd -P "$(dirname "$src")" &>/dev/null && pwd)
+        case "$src" in */*) d="${src%/*}" ;; *) d=. ;; esac
+        dir=$(cd -P "${d:-/}" &>/dev/null && pwd)
         src=$(readlink "$src")
         case "$src" in /*) ;; *) src="$dir/$src" ;; esac
     done
-    cd -P "$(dirname "$src")" &>/dev/null && pwd
+    case "$src" in */*) d="${src%/*}" ;; *) d=. ;; esac
+    cd -P "${d:-/}" &>/dev/null && pwd
 }
-
-# Base for bundled assets and runtime state. RIGFORGE_HOME lets tests sandbox this real script so
-# black-box runs remain isolated while coverage still credits the production file (#68).
+_pkg_marker="${RIGFORGE_PACKAGE_MARKER:-$(_script_dir)/.rigforge-package}"
+[ -n "${RIGFORGE_STATE:-}" ] || [ ! -f "$_pkg_marker" ] || {
+    read -r _pkg_marker <"$_pkg_marker" || :
+    [ "$_pkg_marker" != apt ] || export RIGFORGE_LIB="${RIGFORGE_LIB:-$(_script_dir)}" RIGFORGE_STATE=/var/lib/rigforge
+}
+for _v in RIGFORGE_LIB RIGFORGE_STATE; do [ -z "${!_v:-}" ] || [[ ${!_v} =~ ^/[A-Za-z0-9._/-]+$ ]] || exit "$(echo "rigforge: $_v must be a clean absolute path" >&2 && echo 1)"; done
+[ -z "${RIGFORGE_LIB:-}" ] || [ "$(id -u)" != 0 ] || [ -z "$(find -H "$RIGFORGE_LIB" -maxdepth 0 \( ! -user root -o -perm -020 -o -perm -002 \) 2>/dev/null)" ] || exit "$(echo "rigforge: RIGFORGE_LIB must be root-owned and not group/world-writable" >&2 && echo 1)"
+[ "${RIGFORGE_TEST_OVERRIDES:-0}" = 1 ] || unset XMRIG_VERSION XMRIG_COMMIT API_CMD DMIDECODE RDMSR_BIN SERVICE_NAME LOGROTATE_DIR GRUB_DEFAULT GRUB_DROPIN_DIR GRUB_CFG FSTAB LIMITS_CONF MODULES_LOAD_DIR MODULES_FILE SYSTEMD_DIR HUGEPAGES_1G_DIR BIN_DIR MEMINFO CPUINFO MSR_MODULE_DIR GOVERNOR_FILE HUGEPAGES_1G_NR NR_HUGEPAGES_FILE CPUFREQ_MAX CPU_SYSFS DMI_DIR SMT_CONTROL LOCKDOWN_FILE RIGFORGE_APPLIANCE_MARKER RIGFORGE_LEGACY_APPLIANCE_UNIT RIGFORGE_BIN RIGFORGE_PITHEAD_DIR RIGFORGE_BOOT_ID_FILE RIGFORGE_TRUST_USER
+# shellcheck source=util/config-apply-state.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/config-apply-state.sh"
 SCRIPT_DIR="${RIGFORGE_HOME:-$(_script_dir)}"
-# Operator for root-written files; timer units bake it into RIGFORGE_OPERATOR when SUDO_USER is absent.
+# shellcheck source=util/xmrig-overlay.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/xmrig-overlay.sh"
+# shellcheck source=util/daemon-pools.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/daemon-pools.sh"
+# shellcheck source=util/upgrade-check.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/upgrade-check.sh"
+# shellcheck source=util/package-mode.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/package-mode.sh"
+# shellcheck source=util/fetch-proxy.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/fetch-proxy.sh"
+# shellcheck source=util/package-upgrade.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/package-upgrade.sh"
+# shellcheck source=util/restore.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/restore.sh"
 REAL_USER="${SUDO_USER:-${RIGFORGE_OPERATOR:-${USER:-$(id -un)}}}"
-CONFIG_JSON="$SCRIPT_DIR/config.json"
-APPLIANCE_MARKER="${RIGFORGE_APPLIANCE_MARKER:-$SCRIPT_DIR/.rigforge-appliance}"
+CONFIG_JSON="$(_state_dir)/config.json"
+APPLIANCE_MARKER="${RIGFORGE_APPLIANCE_MARKER:-$(_state_dir)/.rigforge-appliance}"
 LEGACY_APPLIANCE_UNIT="${RIGFORGE_LEGACY_APPLIANCE_UNIT:-/run/systemd/system/xmrig.service}"
-CONFIG_META_FILE="${RIGFORGE_CONFIG_META:-$SCRIPT_DIR/.rigforge-config-meta.json}" # #254 provenance sidecar
+CONFIG_META_FILE="${RIGFORGE_CONFIG_META:-$(_state_dir)/.rigforge-config-meta.json}"
 REBOOT_REQUIRED=false
 SERVICE_INSTALLED=false
 # True when the caller owns service restart; install_service then only writes/reloads/enables (#413).
 SERVICE_NO_START=false
-
-# Pinned XMRig release for reproducible builds; environment-overridable.
 XMRIG_VERSION="${XMRIG_VERSION:-v6.26.0}"
 XMRIG_COMMIT="${XMRIG_COMMIT:-b2ca72480c58d197e18c885d9fc1a0c8d517e60a}"
 # Set to false when the pinned XMRig commit is already built, so a re-run/upgrade skips the (slow)
@@ -95,7 +112,6 @@ fi
 ENABLE_RUNTIME=""
 if [ "$RIGFORGE_APPLIANCE" = 1 ]; then ENABLE_RUNTIME="--runtime"; fi
 
-# Writable system paths are overridable for the test sandbox; defaults remain the real locations.
 LOGROTATE_DIR="${LOGROTATE_DIR:-/etc/logrotate.d}"
 GRUB_DEFAULT="${GRUB_DEFAULT:-/etc/default/grub}"
 FSTAB="${FSTAB:-/etc/fstab}"
@@ -107,7 +123,6 @@ HUGEPAGES_1G_DIR="${HUGEPAGES_1G_DIR:-/dev/hugepages1G}"
 # Directory on PATH where `setup` installs the `rigforge` command (a symlink back to this script).
 BIN_DIR="${BIN_DIR:-/usr/local/bin}"
 
-# Read-only doctor paths, overridable for tests.
 MEMINFO="${MEMINFO:-/proc/meminfo}"
 # CPU flags source shared with util/proposed-grub.sh's pdpe1gb probe (#338).
 CPUINFO="${CPUINFO:-/proc/cpuinfo}"
@@ -136,8 +151,20 @@ SERVICE_NAME="${SERVICE_NAME:-xmrig}"
 _RIGFORGE_SOURCED=0
 if [ "${BASH_SOURCE[0]}" != "${0}" ]; then _RIGFORGE_SOURCED=1; fi
 
-# Report which step failed on an unexpected error (skip when sourced by the test suite).
 [ "$_RIGFORGE_SOURCED" = "0" ] && trap on_err ERR
+
+# shellcheck source=util/impl-handover.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/impl-handover.sh"
+# shellcheck source=util/shared-host.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/shared-host.sh"
+# shellcheck source=util/randomx.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/randomx.sh"
+# shellcheck source=util/grub-dropin.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/grub-dropin.sh"
+# shellcheck source=util/control-guards.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-guards.sh"
+# shellcheck source=util/feed-identity.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/feed-identity.sh"
 
 # --- Helpers: idempotent edits, build math & GRUB cmdline ---
 
@@ -165,6 +192,7 @@ compute_build_jobs() { # <ncpu>
     local mem_kb mem_gb jobs="$1" max
     mem_kb=$(awk '/^MemTotal:/ {print $2}' "${MEMINFO:-/proc/meminfo}" 2>/dev/null || echo 0)
     mem_kb="${mem_kb:-0}" # a meminfo with no MemTotal line yields empty (awk exits 0), not the || fallback
+    [ "${SHARED_HOST:-false}" != true ] || mem_kb=$((SHARED_MEMORY_MAX_MB * 1024))
     mem_gb=$((mem_kb / 1024 / 1024))
     # Guard on mem_kb (readable at all), not mem_gb (truncates to 0 for BOTH a real sub-1GB host and an
     # unreadable meminfo) — a sub-1GB host must still hit the cap below (falls to the max<1 floor -> 1
@@ -183,43 +211,29 @@ _sha256() { # <file>
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
 }
 
-# True if a finished XMRig build for the pinned commit already exists, so we can skip the recompile.
-# Requires BOTH the built binary and a commit marker that matches XMRIG_COMMIT (a marker without a
-# binary means an incomplete build → rebuild).
 xmrig_already_built() {
     local marker="$WORKER_ROOT/xmrig/.rigforge-commit" sums="$WORKER_ROOT/xmrig/.rigforge-sha256"
     [ -x "$WORKER_ROOT/xmrig/build/xmrig" ] && [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" = "$XMRIG_COMMIT" ] || return 1
-    # Tamper evidence (#141): a binary that no longer matches its build-time SHA-256 is NOT "already
-    # built" — the next setup/upgrade rebuilds it (self-healing). A missing record is a build from an
-    # older RigForge: still built (don't force a 10-minute recompile fleet-wide on first upgrade).
+    [ "$(cat "$WORKER_ROOT/xmrig/.rigforge-donate-min" 2>/dev/null)" = 0 ] || return 1
     [ ! -f "$sums" ] || [ "$(cat "$sums" 2>/dev/null)" = "$(_sha256 "$WORKER_ROOT/xmrig/build/xmrig")" ]
 }
 
-# Merge the HugePage/MSR kernel params we manage into an existing GRUB cmdline, preserving every
-# other parameter and replacing only the ones we own (so re-runs don't accumulate). Echoes the merged
-# cmdline. Usage: grub_merge_cmdline "<managed params>" "<current cmdline>"
+grub_cmdline_editable() {
+    local lines re='^GRUB_CMDLINE_LINUX_DEFAULT="[^"]*"$'
+    lines=$(grep '^GRUB_CMDLINE_LINUX_DEFAULT=' "$1") || return 0
+    [[ "$lines" =~ $re ]] && return 0
+    warn "GRUB_CMDLINE_LINUX_DEFAULT in $1 is not one plain double-quoted line; left untouched. Edit the kernel parameters by hand."
+    return 1
+}
+
 grub_merge_cmdline() {
-    local managed="$1" current="$2" preserved="" tok
-    for tok in $current; do
-        case "$tok" in
-        hugepagesz=* | hugepages=* | default_hugepagesz=* | msr.allow_writes=*) ;; # ours — drop, re-added below
-        *) preserved="${preserved:+$preserved }$tok" ;;
-        esac
-    done
+    local managed="$1" preserved
+    preserved=$(grub_strip_managed "$2")
     echo "${preserved:+$preserved }$managed"
 }
 
-# Drop only the kernel params RigForge manages (HugePages/MSR), preserving everything else. The inverse
-# of what tune_kernel adds — used by `uninstall` to revert the GRUB cmdline.
-grub_strip_managed() { # <current cmdline>
-    local current="$1" preserved="" tok
-    for tok in $current; do
-        case "$tok" in
-        hugepagesz=* | hugepages=* | default_hugepagesz=* | msr.allow_writes=*) ;; # ours — drop
-        *) preserved="${preserved:+$preserved }$tok" ;;
-        esac
-    done
-    printf '%s' "$preserved"
+grub_strip_managed() {
+    printf '%s' "$1" | sed -E "$GRUB_STRIP_SED"
 }
 
 # Escape a value for use as the REPLACEMENT text of a `sed "s|pat|repl|"` command: backslash-prefix
@@ -313,7 +327,7 @@ ensure_config_exists() {
 
             # Optional stratum password; validate before creating the config.
             IN_PASS=""
-            read -r -p "Stratum password, if your stack requires one (shown by 'pithead status'; Enter for none): " IN_PASS || true
+            read -r -p "Stratum password, if your stack requires one (Pithead dashboard: Connect a miner; Enter for none): " IN_PASS || true
             if [ -n "$IN_PASS" ] && ! [[ "$IN_PASS" =~ ^[[:graph:]]+$ ]]; then
                 error "Stratum password must have no spaces or control characters."
             fi
@@ -328,18 +342,11 @@ ensure_config_exists() {
                 ;;
             esac
 
-            # Omit unset fields to preserve the LAN config's minimal shape.
-            (umask 077 && jq -n --arg url "$IN_URL" --arg pass "$IN_PASS" --arg socks5 "$IN_SOCKS5" \
-                '{pools: [({url: $url} + (if $pass == "" then {} else {pass: $pass} end) + (if $socks5 == "" then {} else {socks5: $socks5} end))]}' >"$CONFIG_JSON")
-            # The operator is told (below) to hand-edit this file to add a wallet / ACCESS_TOKEN, and the
-            # first `apply` may be a long way off — chmod now so those secrets are never world-readable
-            # in the interim (generate_xmrig_config's chmod 600 only runs on setup/apply). (#131)
+            (umask 077 && IN_PASS="$IN_PASS" jq -n --arg url "$IN_URL" --arg socks5 "$IN_SOCKS5" \
+                '{pools: [({url: $url} + (if env.IN_PASS == "" then {} else {pass: env.IN_PASS} end) + (if $socks5 == "" then {} else {socks5: $socks5} end))]}' >"$CONFIG_JSON")
             chmod 600 "$CONFIG_JSON"
-            _reown_worker # hand the freshly-created config.json to the operator, even if setup later fails
+            _reown_worker
             log "Created $CONFIG_JSON successfully."
-            # New-user safety net: the minimal config has no wallet, so a PUBLIC-pool miner who stops here
-            # would credit hashes to the hostname, not themselves — and nothing later (doctor included)
-            # flags it, since it's a pool-side auth detail. Pithead users correctly need no wallet.
             warn "Mining to a PUBLIC pool (SupportXMR, etc.)? Add your Monero wallet as the pool \"user\" in"
             warn "$CONFIG_JSON and run 'sudo $0 apply', or your hashes credit '$(hostname)', not you."
             warn "Connecting to a Pithead stack instead? You're all set — no wallet needed."
@@ -378,20 +385,14 @@ _uint_in_range() { # <value> <min> <max> -> 0 iff a whole number bash can evalua
     [ "$_v" -ge "$_min" ] && [ "$_v" -le "$_max" ]
 }
 
-# #400: ONE host:port validator, shared by a pool's `url` and its `socks5` proxy. The issue asks for
-# the socks5 value to get "the same rules the pool URL gets" — a second copy of these four checks
-# would satisfy that on the day it was written and drift the first time either side is touched, so
-# the rules live in one place instead. <value> <label> <example-port>: the label leads the operator
-# -facing message, and the example port makes the hint fit its key (a pool is :3333, a SOCKS5 proxy
-# is :9050). Every check and every regex below is verbatim from the pool-url path it replaces.
-_validate_host_port() { # <value> <label> <example-port>
+_validate_host_port() {
     local _v="$1" _label="$2" _eg="$3" _h _p
+    [[ "$_v" != *@* ]] || error "$_label must be host:port, without a user name or password."
     if ! [[ "$_v" =~ :[0-9]+$ ]]; then
         error "$_label '$_v' must include a port, e.g. $_v:$_eg."
     fi
     _h="${_v%:*}"
     _p="${_v##*:}"
-    # Bound the digit count before arithmetic; huge values otherwise evade the range check.
     if [ "${#_p}" -gt 5 ]; then
         error "$_label port '$_p' in '$_v' has more than five digits; a port is 1-65535."
     fi
@@ -407,28 +408,50 @@ _validate_host_port() { # <value> <label> <example-port>
     esac
 }
 
+_jvals() {
+    local _jx _je='def e: if type == "string" then gsub("\u0000"; "") | sub("\n+\\z"; "") else . end;'
+    _JV=()
+    while IFS= read -r -d '' _jx; do _JV+=("$_jx"); done < <(jq -j "$_je ($1) | e, \"\\u0000\"" "${@:2}" && printf '0\0' || printf '1\0')
+    [ "${_JV[${#_JV[@]} - 1]}" = 0 ]
+}
+
+_unit_value() {
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+        "$2"*)
+            printf '%s' "${line#"$2"}"
+            return 0
+            ;;
+        esac
+    done < <(systemctl cat "$1" 2>/dev/null)
+}
+
 parse_config() {
     log "Parsing configuration..."
-    # A missing config (e.g. `apply`/`tune` before `setup`) is a different, clearer error than bad JSON.
     if [ ! -f "$CONFIG_JSON" ]; then
         error "No configuration at $CONFIG_JSON — run 'sudo $0 setup' first (it creates one on first run)."
     fi
+    CONFIG_INPUT_HASH=$(_sha256 "$CONFIG_JSON" 2>/dev/null) || CONFIG_INPUT_HASH=""
     if ! jq -e . "$CONFIG_JSON" >/dev/null 2>&1; then
         error "$CONFIG_JSON is not valid JSON."
     fi
+    _tor_socks5 >/dev/null
+    _jvals '(.HOME_DIR // "DYNAMIC_HOME"), (.DONATION // 0), (.ACCESS_TOKEN // ""), (.api_allow_from // ""), (.autotune // "disabled"), (.watchdog // "disabled"), (.watchdog_interval_min // 5), (.max_temp_c // ""), (.hugepages_reserve_extra_mb // 0), (.hugepages_pool_ceiling_mb // 0), (.threads // ""), (.add_to_path // false), (.api // "disabled"), (.api_port // 8081), (.api_bind // "0.0.0.0"), (.control // "disabled"), (.control_port // 8082), (.control_bind // "0.0.0.0"), (.control_upgrade // "disabled"), (.miner_user // ""), (.rig_id | if type == "string" and test("\\S") then . else "" end)' "$CONFIG_JSON"
+    _CV=("${_JV[@]}")
 
-    # HOME_DIR becomes a filesystem path we mkdir/cd/write under (with sudo), so validate it via the
-    # shared resolver (the same one the privileged uninstall/backup/restore use, so none of them can act
-    # on an unvalidated path).
-    RAW_HOME=$(jq -r '.HOME_DIR // "DYNAMIC_HOME"' "$CONFIG_JSON")
+    RAW_HOME=${_CV[0]}
     if ! WORKER_ROOT=$(_worker_root_for_home "$RAW_HOME"); then
         error "HOME_DIR must be \"DYNAMIC_HOME\" or an absolute path (letters, digits, . _ - /); got: '$RAW_HOME'."
     fi
-    DONATION=$(jq -r '.DONATION // 1' "$CONFIG_JSON")
-    # donate-level is a percentage; the compile step also seds this into donate.h, so a malformed
-    # value would corrupt both the XMRig config and the source patch. Require an integer 0-100.
+    DONATION=${_CV[1]}
     if ! _uint_in_range "$DONATION" 0 100; then
         error "DONATION must be an integer between 0 and 100 (got: $DONATION)."
+    fi
+    DONATION_TOR_CONFLICT=0
+    if [ "$DONATION" != 0 ] && [ -n "$(_tor_socks5)" ]; then
+        DONATION_TOR_CONFLICT=1
+        [ "${RIGFORGE_TOLERATE_DONATION_TOR:-0}" = 1 ] || error "DONATION must be 0 while tor_socks5 is set: a non-zero donation makes XMRig dial its donation pool directly, off the proxy. Set DONATION to 0, or remove tor_socks5 to take this rig off Tor."
     fi
     # Pool(s). The pool target is XMRig's native `pools` array — the same structure XMRig uses
     # ({"url","user","pass","keepalive","tls",...}). Each entry needs a `url` of the form `host:port`;
@@ -448,108 +471,70 @@ parse_config() {
         })
     ' "$CONFIG_JSON") || error "Could not parse 'pools' in $CONFIG_JSON."
 
-    # tls-fingerprint (#115): re-attach the pin from the raw config, emitted ONLY when set — adding
-    # it unconditionally (null) would change the generated config shape for every existing rig on
-    # its next apply. A second single-line pass rather than lines inside the map above: kcov can't
-    # attribute in-string program lines, and the patch-coverage gate needs every new line hittable.
-    POOLS_JSON=$(jq -c --argjson base "$POOLS_JSON" '[$base, [.pools[] | ."tls-fingerprint"]] | transpose | map(.[0] + (if (.[1] // null) != null then {"tls-fingerprint": .[1]} else {} end))' "$CONFIG_JSON") || error "Could not parse 'pools' in $CONFIG_JSON."
+    POOLS_JSON=$(jq -c --slurpfile base /dev/fd/3 '[$base[0], [.pools[] | ."tls-fingerprint"]] | transpose | map(.[0] + (if (.[1] // null) != null then {"tls-fingerprint": .[1]} else {} end))' "$CONFIG_JSON" 3<<<"$POOLS_JSON") || error "Could not parse 'pools' in $CONFIG_JSON."
+    POOLS_JSON=$(jq -c --slurpfile base /dev/fd/3 '[$base[0], [.pools[] | .socks5]] | transpose | map(.[0] + (if (.[1] // null) != null then {"socks5": .[1]} else {} end))' "$CONFIG_JSON" 3<<<"$POOLS_JSON") || error "Could not parse 'pools' in $CONFIG_JSON."
+    POOLS_JSON=$(jq -c --slurpfile base /dev/fd/3 '[$base[0], [.pools[] | {"rig-id": .["rig-id"], nicehash, algo, coin, sni} | with_entries(select(.value != null))]] | transpose | map(.[0] + .[1])' "$CONFIG_JSON" 3<<<"$POOLS_JSON") || error "Could not parse 'pools' in $CONFIG_JSON."
 
-    # Re-attach socks5 only when set, using the same shape/coverage rule as tls-fingerprint.
-    POOLS_JSON=$(jq -c --argjson base "$POOLS_JSON" '[$base, [.pools[] | .socks5]] | transpose | map(.[0] + (if (.[1] // null) != null then {"socks5": .[1]} else {} end))' "$CONFIG_JSON") || error "Could not parse 'pools' in $CONFIG_JSON."
+    POOLS_JSON=$(jq -c --slurpfile base /dev/fd/3 '[$base[0], [.pools[] | [(.keepalive == false), (.enabled == false)]]] | transpose | map(.[0] + (if .[1][0] then {"keepalive": false} else {} end) + (if .[1][1] then {"enabled": false} else {} end))' "$CONFIG_JSON" 3<<<"$POOLS_JSON") || error "Could not parse 'pools' in $CONFIG_JSON."
 
-    # #265: jq's `//` treats an explicit false like null/missing, so the map above rewrites an
-    # operator's "keepalive": false / "enabled": false to the true default. Restore explicit falses
-    # from the raw config in another single-line pass (same kcov rationale as #115 above). Only a
-    # boolean false matches `== false`; non-boolean junk flows through `//` untouched to validation.
-    POOLS_JSON=$(jq -c --argjson base "$POOLS_JSON" '[$base, [.pools[] | [(.keepalive == false), (.enabled == false)]]] | transpose | map(.[0] + (if .[1][0] then {"keepalive": false} else {} end) + (if .[1][1] then {"enabled": false} else {} end))' "$CONFIG_JSON") || error "Could not parse 'pools' in $CONFIG_JSON."
-
-    # Validate every pool field — fail fast with a clear message rather than writing a config XMRig
-    # would choke on. url must be host:port: a valid hostname / IPv4 / bracketed-IPv6 host and a port
-    # in 1-65535; user/pass reject whitespace and shell/control characters; keepalive/tls/enabled
-    # must be booleans.
-    # Iterate one compact JSON object per pool (robust even when a field like user is empty), and read
-    # each field back with jq.
+    POOLS_JSON=$(jq -c --slurpfile base /dev/fd/3 '[$base[0], [.pools[] | with_entries(select(.key == "daemon" or .key == "daemon-poll-interval" or .key == "daemon-job-timeout" or .key == "daemon-zmq-port") | if (.key != "daemon") and (.value | type == "number") and (.value == (.value | floor)) then .value |= floor else . end)]] | transpose | map((.[0] + .[1]) | if (.url | type == "string" and (startswith("daemon+http://") or startswith("daemon+https://"))) and (has("daemon") | not) then .daemon = true else . end)' "$CONFIG_JSON" 3<<<"$POOLS_JSON") || error "Could not parse daemon pool fields."
     while IFS= read -r _pool; do
-        _u=$(jq -r '.url' <<<"$_pool")
-        _user=$(jq -r '.user' <<<"$_pool")
-        _pass=$(jq -r '.pass' <<<"$_pool")
+        _jvals '.url, .user, .pass, (.socks5 // ""), (has("socks5") and .socks5 == ""), (."tls-fingerprint" // ""), (has("tls-fingerprint") and ."tls-fingerprint" == ""), .keepalive, .tls, .enabled, (.pass | type), (try (has("rig-id") == false or (."rig-id" | type == "string" and (test("[^A-Za-z0-9._:@+-]") | not))) catch false), (try (has("nicehash") == false or (.nicehash | type == "boolean")) catch false), (try (has("sni") == false or (.sni | type == "boolean")) catch false), (try (.algo == null or (.algo | IN("rx/0", "rx/2", "rx/wow", "rx/arq", "rx/graft", "rx/sfx", "rx/yada"))) catch false), (try (.coin == null or (.coin | ascii_downcase | IN("monero", "xmr", "arqma", "arq", "graft", "grft", "wownero", "wow", "zephyr", "zeph", "townforge", "yadacoin", "yda"))) catch false)' <<<"$_pool"
+        _u=${_JV[0]}
+        _user=${_JV[1]}
+        _pass=${_JV[2]}
         [ -n "$_u" ] || error "A pool entry has no url — set 'pools[].url' (host:port) in $CONFIG_JSON."
-        _validate_host_port "$_u" "Pool url" 3333
-        # SOCKS5 proxy (#400), per pool, emitted only when set. XMRig dials the pool through it and
-        # sends the HOSTNAME in the CONNECT request (Client::Socks5::connect uses ATYP 0x03 for
-        # anything that is not an IP literal), so the proxy resolves the name — which is what lets a
-        # v3 .onion stratum work with no `socks5h` variant to ask for. Same host:port rules as the
-        # pool url, via the shared validator, so an onion pool and its proxy cannot be judged by two
-        # different standards.
-        # #408: `""` is not "unset", and the two predicates used to disagree about that. The emit
-        # step above keys on jq truthiness, so an empty string IS written into the generated
-        # config; `// empty` here makes it indistinguishable from absent, so it skipped validation
-        # entirely. Reject it rather than dropping the key — dropping is a silent downgrade for
-        # tls-fingerprint (see below), and one rule for both keys stops them drifting apart again.
-        if [ "$(jq -r 'has("socks5") and .socks5 == ""' <<<"$_pool")" = "true" ]; then
+        _validate_pool_url "$_pool" 3333 "$_u"
+        if [ "${_JV[4]}" = "true" ]; then
             error "Pool socks5 is an empty string — remove the key, or give it a host:port such as 127.0.0.1:9050."
         fi
-        _s5=$(jq -r '.socks5 // empty' <<<"$_pool")
+        _s5=${_JV[3]}
         if [ -n "$_s5" ]; then
             _validate_host_port "$_s5" "Pool socks5" 9050
         fi
         if [ -n "$_user" ] && ! [[ "$_user" =~ ^[A-Za-z0-9._:@+-]+$ ]]; then
             error "Pool user '$_user' has invalid characters (allowed: letters, digits, . _ - : @ +)."
         fi
-        # #415: `pass` must be a STRING, checked before the charset rule below can be fooled. The
-        # feed masks a set password to the {"__secret__": true} sentinel and _control_commit
-        # resolves it back, but nothing stops a marker — or any other JSON object — reaching
-        # config.json by a hand edit or by a future writer that forgets to resolve one. `jq -r`
-        # renders an object as its JSON text, and the empty object `{}` renders as two graph
-        # characters on one line, so it passes the check below and becomes the rig's literal
-        # password. Type-check here so the guarantee does not depend on every writer remembering:
-        # the same posture as the non-string tls-fingerprint rejection below.
-        if [ "$(jq -r '.pass | type' <<<"$_pool")" != "string" ]; then
-            error "Pool pass must be a string (got a $(jq -r '.pass | type' <<<"$_pool")). A masked-secret marker from the API feed is not a password — send the real value, or omit 'pass' entirely."
+        if [ "${_JV[11]}" != true ]; then
+            error "Pool rig-id must be a string using only these characters: letters, digits, . _ - : @ + (or empty)."
+        fi
+        [ "${_JV[12]}" = true ] || error "Pool nicehash must be true or false."
+        [ "${_JV[13]}" = true ] || error "Pool sni must be true or false."
+        if [ "${_JV[14]}" != true ]; then
+            error "Pool algo must be a supported RandomX algorithm (rx/0, rx/2, rx/wow, rx/arq, rx/graft, rx/sfx, rx/yada): HugePages reservation and tune --bench assume a RandomX scratchpad."
+        fi
+        if [ "${_JV[15]}" != true ]; then
+            error "Pool coin must be a supported RandomX coin (monero/XMR, arqma/ARQ, graft/GRFT, wownero/WOW, zephyr/ZEPH, townforge, yadacoin/YDA): HugePages reservation and tune --bench assume a RandomX scratchpad."
+        fi
+        if [ "${_JV[10]}" != "string" ]; then
+            error "Pool pass must be a string (got a ${_JV[10]}). A masked-secret marker from the API feed is not a password — send the real value, or omit 'pass' entirely."
         fi
         if ! [[ "$_pass" =~ ^[[:graph:]]+$ ]]; then
             error "Pool pass must be non-empty with no spaces or control characters."
         fi
-        # TLS fingerprint pin (#115): xmrig does NO cert verification for stratum without a pin
-        # (v6.26.0 Tls.cpp:186 verifyFingerprint returns true when the pin is a NULL pointer), so
-        # the fingerprint is the
-        # ONLY server authentication stratum-TLS has. 64 hex chars, either case (xmrig compares
-        # case-insensitively); passed verbatim, never normalized. A pin without tls:true is a hard
-        # error — a silently-ignored pin would leave the operator believing they're protected.
-        # #408: an EMPTY pin is not an absent one, and the difference is security-relevant. XMRig
-        # v6.26.0 skips verification only when the pin is a null pointer; `""` parses to a non-null
-        # empty String (Pool.cpp:129 -> String::operator=(const char *)), so Tls.cpp:186 falls
-        # through to strncasecmp against every certificate and matches none — the pool never
-        # connects. That is why this rejects rather than dropping the key: dropping it would turn
-        # "refuse every cert" into "verify nothing", a silent downgrade introduced by the fix.
-        if [ "$(jq -r 'has("tls-fingerprint") and ."tls-fingerprint" == ""' <<<"$_pool")" = "true" ]; then
+        if [ "${_JV[6]}" = "true" ]; then
             error "Pool tls-fingerprint is an empty string. Remove the key to connect without a pin, or set the cert's SHA-256 as 64 hex chars. An empty pin is not the same as no pin: xmrig compares it against every certificate and matches none, so the pool never connects."
         fi
-        _fp=$(jq -r '."tls-fingerprint" // empty' <<<"$_pool")
+        _fp=${_JV[5]}
         if [ -n "$_fp" ]; then
             if ! [[ "$_fp" =~ ^[0-9A-Fa-f]{64}$ ]]; then
                 error "Pool tls-fingerprint must be the cert's SHA-256 as 64 hex chars (no colons). Get it with: echo | openssl s_client -connect $_u 2>/dev/null | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'"
             fi
-            if [ "$(jq -r '.tls' <<<"$_pool")" != "true" ]; then
+            if [ "${_JV[8]}" != "true" ]; then
                 error "Pool '$_u' sets tls-fingerprint but not \"tls\": true — the pin only applies to a TLS connection; set both or remove the fingerprint."
             fi
         fi
+        _k=7
         for _f in keepalive tls enabled; do
-            _bv=$(jq -r --arg f "$_f" '.[$f]' <<<"$_pool")
+            _bv=${_JV[_k]}
+            _k=$((_k + 1))
             case "$_bv" in true | false) ;; *) error "Pool $_f must be true or false (got: $_bv)." ;; esac
         done
     done < <(jq -c '.[]' <<<"$POOLS_JSON")
 
-    # HTTP API token (OPTIONAL). By default the rig's read-only xmrig API is left OPEN — no token,
-    # matching Pithead's stock no-auth probe of GET http://<rig>:8080/1/summary. Set ACCESS_TOKEN to
-    # require a Bearer token instead and match it dashboard-side; see docs/pithead-integration.md.
-    ACCESS_TOKEN=$(jq -r '.ACCESS_TOKEN // empty' "$CONFIG_JSON")
+    ACCESS_TOKEN=${_CV[2]}
 
-    # Opt-in firewall scoping (#142): restrict the read-only API port(s) to one source + loopback.
-    # Empty (default) = RigForge manages no firewall. Accepts IPv4 or IPv6 address/CIDR (#243): the
-    # strict per-family charset is the injection guard (the value reaches an nft file), and
-    # API_ALLOW_FAMILY (ip|ip6) picks the nft match keyword.
-    API_ALLOW_FROM=$(jq -r '.api_allow_from // empty' "$CONFIG_JSON")
+    API_ALLOW_FROM=${_CV[3]}
     API_ALLOW_FAMILY=ip
     if [ -n "$API_ALLOW_FROM" ]; then
         if [[ "$API_ALLOW_FROM" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$ ]]; then
@@ -573,25 +558,18 @@ parse_config() {
             error "api_allow_from must be an IPv4/IPv6 address or CIDR (e.g. 192.168.1.0/24 or fd00::/64); got: '$API_ALLOW_FROM'."
         fi
     fi
-    # When set, the token is sent as an HTTP Authorization header, so keep it to safe, header-clean
-    # characters. Empty is allowed and means "open API" (the default).
     if [ -n "$ACCESS_TOKEN" ] && ! [[ "$ACCESS_TOKEN" =~ ^[A-Za-z0-9._:@+-]+$ ]]; then
-        error "ACCESS_TOKEN has invalid characters (allowed: letters, digits, . _ - : @ +): '$ACCESS_TOKEN'."
+        error "ACCESS_TOKEN has invalid characters (allowed: letters, digits, . _ - : @ +)."
     fi
 
-    # ACCESS_TOKENS (#516): an OPTIONAL name -> token map, one per consuming Pithead stack, so a bench
-    # borrow never needs prod's ACCESS_TOKEN. Every entry authenticates :8081/:8082 like it does; only xmrig's :8080 stays master-only.
-    ACCESS_TOKENS_JSON=$(jq -c '.ACCESS_TOKENS // {}' "$CONFIG_JSON" 2>/dev/null)
+    IFS=' ' read -r _atbad ACCESS_TOKENS_JSON < <(jq -rc '"\([.ACCESS_TOKENS_UPDATE, .ACCESS_TOKENS_RESTART] | to_entries | map(select(.value != null and (.value | type != "array" or any(.[]; type != "string"))) | ["ACCESS_TOKENS_UPDATE", "ACCESS_TOKENS_RESTART"][.key]) | join(",") | if . == "" then "-" else . end) \(.ACCESS_TOKENS // {} | tojson)"' "$CONFIG_JSON" 2>/dev/null)
+    [ "${_atbad:--}" = - ] || if [ "${RIGFORGE_CONFIG_WRITE:-0}" = 1 ]; then error "$_atbad in $CONFIG_JSON must be a JSON array of ACCESS_TOKENS names."; else warn "$_atbad in $CONFIG_JSON is not a JSON array of ACCESS_TOKENS names, so no named token holds that grant; fix it and run apply."; fi
     jq -e 'type == "object" and all(.[]; type == "string")' <<<"$ACCESS_TOKENS_JSON" >/dev/null 2>&1 || error "ACCESS_TOKENS in $CONFIG_JSON must be a JSON object mapping names to string tokens."
     while IFS=$'\t' read -r _atn _att; do
-        [[ "$_att" =~ ^[A-Za-z0-9._:@+-]+$ ]] || error "ACCESS_TOKENS.\"$_atn\" has invalid characters (allowed: letters, digits, . _ - : @ +): '$_att'."
+        [[ "$_att" =~ ^[A-Za-z0-9._:@+-]+$ ]] || error "ACCESS_TOKENS.\"$_atn\" has invalid characters (allowed: letters, digits, . _ - : @ +)."
     done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<<"$ACCESS_TOKENS_JSON")
 
-    # Opt-in periodic live auto-tuning (#46, #95): tri-state. "disabled" (default) installs no timer;
-    # "performance" schedules a periodic tune for raw H/s; "efficiency" schedules one for hashrate-per-watt.
-    # Legacy booleans still parse (true -> performance, false -> disabled); a typo hard-errors rather than
-    # silently disabling tuning. AUTOTUNE_TARGET (perf|efficiency) is what autotune() and the unit consume.
-    _at=$(jq -r '.autotune // "disabled"' "$CONFIG_JSON")
+    _at=${_CV[4]}
     case "$_at" in
     disabled | false | off | none | null | "") AUTOTUNE_MODE=disabled ;;
     performance | perf | true | on) AUTOTUNE_MODE=performance ;;
@@ -600,95 +578,61 @@ parse_config() {
     esac
     case "$AUTOTUNE_MODE" in efficiency) AUTOTUNE_TARGET=efficiency ;; *) AUTOTUNE_TARGET=perf ;; esac
 
-    # Opt-in miner watchdog (#139): a periodic health check (same timer machinery as autotune) that
-    # restarts a WEDGED miner — process alive, 0 H/s or API dead, the case systemd's Restart= can't
-    # see — and, when max_temp_c is set, stops the miner above that temperature (restarting 5°C
-    # below). A typo hard-errors: a recovery mechanism must not be silently disabled.
-    _wd=$(jq -r '.watchdog // "disabled"' "$CONFIG_JSON")
+    _wd=${_CV[5]}
     case "$_wd" in
     disabled | false | off | none | null | "") WATCHDOG_MODE=disabled ;;
     enabled | true | on) WATCHDOG_MODE=enabled ;;
     *) error "Invalid \"watchdog\" value '$_wd' in config.json — use \"disabled\" or \"enabled\"." ;;
     esac
-    WATCHDOG_INTERVAL_MIN=$(jq -r '.watchdog_interval_min // 5' "$CONFIG_JSON")
+    WATCHDOG_INTERVAL_MIN=${_CV[6]}
     if ! _uint_in_range "$WATCHDOG_INTERVAL_MIN" 1 1440; then
         error "watchdog_interval_min must be a whole number of minutes, 1-1440 (got: $WATCHDOG_INTERVAL_MIN)."
     fi
-    # Empty (the default) = no thermal cutoff. Opt-in because thermal_zone0's meaning varies by
-    # board — a wrong cutoff on an unchecked sensor is worse than none. 40-110: below 40 a loaded
-    # rig would never restart, above 110 is past any CPU's limit.
-    MAX_TEMP_C=$(jq -r '.max_temp_c // empty' "$CONFIG_JSON")
+    MAX_TEMP_C=${_CV[7]}
     if [ -n "$MAX_TEMP_C" ]; then
-        if ! _uint_in_range "$MAX_TEMP_C" 40 110; then
-            error "max_temp_c must be empty (no thermal cutoff) or a whole number 40-110 °C (got: $MAX_TEMP_C)."
-        fi
+        _uint_in_range "$MAX_TEMP_C" 40 110 || error "max_temp_c must be empty (no thermal cutoff) or a whole number 40-110 °C (got: $MAX_TEMP_C)."
+        MAX_TEMP_C=$((10#$MAX_TEMP_C))
     fi
 
-    # Co-resident reservation headroom (#305): MB of HugePages to leave for another workload on the box
-    # (a co-located pithead stack), ADDED to RigForge's computed mining need when it sizes the GRUB
-    # reservation and the runtime pool. RigForge stays the sole writer of the reservation; the caller
-    # just declares "leave this much for the rest of the box." Default 0 (miner-only sizing). The upper
-    # bound is generous (64 GB of 2MB pages) — this is a deliberate reservation, not a typo guard.
-    HUGEPAGES_RESERVE_EXTRA_MB=$(jq -r '.hugepages_reserve_extra_mb // 0' "$CONFIG_JSON")
+    HUGEPAGES_RESERVE_EXTRA_MB=${_CV[8]}
     if ! _uint_in_range "$HUGEPAGES_RESERVE_EXTRA_MB" 0 65536; then
         error "hugepages_reserve_extra_mb must be a whole number of MB, 0-65536 (got: $HUGEPAGES_RESERVE_EXTRA_MB)."
     fi
-    # Total-pool ceiling (#398): a HARD CAP on the runtime pool RigForge will grow to, expressed in MB —
-    # unlike hugepages_reserve_extra_mb (which ADDS declared headroom into the computed requirement),
-    # this bounds the WRITE itself. It exists because no value of hugepages_reserve_extra_mb can fix a
-    # double-count between that requirement and the grow-only write's availability check (rigforge#398):
-    # a co-resident consumer's already-held pages land inside the requirement (as declared headroom) and
-    # are simultaneously excluded from "available," so the shortfall the grow-only write computes counts
-    # the same pages twice. A ceiling stops the WRITE from ever exceeding the box's declared honest
-    # capacity, regardless of how that upstream arithmetic comes out. Default 0 = no ceiling (today's
-    # behavior, unchanged) — only a caller that declares this key opts into the cap. An odd MB value
-    # FLOORS to the 2MB page below (e.g. 5121 -> 2560 pages, 5120MB effective) — a cap must round
-    # toward less memory, never more.
-    HUGEPAGES_POOL_CEILING_MB=$(jq -r '.hugepages_pool_ceiling_mb // 0' "$CONFIG_JSON")
+    HUGEPAGES_POOL_CEILING_MB=${_CV[9]}
     if ! _uint_in_range "$HUGEPAGES_POOL_CEILING_MB" 0 65536; then
         error "hugepages_pool_ceiling_mb must be a whole number of MB, 0-65536 (got: $HUGEPAGES_POOL_CEILING_MB)."
     fi
-    # First-class thread cap (#305): a CEILING on the RandomX thread count — min(auto-detected, threads).
-    # Empty (default) = let XMRig/L3 sizing pick. A co-located miner sets this (e.g. nproc-2) to leave
-    # the stack cores free. Sizing and the generated cpu.rx both honour it; it never raises the count.
-    THREADS_CAP=$(jq -r '.threads // empty' "$CONFIG_JSON")
+    THREADS_CAP=${_CV[10]}
     if [ -n "$THREADS_CAP" ]; then
         if ! _uint_in_range "$THREADS_CAP" 1 1024; then
             error "threads must be empty (auto) or a whole number 1-1024 (got: $THREADS_CAP)."
         fi
     fi
 
-    # Opt-in: install a `rigforge` command on PATH (a symlink in BIN_DIR). Off by default — setup makes
-    # no system-wide convenience change you didn't ask for.
-    ADD_TO_PATH=$(jq -r '.add_to_path // false' "$CONFIG_JSON")
+    ADD_TO_PATH=${_CV[11]}
 
-    # Opt-in read-only sister API (#99): serves XMRig's /2/summary enriched with RigForge state
-    # (tune/power/health/provenance) on its own port. Same posture as :8080 — read-only, LAN-bound,
-    # gated by ACCESS_TOKEN or any named ACCESS_TOKENS entry (#516).
-    _api=$(jq -r '.api // "disabled"' "$CONFIG_JSON")
+    _api=${_CV[12]}
     case "$_api" in
     disabled | false | off | none | null | "") API_MODE=disabled ;;
     enabled | true | on) API_MODE=enabled ;;
     *) error "Invalid \"api\" value '$_api' in config.json — use \"disabled\" or \"enabled\"." ;;
     esac
-    API_PORT=$(jq -r '.api_port // 8081' "$CONFIG_JSON")
+    API_PORT=${_CV[13]}
     if ! _uint_in_range "$API_PORT" 1 65535; then error "api_port must be a port number 1-65535 (got: $API_PORT)."; fi
     if [ "$API_PORT" = 8080 ]; then error "api_port 8080 collides with XMRig's own API — pick another port."; fi
-    API_BIND=$(jq -r '.api_bind // "0.0.0.0"' "$CONFIG_JSON")
+    API_BIND=${_CV[14]}
     [[ "$API_BIND" =~ ^[0-9A-Fa-f.:]+$ ]] || error "api_bind must be an IP address (got: $API_BIND)."
 
-    # Opt-in WRITABLE control path (#236): a SEPARATE authenticated endpoint that lets the stack
-    # apply config changes THROUGH RigForge (see docs/adr/0001), authenticated by ACCESS_TOKEN or any ACCESS_TOKENS entry (#516).
-    _control=$(jq -r '.control // "disabled"' "$CONFIG_JSON")
+    _control=${_CV[15]}
     case "$_control" in
     disabled | false | off | none | null | "") CONTROL_MODE=disabled ;;
-    enabled | true | on) CONTROL_MODE=enabled API_MODE=enabled ;; # #507: control implies api (unobservable without the read feed) — never the reverse, and api stays out of CONTROL_WRITABLE_KEYS below so it's never remote-settable
+    enabled | true | on) CONTROL_MODE=enabled API_MODE=enabled ;;
     *) error "Invalid \"control\" value '$_control' in config.json — use \"disabled\" or \"enabled\"." ;;
     esac
-    CONTROL_PORT=$(jq -r '.control_port // 8082' "$CONFIG_JSON")
+    CONTROL_PORT=${_CV[16]}
     if ! _uint_in_range "$CONTROL_PORT" 1 65535; then error "control_port must be a port number 1-65535 (got: $CONTROL_PORT)."; fi
     if [ "$CONTROL_PORT" = 8080 ]; then error "control_port 8080 collides with XMRig's own API — pick another port."; fi
-    CONTROL_BIND=$(jq -r '.control_bind // "0.0.0.0"' "$CONFIG_JSON")
+    CONTROL_BIND=${_CV[17]}
     [[ "$CONTROL_BIND" =~ ^[0-9A-Fa-f.:]+$ ]] || error "control_bind must be an IP address (got: $CONTROL_BIND)."
     if [ "$CONTROL_MODE" = enabled ]; then
         if [ "${API_MODE:-disabled}" = enabled ] && [ "$CONTROL_PORT" = "$API_PORT" ]; then
@@ -700,10 +644,7 @@ parse_config() {
         [ -n "${API_ALLOW_FROM:-}" ] || error "control: \"enabled\" requires api_allow_from — the writable path must be pinned to the stack host. Set api_allow_from in config.json."
     fi
 
-    # Opt-in REMOTE UPGRADE (#308, ADR 0002): a SECOND switch, layered on control:"enabled", that lets
-    # the stack trigger a rig to upgrade its own RigForge to the latest release. Default off, and it
-    # does NOT come up just because `control` is on. Rides the control channel's own auth, no auth of its own.
-    _cu=$(jq -r '.control_upgrade // "disabled"' "$CONFIG_JSON")
+    _cu=${_CV[18]}
     case "$_cu" in
     disabled | false | off | none | null | "") CONTROL_UPGRADE=disabled ;;
     enabled | true | on) CONTROL_UPGRADE=enabled ;;
@@ -719,17 +660,23 @@ parse_config() {
         warn "api_allow_from is IPv6 but api_bind/control_bind are IPv4 (0.0.0.0) — the APIs aren't reachable over IPv6, so the v6 scope takes no effect. Set api_bind/control_bind to \"::\" to serve + scope IPv6."
     fi
 
-    # Privilege separation (#140): run the miner as this dedicated non-root system user. Empty
-    # (default) keeps today's root behavior exactly. `root` is rejected — it would silently mean
-    # "no separation". useradd-portable names only.
-    MINER_USER=$(jq -r '.miner_user // empty' "$CONFIG_JSON")
+    MINER_USER=${_CV[19]}
     if [ -n "$MINER_USER" ]; then
         if [ "$MINER_USER" = "root" ]; then
             error "miner_user must be a non-root system username (empty = run as root, the default)."
         fi
         [[ "$MINER_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || error "miner_user '$MINER_USER' is not a valid system username (lowercase, digits, _ -; max 32 chars)."
     fi
+    _parse_xmrig_overlay
+    RANDOMX_JSON=$(_read_randomx_config) || error "xmrig.randomx must be an object whose mode is auto/fast/light, init is -1 or a positive integer, and init-avx2 is -1/0/1."
+    RX_MODE=$(jq -r '.mode' <<<"$RANDOMX_JSON")
+    if [ "$RX_MODE" = auto ]; then
+        _randomx_auto_pick_log
+    fi
+    export RX_MODE
+    RIG_ID=${_CV[20]}
 
+    _shared_host_parse
     _warn_unknown_config_keys
 }
 
@@ -740,43 +687,45 @@ parse_config() {
 # `_` are the comment convention (config.reference.json's own _docs); RIG_NAME is reserved for the
 # #1 image seed. Warn NAMES only, never values — a fat-fingered token must not land in a log.
 _warn_unknown_config_keys() {
-    local known="pools ACCESS_TOKEN ACCESS_TOKENS DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads"
-    local known_pool="url user pass keepalive tls enabled tls-fingerprint socks5"
-    local k lk m lm hit hint unknown_seen=0
-    while IFS= read -r k; do
+    local known="pools ACCESS_TOKEN ACCESS_TOKENS ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id"
+    local known_pool="url user pass keepalive tls enabled tls-fingerprint socks5 rig-id nicehash algo coin sni daemon daemon-poll-interval daemon-job-timeout daemon-zmq-port"
+    local k lk m hit hint unknown_seen=0 kl
+    kl=$(printf '%s' "$known" | tr '[:upper:]' '[:lower:]')
+    while IFS= read -r k && IFS= read -r lk <&3; do
         case "$k" in _*) continue ;; esac
         hit=""
         hint=""
-        lk=$(printf '%s' "$k" | tr '[:upper:]' '[:lower:]')
+        set -- $kl
         for m in $known; do
             if [ "$k" = "$m" ]; then
                 hit=1
                 break
             fi
-            lm=$(printf '%s' "$m" | tr '[:upper:]' '[:lower:]')
-            if [ "$lk" = "$lm" ]; then hint="$m"; fi
+            if [ "$lk" = "$1" ]; then hint="$m"; fi
+            shift
         done
         if [ -n "$hit" ]; then continue; fi
         if [ -n "$hint" ]; then warn "config.json: unknown key \"$k\" is ignored — did you mean \"$hint\"?"; else warn "config.json: unknown key \"$k\" is ignored."; fi
         unknown_seen=1
-    done < <(jq -r 'keys[]' "$CONFIG_JSON" 2>/dev/null || true)
-    while IFS= read -r k; do
+    done 3< <(jq -r 'keys[] | ascii_downcase' "$CONFIG_JSON" 2>/dev/null || true) < <(jq -r 'keys[]' "$CONFIG_JSON" 2>/dev/null || true)
+    kl=$(printf '%s' "$known_pool" | tr '[:upper:]' '[:lower:]')
+    while IFS= read -r k && IFS= read -r lk <&3; do
         case "$k" in _*) continue ;; esac
         hit=""
         hint=""
-        lk=$(printf '%s' "$k" | tr '[:upper:]' '[:lower:]')
+        set -- $kl
         for m in $known_pool; do
             if [ "$k" = "$m" ]; then
                 hit=1
                 break
             fi
-            lm=$(printf '%s' "$m" | tr '[:upper:]' '[:lower:]')
-            if [ "$lk" = "$lm" ]; then hint="$m"; fi
+            if [ "$lk" = "$1" ]; then hint="$m"; fi
+            shift
         done
         if [ -n "$hit" ]; then continue; fi
         if [ -n "$hint" ]; then warn "config.json: unknown pool field \"$k\" is ignored — did you mean \"$hint\"?"; else warn "config.json: unknown pool field \"$k\" is ignored."; fi
         unknown_seen=1
-    done < <(jq -r '(.pools // []) | map(keys[]) | unique | .[]' "$CONFIG_JSON" 2>/dev/null || true)
+    done 3< <(jq -r '(.pools // []) | map(keys[]) | unique | .[] | ascii_downcase' "$CONFIG_JSON" 2>/dev/null || true) < <(jq -r '(.pools // []) | map(keys[]) | unique | .[]' "$CONFIG_JSON" 2>/dev/null || true)
     if [ "$unknown_seen" = 1 ]; then warn "See config.reference.json for every supported key."; fi
 }
 
@@ -784,37 +733,46 @@ _warn_unknown_config_keys() {
 
 prepare_workspace() {
     log "Preparing workspace at $WORKER_ROOT..."
-
-    if [ ! -d "$WORKER_ROOT" ]; then
-        mkdir -p "$WORKER_ROOT" 2>/dev/null || sudo mkdir -p "$WORKER_ROOT"
+    [ -d "$WORKER_ROOT" ] || mkdir -p "$WORKER_ROOT" 2>/dev/null || sudo mkdir -p "$WORKER_ROOT"
+    if [ "$(id -u)" -eq 0 ] && _rg_claim_worker; then
+        log "The code tree is root-owned, so $WORKER_ROOT stays root-owned."
+    elif [ "$(id -u)" -eq 0 ] || [ ! -w "$WORKER_ROOT" ]; then
+        ! _rg_worker_kept >/dev/null || error "The code tree is root-owned, so $WORKER_ROOT must be root-owned before the build; run this with sudo and check that root can change that folder."
+        sudo chown -R "$REAL_USER$([ "$OS_TYPE" = Darwin ] || printf ':%s' "$REAL_USER")" "$WORKER_ROOT"
     fi
-
-    # Fix permissions to ensure the current user can write
-    if [ "${EUID:-$(id -u)}" -eq 0 ] || [ ! -w "$WORKER_ROOT" ]; then
-        if [ "$OS_TYPE" == "Darwin" ]; then
-            sudo chown -R "$REAL_USER" "$WORKER_ROOT"
-        else
-            sudo chown -R "$REAL_USER":"$REAL_USER" "$WORKER_ROOT"
-        fi
-    fi
-
     cd "$WORKER_ROOT"
+}
 
-    GIT_DIR="xmrig"
-    TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+_recover_xmrig_swap() {
+    [ -f "$WORKER_ROOT/xmrig.swap" ] || return 0
+    local name
+    name=$(cat "$WORKER_ROOT/xmrig.swap" 2>/dev/null || true)
+    [[ "$name" == xmrig-* && "$name" != *[!A-Za-z0-9_.-]* ]] || name=""
+    [ -n "$name" ] || { warn "Ignoring an invalid XMRig swap marker." && rm -f "$WORKER_ROOT/xmrig.swap" && return 0; }
+    [ -d "$WORKER_ROOT/xmrig" ] || {
+        { [ -d "$WORKER_ROOT/xmrig.new" ] && [ ! -L "$WORKER_ROOT/xmrig.new" ] && mv "$WORKER_ROOT/xmrig.new" "$WORKER_ROOT/xmrig" 2>/dev/null; } || { [ -d "$WORKER_ROOT/$name" ] && [ ! -L "$WORKER_ROOT/$name" ] && mv "$WORKER_ROOT/$name" "$WORKER_ROOT/xmrig" 2>/dev/null; } || warn "Could not recover the interrupted XMRig swap; rebuilding."
+    }
+    rm -f "$WORKER_ROOT/xmrig.swap"
+    decide_rebuild
+}
 
-    # Archive the existing installation only when we're about to rebuild (a no-op re-run keeps it).
-    if [ "$XMRIG_REBUILD" = true ] && [ -d "$GIT_DIR" ]; then
+_activate_xmrig_build() {
+    cd "$WORKER_ROOT"
+    local archived=""
+    if [ -d xmrig ]; then
         log "Archiving existing worker installation..."
-        mv "$GIT_DIR" "${GIT_DIR}-${TIMESTAMP}"
+        archived="xmrig-$(date +%Y%m%d_%H%M%S)"
+        printf '%s\n' "$archived" >xmrig.swap.tmp && mv xmrig.swap.tmp xmrig.swap || error "Could not record the XMRig swap."
+        mv xmrig "$archived"
     fi
-
-    # Prune old build archives so re-runs don't grow the disk without bound (keep the most recent
-    # few). Override the retention count with KEEP_ARCHIVES. The `|| true` keeps an empty glob (no
-    # archives yet) from tripping `set -e`/`pipefail`.
+    mv xmrig.new xmrig || {
+        [ -z "$archived" ] || mv "$archived" xmrig
+        error "Could not swap in the new XMRig build."
+    }
+    rm -f xmrig.swap
     local keep="${KEEP_ARCHIVES:-3}" archives
     # shellcheck disable=SC2012  # archive names are controlled (xmrig-YYYYmmdd_HHMMSS); ls -t orders by recency
-    archives="$(ls -dt "${GIT_DIR}-"* 2>/dev/null || true)"
+    archives="$(ls -dt xmrig-* 2>/dev/null || true)"
     if [ -n "$archives" ]; then
         printf '%s\n' "$archives" | tail -n +"$((keep + 1))" | while IFS= read -r old; do
             [ -n "$old" ] || continue
@@ -822,6 +780,7 @@ prepare_workspace() {
             rm -rf "$old" 2>/dev/null || sudo rm -rf "$old"
         done
     fi
+    cd "$WORKER_ROOT/xmrig/build"
 }
 
 # Package-manager detection (read-only) — sets DEP_LIST / DEP_CHECK / DEP_INSTALL, rc 1 when no
@@ -855,15 +814,15 @@ _detect_pkg_manager() {
         fi
         # DPkg::Lock::Timeout waits for the apt/dpkg lock instead of failing — fresh boots often have
         # unattended-upgrades holding it for a minute or two (#74).
-        DEP_INSTALL="sudo apt-get update -qq -o DPkg::Lock::Timeout=300 && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=300 -o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold'"
+        DEP_INSTALL="sudo apt-get update -qq -o DPkg::Lock::Timeout=300$(_tor_apt_proxy_opts) && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=300$(_tor_apt_proxy_opts) -o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold'"
         DEP_CHECK="dpkg -s"
     elif command -v dnf &>/dev/null; then
         DEP_LIST="git cmake libuv-devel openssl-devel hwloc-devel gettext gcc gcc-c++ make automake kernel-devel msr-tools"
-        DEP_INSTALL="sudo dnf install -y"
+        DEP_INSTALL="sudo dnf install -y$(_tor_dnf_proxy_opt)"
         DEP_CHECK="rpm -q"
     elif command -v pacman &>/dev/null; then
         DEP_LIST="git cmake libuv openssl hwloc gettext base-devel"
-        DEP_INSTALL="sudo pacman -Sy --noconfirm --needed"
+        DEP_INSTALL="sudo $(_tor_proxy_env) pacman -Sy --noconfirm --needed"
         DEP_CHECK="pacman -Qi"
     else
         return 1
@@ -914,15 +873,14 @@ install_dependencies() {
         log "Appliance mode: dependencies are baked into the image — skipping package install."
         return 0
     fi
+    _package_install && { log "Package install ($(_package_channel)): the package manager owns the dependencies — skipping package install." && return 0; }
     if [ "$OS_TYPE" == "Darwin" ]; then
         log "Installing macOS dependencies..."
         if command -v brew &>/dev/null; then
-            if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-                # Drop privileges for Homebrew if running as root
-                sudo -u "$REAL_USER" brew install cmake libuv openssl hwloc
-            else
-                brew install cmake libuv openssl hwloc
-            fi
+            local brew_prefix=""
+            [ "${EUID:-$(id -u)}" -eq 0 ] && brew_prefix="sudo -u $REAL_USER"
+            # shellcheck disable=SC2046,SC2086  # the substitutions yield validated words; split is intended
+            $brew_prefix $(_tor_proxy_env) brew install cmake libuv openssl hwloc
         else
             error "Homebrew not found."
         fi
@@ -950,101 +908,92 @@ install_dependencies() {
 # --- Setup: build XMRig from source ---
 
 compile_xmrig() {
+    _recover_xmrig_swap
     if [ "$XMRIG_REBUILD" != true ]; then
         log "XMRig $XMRIG_VERSION (commit ${XMRIG_COMMIT:0:12}) already built — skipping clone/compile."
-        # Enter the build dir the rebuild path also ends in, so generate_xmrig_config (which writes a
-        # relative config.json) emits it where the service actually reads it: --config=$BUILD_DIR/config.json
-        # with BUILD_DIR=$WORKER_ROOT/xmrig/build. Without this, a no-rebuild setup re-run would drop the
-        # regenerated config.json in $WORKER_ROOT and the miner would keep loading the stale build/config.json
-        # — config edits would silently never take effect. The dir is guaranteed to exist here (a no-rebuild
-        # decision requires the built binary under it). `apply` and the rebuild path already cd here.
         cd "$WORKER_ROOT/xmrig/build"
         return 0
     fi
     log "Cloning and patching XMRig source code ($XMRIG_VERSION)..."
-    # Remove any partial/stale clone an interrupted or commit-mismatched prior run left behind — otherwise
-    # `git clone` aborts with "destination path 'xmrig' already exists and is not empty".
-    rm -rf xmrig
-    git clone --quiet --branch "$XMRIG_VERSION" --depth 1 https://github.com/xmrig/xmrig.git
+    cd "$WORKER_ROOT"
+    rm -rf xmrig.new
+    _fetch_git clone --quiet --branch "$XMRIG_VERSION" --depth 1 https://github.com/xmrig/xmrig.git xmrig.new
 
-    # Verify we built the exact commit we pinned (supply-chain hardening). On a mismatch, drop the clone so
-    # the next run starts clean rather than tripping the not-empty error above.
     local actual
-    actual="$(git -C xmrig rev-parse HEAD)"
+    actual="$(git -C xmrig.new rev-parse HEAD)"
     [ "$actual" = "$XMRIG_COMMIT" ] || {
-        rm -rf xmrig
+        rm -rf xmrig.new
         error "XMRig commit mismatch: expected $XMRIG_COMMIT, got $actual"
     }
     log "Verified XMRig $XMRIG_VERSION at commit $XMRIG_COMMIT"
 
-    # Build output goes to a logfile (not /dev/null) so a failed compile is diagnosable; the ERR trap
-    # points the user at it. BUILD_LOG is global so on_err can find it.
     BUILD_LOG="$WORKER_ROOT/build.log"
     : >"$BUILD_LOG" 2>/dev/null || true
 
+    sed "s/kDefaultDonateLevel = 1;/kDefaultDonateLevel = $DONATION;/; s/kMinimumDonateLevel = 1;/kMinimumDonateLevel = 0;/" xmrig.new/src/donate.h >xmrig.new/src/donate.h.new
+    mv xmrig.new/src/donate.h.new xmrig.new/src/donate.h
+    grep -Fxq "constexpr const int kDefaultDonateLevel = $DONATION;" xmrig.new/src/donate.h &&
+        grep -Fxq 'constexpr const int kMinimumDonateLevel = 0;' xmrig.new/src/donate.h || error "XMRig donation patch verification failed; refusing to build."
     local cores jobs
     if [ "$OS_TYPE" == "Darwin" ]; then
-        sed -i '' "s/DonateLevel = 1;/DonateLevel = $DONATION;/g" xmrig/src/donate.h
         cores=$(sysctl -n hw.ncpu)
         jobs=$(compute_build_jobs "$cores")
         log "Compiling binary ($jobs of $cores cores; output -> $BUILD_LOG)..."
-        mkdir -p xmrig/build && cd xmrig/build
-        # macOS often needs explicit OpenSSL root for cmake if installed via brew
+        mkdir -p xmrig.new/build && cd xmrig.new/build
         cmake .. -DWITH_HWLOC=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl)" >>"$BUILD_LOG" 2>&1
     else
-        sed -i "s/DonateLevel = 1;/DonateLevel = $DONATION;/g" xmrig/src/donate.h
         cores=$(nproc)
         jobs=$(compute_build_jobs "$cores")
         log "Compiling binary ($jobs of $cores cores; output -> $BUILD_LOG)..."
-        mkdir -p xmrig/build && cd xmrig/build
-        cmake .. -DWITH_HWLOC=ON >>"$BUILD_LOG" 2>&1
+        if [ "${SHARED_HOST:-false}" = true ] && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+            log "Shared host: stopping the miner so the build gets the whole memory ceiling."
+            sudo systemctl stop "$SERVICE_NAME.service" || error "Could not stop the miner before the shared-host build."
+        fi
+        mkdir -p xmrig.new/build && cd xmrig.new/build
+        _shared_host_run cmake .. -DWITH_HWLOC=ON >>"$BUILD_LOG" 2>&1
     fi
 
-    make -j"$jobs" >>"$BUILD_LOG" 2>&1
+    _shared_host_run make -j"$jobs" >>"$BUILD_LOG" 2>&1
 
-    # Record the built commit so a later run can detect "already built" and skip the recompile (#4).
-    echo "$XMRIG_COMMIT" >"$WORKER_ROOT/xmrig/.rigforge-commit"
-    # And the binary's SHA-256 (#141): tamper EVIDENCE, not proofing — root can rewrite this too,
-    # but it reliably catches the accidental and unsophisticated cases, same honest posture as
-    # `restricted:true`. Guarded if: the stubbed-make tests produce no binary, and a trailing
-    # false `&&` would abort the function under set -e.
-    if [ -f "$WORKER_ROOT/xmrig/build/xmrig" ]; then
-        _sha256 "$WORKER_ROOT/xmrig/build/xmrig" >"$WORKER_ROOT/xmrig/.rigforge-sha256"
-    fi
+    echo "$XMRIG_COMMIT" >"$WORKER_ROOT/xmrig.new/.rigforge-commit"
+    printf '0\n' >"$WORKER_ROOT/xmrig.new/.rigforge-donate-min"
+    [ ! -f "$WORKER_ROOT/xmrig.new/build/xmrig" ] || _sha256 "$WORKER_ROOT/xmrig.new/build/xmrig" >"$WORKER_ROOT/xmrig.new/.rigforge-sha256"
+    (cd "$WORKER_ROOT/xmrig.new/build" && generate_xmrig_config stage)
+    _activate_xmrig_build
 }
 
 # --- Setup: XMRig config generation (CPU / NUMA / MSR layout) ---
 
+_config_render_fail() {
+    rm -f "$1"
+    [ -n "${3:-}" ] || [ -z "$1" ] || rm -f "$1.bak"
+    warn "$2${3:-; the previous config.json is unchanged.}"
+    return 1
+}
+
+_config_install() {
+    jq -e . "$1" >/dev/null && chmod 600 "$1" && { [ ! -f config.json ] || (umask 077 && cat config.json >"$1.bak"); } || _config_render_fail "$1" "Validating or backing up the XMRig config failed" || return 1
+    if [ "${2:-}" = stage ]; then mv -f "$1" config.json; else cat "$1" >config.json && cmp -s "$1" config.json && chmod 600 config.json; fi && { rm -f "$1" "$1.bak" || true; } && return 0
+    if { [ -f "$1.bak" ] && cat "$1.bak" >config.json && cmp -s "$1.bak" config.json; } || { [ ! -f "$1.bak" ] && rm -f config.json; }; then
+        _config_render_fail "$1" "Installing the XMRig config failed"
+    else
+        _config_render_fail "$1" "Installing the XMRig config failed" "; restoring it failed too, so config.json may be incomplete (the previous copy is $PWD/$1.bak)."
+    fi
+}
+
+# shellcheck source=util/rx-profile.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/rx-profile.sh"
 generate_xmrig_config() {
     log "Generating hardware-optimized XMRig configuration..."
-
-    # Identify CPU Topology
+    _config_apply_begin "${1:-}"
     if [ "$OS_TYPE" == "Darwin" ]; then
         CPU_MODEL=$(sysctl -n machdep.cpu.brand_string)
     else
-        # Anchor to "^Model name:" — as root, lscpu also prints a "BIOS Model name:" line (a DMI string
-        # like "...  Unknown CPU @ 4.2GHz"), and an unanchored grep would concatenate both into one line.
         CPU_MODEL=$(lscpu | grep -E '^Model name:' | cut -d':' -f2 | xargs)
     fi
     LOG_FILE_PATH=""
-    if [ "$RIGFORGE_APPLIANCE" = 1 ]; then
-        sudo rm -f "$WORKER_ROOT/xmrig.log"
-    else
-        LOG_FILE_PATH="$WORKER_ROOT/xmrig.log"
-    fi
+    if [ "$RIGFORGE_APPLIANCE" != 1 ]; then LOG_FILE_PATH="$WORKER_ROOT/xmrig.log"; fi
 
-    # Default optimization profile.
-    #
-    # We deliberately lean on XMRig's own auto-detection rather than matching CPU model names: with
-    # asm=auto, rx=-1 (auto thread count, sized to L3) and wrmsr=true, XMRig picks the right assembly
-    # path, thread layout and per-family MSR preset from the detected topology — and stays correct for
-    # CPUs we'd never enumerate (new Zen/X3D SKUs, Intel hybrid P/E cores, etc.). See issue #44.
-    #
-    # On top of auto-detection we set defaults appropriate for a DEDICATED miner (issue #43):
-    #   - yield=false  : busy-wait for maximum hashrate (we own the whole box)
-    #   - priority=2   : win scheduling vs. background daemons (XMRig warns >2 can hang a desktop)
-    #   - numa=true    : XMRig default; a no-op on single-socket, essential on multi-socket/EPYC
-    #   - init-avx2=-1 : auto — already uses AVX2 for dataset init when the CPU supports it
     YIELD="false"
     PRIORITY="2"
     ASM="\"auto\""
@@ -1056,9 +1005,6 @@ generate_xmrig_config() {
     HUGE_PAGES="true"
     MEMORY_POOL="true"
     ONE_GB_PAGES="true"
-    # cpu.huge-pages-jit: false, matching XMRig's upstream default. XMRig documents it as only a "very
-    # small boost on Ryzen, but hashrate is unstable" — not worth the jitter on a production rig (and it
-    # would add noise to the `tune` search). $JIT maps to cpu.huge-pages-jit in the config below.
     JIT="false"
     INIT_AVX2="-1"
     # Lock down the HTTP API to READ-ONLY (restricted) so it can't be used to *control* the miner
@@ -1096,11 +1042,6 @@ generate_xmrig_config() {
         THREADS="${THREADS}]"
     fi
 
-    # NOTE: we no longer special-case CPUs by model name (the old EPYC / Ryzen-X3D branches). XMRig's
-    # auto-config is cache-aware and updated every release, so it sizes threads and picks asm/MSR/NUMA
-    # better — and correctly — for any CPU, including ones a name table would miss or get wrong (the
-    # old X3D branch pinned threads to ALL cores, which is wrong on dual-CCD parts like the 7950X3D
-    # where only one CCD has the V-cache). See issue #44.
     if [ "$OS_TYPE" != "Darwin" ]; then
         log "Detected CPU: ${CPU_MODEL:-unknown} — using XMRig auto-tuning (threads, asm, MSR, NUMA auto-detected)."
         # ISA preflight (#338): surface missing AES-NI/AVX2 here, at the moment the rig is being
@@ -1112,17 +1053,11 @@ generate_xmrig_config() {
         [[ " $_missing_isa " == *" avx2 "* ]] && warn "This CPU has no AVX2: dataset init will be slower (steady-state hashrate is unaffected)."
     fi
 
-    # Rig label for the pool `user` field (#22): any pool entry that didn't set its own `user` gets the
-    # machine hostname, so the worker shows up named on the dashboard.
     FULL_USER="$(hostname)"
-
-    # Build the whole XMRig config from scratch (issue #55). There's no template file to keep in sync:
-    # the tuned parts (pools, donate-level, the http block, the cpu/randomx sections) come from the
-    # variables above, and the few static defaults (autosave, randomx mode, opencl/cuda off) are
-    # emitted inline. `jq -n` builds the object from null input; any tuned overrides are merged below.
-    jq -n --argjson pools "$POOLS_JSON" \
+    local _new _step
+    _new=$(mktemp config.json.XXXXXX) || _config_render_fail "" "Creating a temp file for the XMRig config failed" || return 1
+    ACCESS_TOKEN="$ACCESS_TOKEN" jq -n --slurpfile pools <(printf '%s' "$POOLS_JSON") \
         --arg user "$FULL_USER" \
-        --arg access_token "$ACCESS_TOKEN" \
         --arg log "$LOG_FILE_PATH" \
         --argjson yield "$YIELD" \
         --argjson prio "$PRIORITY" \
@@ -1140,8 +1075,8 @@ generate_xmrig_config() {
         --argjson restricted "$HTTP_RESTRICTED" \
         --argjson donation "$DONATION" \
         --arg host "$HTTP_HOST" \
-        '{
-            autosave: true,
+        --arg os "$OS_TYPE" \
+        '($pools[0]) as $pools | env.ACCESS_TOKEN as $access_token | {
             cpu: {
                 enabled: true,
                 "huge-pages": $huge_pages,
@@ -1175,45 +1110,32 @@ generate_xmrig_config() {
             },
             opencl: false,
             cuda: false
-        } + (if $log == "" then {} else {"log-file": $log} end)' >config.json
+        } + (if $log == "" then {} else {"log-file": $log} end) + {autosave: false, watch: false, "print-time": 60, "health-print-time": 60} + (if $os == "Linux" then {colors: false} else {} end)' >"$_new" || _config_render_fail "$_new" "Rendering the XMRig config failed" || return 1
 
-    # Overlay any tuned knobs (#46) on top — kept in a separate file (written by `tune`) so the user's
-    # config.json is never touched. A recursive merge lets tuning win for just the keys it sets.
     if [ -f "$WORKER_ROOT/tune-overrides.json" ]; then
-        local _ovr
-        _ovr=$(mktemp)
-        if jq -s '.[0] * .[1]' config.json "$WORKER_ROOT/tune-overrides.json" >"$_ovr" 2>/dev/null; then
-            mv "$_ovr" config.json
-            log "Applied tuned overrides from tune-overrides.json."
-        else
-            rm -f "$_ovr"
-        fi
+        _step=$(_shared_host_merge "$_new" "$WORKER_ROOT/tune-overrides.json") && printf '%s\n' "$_step" >"$_new" || _config_render_fail "$_new" "Applying $WORKER_ROOT/tune-overrides.json failed (fix or remove it)" || return 1
+        log "Applied tuned overrides from tune-overrides.json."
     fi
 
-    # First-class thread cap (#305): clamp cpu.rx to the ceiling AFTER any tune overlay, so a stale
-    # tuned thread count can't exceed the operator's headroom guarantee (e.g. a co-located miner told to
-    # stay at nproc-2). Auto (-1) or any value above the cap becomes the cap; a valid count at or under
-    # the cap is left untouched — a true ceiling, never a raise.
-    if [ -n "${THREADS_CAP:-}" ]; then
-        local _capped
-        _capped=$(jq --argjson cap "$THREADS_CAP" '.cpu.rx = (if (.cpu.rx | type) == "number" and .cpu.rx >= 1 and .cpu.rx <= $cap then .cpu.rx else $cap end)' config.json 2>/dev/null) && printf '%s\n' "$_capped" >config.json
-    fi
+    _merge_xmrig_overlay "$_new" || _config_render_fail "$_new" "Merging the XMRig overlay failed" || return 1
+    _apply_randomx_config "$_new" || _config_render_fail "$_new" "Applying the xmrig.randomx settings failed" || return 1
+    _rx_finalize_cpu_rx "$_new" || _config_render_fail "$_new" "Applying the cpu.rx thread profile failed" || return 1
 
-    # The live config holds the pool/wallet and the API token, so keep it owner-only (a root `jq`
-    # redirect would otherwise leave it world-readable). _reown_worker hands ownership to the operator
-    # later; chmod here is preserved across that chown, and root (the service) reads it regardless.
-    chmod 600 config.json
+    _shared_host_config "$_new" || _config_render_fail "$_new" "Applying the shared-host XMRig safeguards failed" || return 1
+    _config_install "$_new" "${1:-}" || return 1
+    _config_apply_stamp "${CONFIG_INPUT_HASH:-}" "${1:-}"
 
+    [ "${1:-}" = config-only ] || [ "${1:-}" = stage ] || _xmrig_log_policy
+}
+
+_xmrig_log_policy() {
+    if [ "$RIGFORGE_APPLIANCE" = 1 ]; then sudo rm -f "$WORKER_ROOT/xmrig.log"; fi
     if [ "$OS_TYPE" == "Linux" ]; then
-        # Appliance mode: no logrotate drop-in — /etc is a volatile overlay and the image does not run
-        # logrotate; log policy on the appliance belongs to the integration layer (pithead#797 R2),
-        # which re-renders the miner's config every boot and can cap or journald-route the log there.
         if [ "$RIGFORGE_APPLIANCE" = 1 ]; then
             log "Appliance mode: skipping the logrotate policy (image-owned logging)."
             return
         fi
         log "Configuring log rotation policy..."
-        # Install logrotate configuration
         sudo tee "$LOGROTATE_DIR/xmrig" >/dev/null <<EOF
     $LOG_FILE_PATH {
         daily
@@ -1232,13 +1154,6 @@ EOF
 
 # --- Setup: service, kernel tuning & deployment ---
 
-# Render the miner unit from its template (#140 made this shared: `apply` must re-render when
-# miner_user changes, without install_service's enable/start side effects).
-# Privilege separation (#140): create the dedicated system user on first use. Never deleted by
-# uninstall (we can't prove we created it; an inert nologin user is safer than userdel). Called
-# from BOTH install paths — setup (install_service) and apply's unit re-render — because apply is
-# the documented config-change path for toggling miner_user; a unit saying User=<absent user>
-# fails with status=217/USER (caught live on miner-0 during the v1.4.0 gate).
 _ensure_miner_user() {
     if [ -n "${MINER_USER:-}" ] && ! id -u "$MINER_USER" >/dev/null 2>&1; then
         log "Creating system user '$MINER_USER' for the miner..."
@@ -1248,13 +1163,11 @@ _ensure_miner_user() {
 
 _render_xmrig_unit() {
     local msr_line=""
-    # Root-side MSR application for an unprivileged miner: no `-` prefix — on an opted-in rig a
-    # failed MSR write should be VISIBLE, and msr-apply itself exits 0 on the known-benign cases
-    # (unknown CPU family, module missing) so it never wedges the Restart=always loop.
-    if [ -n "${MINER_USER:-}" ]; then msr_line="ExecStartPre=+$SCRIPT_DIR/rigforge.sh msr-apply"; fi
-    WORKER_ROOT="$WORKER_ROOT" MINER_USER_EFFECTIVE="${MINER_USER:-root}" MSR_APPLY_LINE="$msr_line" \
-        envsubst '$BUILD_DIR $CPUPOWER_PATH $WORKER_ROOT $NFT_PATH $MINER_USER_EFFECTIVE $MSR_APPLY_LINE' \
-        <"$SCRIPT_DIR/systemd/xmrig.service.template" | sudo tee "$SYSTEMD_DIR/$SERVICE_NAME.service" >/dev/null
+    [ "${SHARED_HOST:-false}" = true ] || _shared_host_remove
+    if [ -n "${MINER_USER:-}" ] && [ "${SHARED_HOST:-false}" != true ]; then msr_line="ExecStartPre=+$(_lib_dir)/rigforge.sh msr-apply"; fi
+    WORKER_ROOT="$WORKER_ROOT" SYSTEMD_DIR="$SYSTEMD_DIR" MINER_USER_EFFECTIVE="${MINER_USER:-root}" MSR_APPLY_LINE="$msr_line" \
+        envsubst '$BUILD_DIR $CPUPOWER_PATH $WORKER_ROOT $SYSTEMD_DIR $NFT_PATH $MINER_USER_EFFECTIVE $MSR_APPLY_LINE' \
+        <"$(_lib_dir)/systemd/xmrig.service.template" | _shared_host_unit | _unit_split_env | sudo tee "$SYSTEMD_DIR/$SERVICE_NAME.service" >/dev/null
 }
 
 install_service() {
@@ -1268,6 +1181,7 @@ install_service() {
 
         _ensure_miner_user
         _render_xmrig_unit
+        [ "${SHARED_HOST:-false}" != true ] || _reown_worker
 
         # Reload systemd daemon
         sudo systemctl daemon-reload
@@ -1286,15 +1200,14 @@ install_service() {
             # a rebuild it must not restart twice. The unit is rendered, reloaded and enabled here;
             # nothing is started or restarted.
             log "Service unit installed and enabled — the caller decides whether to restart."
-        elif [ "$XMRIG_REBUILD" = true ]; then
-            # Restart only when the binary was rebuilt; otherwise just ensure it's running (a running
-            # service is left undisturbed on a no-op re-run).
+        elif [ "$XMRIG_REBUILD" = true ] || [ "${SHARED_HOST:-false}" = true ] || [ "${XMRIG_CONFIG_CHANGED:-false}" = true ]; then
             log "Restarting XMRig service..."
             sudo systemctl restart "$SERVICE_NAME.service"
         else
-            log "No rebuild — ensuring the service is running (no restart)."
+            log "No rebuild or config change — ensuring the service is running (no restart)."
             sudo systemctl start "$SERVICE_NAME.service"
         fi
+        [ "${SHARED_HOST:-false}" = true ] || _shared_host_remove
         SERVICE_INSTALLED=true
     else
         warn "Service installation is not supported on $OS_TYPE."
@@ -1317,12 +1230,12 @@ install_autotune() {
     fi
     log "Enabling periodic autotune: $(_autotune_desc "$AUTOTUNE_MODE"), runs ${AUTOTUNE_ONCALENDAR:-monthly}..."
     # Bake operator, appliance posture, and target into the scheduled root run.
-    SERVICE_NAME="$SERVICE_NAME" RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$SCRIPT_DIR" AUTOTUNE_TARGET="${AUTOTUNE_TARGET:-perf}" \
+    SERVICE_NAME="$SERVICE_NAME" RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" AUTOTUNE_TARGET="${AUTOTUNE_TARGET:-perf}" \
         envsubst '$SERVICE_NAME $RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $AUTOTUNE_TARGET' \
-        <"$SCRIPT_DIR/systemd/rigforge-autotune.service.template" | sudo tee "$svc" >/dev/null
+        <"$(_lib_dir)/systemd/rigforge-autotune.service.template" | _unit_split_env | sudo tee "$svc" >/dev/null
     AUTOTUNE_ONCALENDAR="${AUTOTUNE_ONCALENDAR:-monthly}" \
         envsubst '$AUTOTUNE_ONCALENDAR' \
-        <"$SCRIPT_DIR/systemd/rigforge-autotune.timer.template" | sudo tee "$tmr" >/dev/null
+        <"$(_lib_dir)/systemd/rigforge-autotune.timer.template" | sudo tee "$tmr" >/dev/null
     sudo systemctl daemon-reload
     sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-autotune.timer 2>/dev/null || true
 }
@@ -1356,39 +1269,31 @@ install_watchdog() {
     log "Enabling the miner watchdog: a health check every ${WATCHDOG_INTERVAL_MIN:-5} min${MAX_TEMP_C:+, thermal cutoff ${MAX_TEMP_C}°C}..."
     # Only the cadence is baked into the units — the verb re-reads config.json every run, so an
     # `apply` after a max_temp_c or ACCESS_TOKEN edit needs no unit rewrite (and no token on disk).
-    SERVICE_NAME="$SERVICE_NAME" RIGFORGE_OPERATOR="$REAL_USER" SCRIPT_DIR="$SCRIPT_DIR" \
+    SERVICE_NAME="$SERVICE_NAME" RIGFORGE_OPERATOR="$REAL_USER" SCRIPT_DIR="$(_lib_dir)" \
         envsubst '$SERVICE_NAME $RIGFORGE_OPERATOR $SCRIPT_DIR' \
-        <"$SCRIPT_DIR/systemd/rigforge-watchdog.service.template" | sudo tee "$svc" >/dev/null || rc=1
+        <"$(_lib_dir)/systemd/rigforge-watchdog.service.template" | _unit_split_env | sudo tee "$svc" >/dev/null || rc=1
     WATCHDOG_INTERVAL_MIN="${WATCHDOG_INTERVAL_MIN:-5}" \
         envsubst '$WATCHDOG_INTERVAL_MIN' \
-        <"$SCRIPT_DIR/systemd/rigforge-watchdog.timer.template" | sudo tee "$tmr" >/dev/null || rc=1
+        <"$(_lib_dir)/systemd/rigforge-watchdog.timer.template" | sudo tee "$tmr" >/dev/null || rc=1
     sudo systemctl daemon-reload || rc=1
     sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-watchdog.timer 2>/dev/null || true
     return "$rc"
 }
 
-# Sister API (#99/#164, xmrig-model): one tiny persistent python3-stdlib server ships pre-computed
-# JSON from /run/rigforge-api; a systemd timer (`rigforge.sh api-refresh`) recomputes the files every
-# 15 s. Requests never touch the miner. Toggle shape mirrors install_autotune above.
-# Opt-in API firewall (#142): an own `inet rigforge` nft table scoping the read-only API port(s)
-# to `api_allow_from` + loopback. nftables only (Ubuntu 24.04's native firewall — a ufw fallback
-# would double the surface); own table so teardown is a single `destroy`. Matches only the API
-# dports, so SSH and the outbound stratum connection are untouchable by construction. Applied now
-# AND re-applied on boot via xmrig.service (the always-present anchor); removed with the table.
 install_api_firewall() {
     [ "$OS_TYPE" == "Linux" ] || return 0
-    [ -n "${WORKER_ROOT:-}" ] || return 0 # nowhere to stage the rule file yet
-    local nft_file="$WORKER_ROOT/api-firewall.nft"
+    [ -n "${WORKER_ROOT:-}" ] || return 0
+    local nft_file="$SYSTEMD_DIR/rigforge-api-firewall.nft" old_file="$WORKER_ROOT/api-firewall.nft"
     if [ -z "${API_ALLOW_FROM:-}" ]; then
-        if [ -f "$nft_file" ]; then
+        [ -z "${1:-}" ] || return 0
+        if [ -f "$nft_file" ] || [ -f "$old_file" ]; then
             command -v nft >/dev/null 2>&1 && sudo nft destroy table inet rigforge 2>/dev/null || true
-            sudo rm -f "$nft_file"
+            sudo rm -f "$nft_file" "$old_file"
             log "API firewall removed."
         fi
         return 0
     fi
     command -v nft >/dev/null 2>&1 || error "api_allow_from is set but 'nft' is missing — install nftables (sudo apt-get install nftables) or clear the key."
-    # Port set: :8080 (XMRig's API) always, plus :8081 (the sister API) when it's enabled.
     local ports="8080"
     [ "${API_MODE:-disabled}" = enabled ] && ports="$ports, ${API_PORT:-8081}"
     [ "${CONTROL_MODE:-disabled}" = enabled ] && ports="$ports, ${CONTROL_PORT:-8082}"
@@ -1399,7 +1304,7 @@ table inet rigforge {
         type filter hook input priority filter; policy accept;
         tcp dport { $ports } iifname "lo" accept
         tcp dport { $ports } ${API_ALLOW_FAMILY:-ip} saddr $API_ALLOW_FROM accept
-        tcp dport { $ports } drop
+        tcp dport { $ports } counter drop
     }
 }
 NFT
@@ -1410,13 +1315,26 @@ NFT
     if ! sudo nft -f "$nft_file"; then
         error "API firewall FAILED to load — nft rejected the ruleset for api_allow_from='$API_ALLOW_FROM'. The API ports are NOT restricted. Fix api_allow_from and re-run."
     fi
+    [ -n "${1:-}" ] || sudo rm -f "$old_file"
     log "API firewall active — port(s) $ports reachable only from $API_ALLOW_FROM and loopback."
 }
-
+_wait_sister_api() {
+    local host="$API_BIND" code i
+    case "$host" in 0.0.0.0) host=127.0.0.1 ;; ::) host=::1 ;; esac
+    case "$host" in *:*) host="[$host]" ;; esac
+    for i in $(seq 1 15); do
+        if systemctl is-active --quiet rigforge-api.service; then
+            code=$(curl -q --noproxy '*' -s -o /dev/null -w '%{http_code}' --max-time 1 "http://$host:$API_PORT/health") || code=000
+            case "$code" in 200 | 401 | 503) return 0 ;; esac
+        fi
+        sleep 1
+    done
+    warn "Sister API is not active and listening; check journalctl -u rigforge-api.service."
+    return 1
+}
 install_api() {
     [ "$OS_TYPE" == "Linux" ] || return 0
     local svc="$SYSTEMD_DIR/rigforge-api.service" rsvc="$SYSTEMD_DIR/rigforge-api-refresh.service" rtmr="$SYSTEMD_DIR/rigforge-api-refresh.timer"
-    # v1.2.x shipped a per-connection socket pair (Accept=yes) — remove it on sight so upgrades converge.
     if [ -f "$SYSTEMD_DIR/rigforge-api.socket" ]; then
         sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-api.socket 2>/dev/null || true
         sudo rm -f "$SYSTEMD_DIR/rigforge-api.socket" "$SYSTEMD_DIR/rigforge-api@.service"
@@ -1431,115 +1349,108 @@ install_api() {
         fi
         return 0
     fi
-    command -v python3 >/dev/null 2>&1 || error "The sister API server needs python3 (stock on Ubuntu 24.04). Install it or set \"api\": \"disabled\"."
-    # Never echo the token itself — only whether one is required.
+    command -v python3 >/dev/null 2>&1 || {
+        warn 'The sister API server needs python3. Install it or disable api in config.json.'
+        return 1
+    }
     log "Enabling the sister API on $API_BIND:$API_PORT (read-only; token: $([ -n "${ACCESS_TOKEN:-}" ] && echo required || echo open); state refreshes every 15s)..."
-    API_BIND="$API_BIND" API_PORT="$API_PORT" SCRIPT_DIR="$SCRIPT_DIR" envsubst '$API_BIND $API_PORT $SCRIPT_DIR' <"$SCRIPT_DIR/systemd/rigforge-api.service.template" | sudo tee "$svc" >/dev/null
-    RIGFORGE_OPERATOR="$REAL_USER" SCRIPT_DIR="$SCRIPT_DIR" envsubst '$RIGFORGE_OPERATOR $SCRIPT_DIR' <"$SCRIPT_DIR/systemd/rigforge-api-refresh.service.template" | sudo tee "$rsvc" >/dev/null
-    sudo tee "$rtmr" <"$SCRIPT_DIR/systemd/rigforge-api-refresh.timer.template" >/dev/null
-    sudo systemctl daemon-reload
-    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-api-refresh.timer 2>/dev/null || true
-    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-api.service 2>/dev/null || true
-    # Restart adopts timer and server edits on setup, apply, and upgrade; it also starts inactive units.
-    sudo systemctl restart rigforge-api-refresh.timer rigforge-api.service 2>/dev/null || true
-    # Prime the state files so the first poll isn't a 503 for a whole timer period.
-    sudo systemctl start rigforge-api-refresh.service 2>/dev/null || true
+    API_BIND="$API_BIND" API_PORT="$API_PORT" SCRIPT_DIR="$(_lib_dir)" RIGFORGE_STATE="$(_state_dir)" envsubst '$API_BIND $API_PORT $SCRIPT_DIR $RIGFORGE_STATE' <"$(_lib_dir)/systemd/rigforge-api.service.template" | sudo tee "$svc" >/dev/null || return 1
+    RIGFORGE_OPERATOR="$REAL_USER" SCRIPT_DIR="$(_lib_dir)" envsubst '$RIGFORGE_OPERATOR $SCRIPT_DIR' <"$(_lib_dir)/systemd/rigforge-api-refresh.service.template" | _unit_split_env | sudo tee "$rsvc" >/dev/null || return 1
+    sudo tee "$rtmr" <"$(_lib_dir)/systemd/rigforge-api-refresh.timer.template" >/dev/null || return 1
+    sudo systemctl daemon-reload || return 1
+    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-api-refresh.timer || return 1
+    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-api.service || return 1
+    sudo systemctl restart rigforge-api-refresh.timer rigforge-api.service || return 1
+    sudo systemctl start rigforge-api-refresh.service || return 1
+    _wait_sister_api
 }
-
-# Writable control path (#236): the unprivileged receiver server plus the path-triggered privileged
-# applier. Same opt-in/teardown shape as install_api; its own units so it enables independently.
-# parse_config has already refused to reach here without a token + api_allow_from (fail-closed).
-install_control() {
+_sister_api_failed() { ! warn "The configured sister API could NOT be started; check journalctl -u rigforge-api.service, then re-run 'sudo $0 $1'."; }
+_control_failed() { warn "The writable control receiver could NOT be reconciled; check journalctl -u rigforge-control.service, then re-run 'sudo $0 $1'."; }
+_stop_control_receiver() {
+    sudo systemctl stop rigforge-control.service 2>/dev/null && return 0
+    [ "$(systemctl show -p LoadState --value rigforge-control.service 2>/dev/null)" != not-found ] || case "$(systemctl show -p ActiveState --value rigforge-control.service 2>/dev/null)" in inactive | failed) return 0 ;; esac
+    sudo systemctl kill --kill-who=all --signal=KILL rigforge-control.service 2>/dev/null || true
+    sudo systemctl stop rigforge-control.service 2>/dev/null && return 0
+    ! warn "Could not stop the control receiver; revocation is NOT confirmed. Stop rigforge-control.service before retrying."
+}
+install_control() (
     [ "$OS_TYPE" == "Linux" ] || return 0
-    local svc="$SYSTEMD_DIR/rigforge-control.service" asvc="$SYSTEMD_DIR/rigforge-control-apply.service" apath="$SYSTEMD_DIR/rigforge-control-apply.path"
+    trap 'rc=$?; if [ "$rc" -ne 0 ]; then _stop_control_receiver || true; fi; exit "$rc"' EXIT
+    local svc="$SYSTEMD_DIR/rigforge-control.service"
     local usvc="$SYSTEMD_DIR/rigforge-control-upgrade.service" upath="$SYSTEMD_DIR/rigforge-control-upgrade.path"
+    _stop_control_receiver || return 1
     if [ "${CONTROL_MODE:-disabled}" = "disabled" ]; then
-        if [ -f "$svc" ] || [ -f "$apath" ] || [ -f "$upath" ]; then
-            # #308: tear down the remote-upgrade units alongside the control path — they never outlive it.
-            sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path 2>/dev/null || true
-            sudo rm -f "$svc" "$asvc" "$apath" "$usvc" "$upath"
-            sudo systemctl daemon-reload 2>/dev/null || true
-            # Under load systemctl can transiently drop the stop half of `disable --now` (real
-            # miner-0 gate, 2026-07-19: unit files removed, receiver left running orphaned — a live
-            # write surface with control "disabled"). One explicit re-stop closes it; no-op when
-            # the stop already landed.
-            sudo systemctl stop rigforge-control.service 2>/dev/null || true
+        local u units=()
+        for u in rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path; do [ ! -f "$SYSTEMD_DIR/$u" ] || units+=("$u"); done
+        if [ "${#units[@]}" -gt 0 ]; then
+            sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now "${units[@]}" 2>/dev/null || return 1
+            sudo rm -f "$svc" "$usvc" "$upath" "$SYSTEMD_DIR"/rigforge-control-{apply,restart,update}.{service,path} && sudo systemctl daemon-reload 2>/dev/null || return 1
             log "Writable control path disabled."
         fi
         return 0
     fi
     command -v python3 >/dev/null 2>&1 || error "The control server needs python3 (stock on Ubuntu 24.04). Install it or set \"control\": \"disabled\"."
     log "Enabling the writable control path on $CONTROL_BIND:$CONTROL_PORT (token required, pinned to $API_ALLOW_FROM; changes staged and applied off the request path)..."
-    CONTROL_BIND="$CONTROL_BIND" CONTROL_PORT="$CONTROL_PORT" SCRIPT_DIR="$SCRIPT_DIR" API_PORT="${API_PORT:-8081}" \
-        envsubst '$CONTROL_BIND $CONTROL_PORT $SCRIPT_DIR $API_PORT' \
-        <"$SCRIPT_DIR/systemd/rigforge-control.service.template" | sudo tee "$svc" >/dev/null
-    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$SCRIPT_DIR" \
-        envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
-        <"$SCRIPT_DIR/systemd/rigforge-control-apply.service.template" | sudo tee "$asvc" >/dev/null
-    sudo tee "$apath" <"$SCRIPT_DIR/systemd/rigforge-control-apply.path.template" >/dev/null
-    # #308: the remote-upgrade units ride ON TOP of the control path — installed only when
-    # control_upgrade is ALSO enabled, removed otherwise, so `control` alone never carries a
-    # code-update surface. Same envsubst/operator handback as the apply oneshot.
+    CONTROL_BIND="$CONTROL_BIND" CONTROL_PORT="$CONTROL_PORT" SCRIPT_DIR="$(_lib_dir)" RIGFORGE_STATE="$(_state_dir)" API_PORT="${API_PORT:-8081}" SYSTEMD_DIR="$SYSTEMD_DIR" NFT_PATH="$(command -v nft || echo /usr/sbin/nft)" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" RIGFORGE_VERSION="$(tr -d '[:space:]' <"$(_lib_dir)/VERSION" 2>/dev/null || echo unknown)" \
+        envsubst '$CONTROL_BIND $CONTROL_PORT $SCRIPT_DIR $RIGFORGE_STATE $API_PORT $SYSTEMD_DIR $NFT_PATH $RIGFORGE_APPLIANCE $RIGFORGE_VERSION' \
+        <"$(_lib_dir)/systemd/rigforge-control.service.template" | sudo tee "$svc" >/dev/null || return 1
+    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' <"$(_lib_dir)/systemd/rigforge-control-apply.service.template" | _unit_split_env | sudo tee "$SYSTEMD_DIR/rigforge-control-apply.service" >/dev/null || return 1
+    sudo tee "$SYSTEMD_DIR/rigforge-control-apply.path" <"$(_lib_dir)/systemd/rigforge-control-apply.path.template" >/dev/null || return 1
+    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' <"$(_lib_dir)/systemd/rigforge-control-restart.service.template" | _unit_split_env | sudo tee "$SYSTEMD_DIR/rigforge-control-restart.service" >/dev/null || return 1
+    sudo tee "$SYSTEMD_DIR/rigforge-control-restart.path" <"$(_lib_dir)/systemd/rigforge-control-restart.path.template" >/dev/null || return 1
+    RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" SYSTEMD_DIR="$SYSTEMD_DIR" envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR $SYSTEMD_DIR' <"$(_lib_dir)/systemd/rigforge-control-update.service.template" | _unit_split_env | sudo tee "$SYSTEMD_DIR/rigforge-control-update.service" >/dev/null || return 1
+    sudo tee "$SYSTEMD_DIR/rigforge-control-update.path" <"$(_lib_dir)/systemd/rigforge-control-update.path.template" >/dev/null || return 1
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
-        RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$SCRIPT_DIR" \
+        RIGFORGE_OPERATOR="$REAL_USER" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" SCRIPT_DIR="$(_lib_dir)" \
             envsubst '$RIGFORGE_OPERATOR $RIGFORGE_APPLIANCE $SCRIPT_DIR' \
-            <"$SCRIPT_DIR/systemd/rigforge-control-upgrade.service.template" | sudo tee "$usvc" >/dev/null
-        sudo tee "$upath" <"$SCRIPT_DIR/systemd/rigforge-control-upgrade.path.template" >/dev/null
+            <"$(_lib_dir)/systemd/rigforge-control-upgrade.service.template" | _unit_split_env | sudo tee "$usvc" >/dev/null || return 1
+        sudo tee "$upath" <"$(_lib_dir)/systemd/rigforge-control-upgrade.path.template" >/dev/null || return 1
         log "Remote upgrade ENABLED — the stack can trigger a RigForge self-upgrade to the latest release (default-off surface; ADR 0002)."
     elif [ -f "$upath" ] || [ -f "$usvc" ]; then
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-upgrade.path 2>/dev/null || true
-        sudo rm -f "$usvc" "$upath"
+        { [ ! -f "$upath" ] || sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-upgrade.path 2>/dev/null; } && sudo rm -f "$usvc" "$upath" || return 1
     fi
-    sudo systemctl daemon-reload
-    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-apply.path 2>/dev/null || true
+    install_api_firewall || return 1
+    sudo systemctl daemon-reload || return 1
+    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-apply.path rigforge-control-restart.path rigforge-control-update.path 2>/dev/null || return 1
     if [ "${CONTROL_UPGRADE:-disabled}" = "enabled" ]; then
-        sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-upgrade.path 2>/dev/null || true
+        sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-upgrade.path 2>/dev/null || return 1
     fi
-    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-control.service 2>/dev/null || true
-    # restart, not just enable --now: a bind/port/token/upgrade-flag change must be re-read (restart also starts).
-    sudo systemctl restart rigforge-control.service 2>/dev/null || true
-}
+    sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-control.service 2>/dev/null || return 1
+    sudo systemctl restart rigforge-control.service || return 1
+)
 
 # #65 (read-only): the thread count the HugePages reservation is sized for — the tuned cpu.rx if
 # `tune` pinned one (so setup + tune stay consistent), or an explicit RIGFORGE_THREADS override (the
 # documented resize-then-re-tune path). Empty => proposed-grub.sh falls back to its L3 estimate.
 _rx_setup_threads() {
+    if [ "${SHARED_HOST:-false}" = true ]; then
+        RX_SETUP_THREADS="${THREADS_CAP:-}"
+        return 0
+    fi
     RX_SETUP_THREADS=""
     if [ -n "${RIGFORGE_THREADS:-}" ]; then
         RX_SETUP_THREADS="$RIGFORGE_THREADS"
+    elif RX_SETUP_THREADS=$(jq -er '.cpu.rx | if type == "object" then .threads else . end | numbers' <<<"$XMRIG_OVERLAY" 2>/dev/null); then
+        :
     elif [ -f "$WORKER_ROOT/tune-overrides.json" ]; then
-        RX_SETUP_THREADS=$(jq -r '.cpu.rx // empty' "$WORKER_ROOT/tune-overrides.json" 2>/dev/null) || RX_SETUP_THREADS=""
+        RX_SETUP_THREADS=$(jq -r '(.cpu.rx | if type == "object" then .threads elif type == "array" then length else . end) // empty' "$WORKER_ROOT/tune-overrides.json" 2>/dev/null) || RX_SETUP_THREADS=""
     fi
-    case "$RX_SETUP_THREADS" in -1 | '' | *[!0-9]*) RX_SETUP_THREADS="" ;; esac
+    case "$RX_SETUP_THREADS" in -1 | 0 | '' | *[!0-9]*) RX_SETUP_THREADS="" ;; esac
 }
 
-# Read-only GRUB computation shared by tune_kernel (the mutation half) and the setup --dry-run plan
-# (#146): sets MANAGED (params we manage), CURRENT (the live cmdline), MERGED (#19 merge — never
-# clobbers params the user/distro set). Callers guard on proposed-grub.sh + $GRUB_DEFAULT existing.
-#
-# POOL_CEILING_MB (#410): the declared hugepages_pool_ceiling_mb reaches the PERSISTED reservation
-# here, not only the runtime write in _ensure_hugepages. Without it the boot pool comes up above the
-# ceiling and the grow-only runtime guard can never bring it back down — a declared ceiling that
-# holds until the next reboot and then silently stops holding. Passed to the cmdline-generating call
-# ONLY: the two --runtime calls below and in tune_kernel ask for the miner's REQUIREMENT, which
-# _ensure_hugepages weighs against availability before clamping the write, so clamping it there
-# would move that decision instead of bounding the pool.
 _grub_proposed() {
-    MANAGED=$(RX_THREADS="$RX_SETUP_THREADS" RESERVE_EXTRA_MB="${HUGEPAGES_RESERVE_EXTRA_MB:-0}" THREADS_CAP="${THREADS_CAP:-}" POOL_CEILING_MB="${HUGEPAGES_POOL_CEILING_MB:-0}" "$SCRIPT_DIR/util/proposed-grub.sh" -q)
+    MANAGED=$(RX_THREADS="$RX_SETUP_THREADS" RESERVE_EXTRA_MB="${HUGEPAGES_RESERVE_EXTRA_MB:-0}" THREADS_CAP="${THREADS_CAP:-}" POOL_CEILING_MB="${HUGEPAGES_POOL_CEILING_MB:-0}" "$(_lib_dir)/util/proposed-grub.sh" -q)
     MANAGED="${MANAGED#quiet splash }"
     CURRENT=$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"$/\1/p' "$GRUB_DEFAULT" | head -n1)
     MERGED=$(grub_merge_cmdline "$MANAGED" "$CURRENT")
 
-    # Co-resident keep-existing guard (#305): when headroom is requested and the LIVE reservation already
-    # backs miner + headroom, leave GRUB untouched (MERGED := CURRENT) rather than shrinking it or
-    # switching page schemes — no reboot. The co-location contract (pithead#593): on a box whose ambient
-    # reservation already covers stack + miner, RigForge changes nothing; the MSR boost, which does need
-    # a reboot, stays a separate opt-in. Done here (not in tune_kernel) so `setup --dry-run` previews the
-    # same no-reboot outcome. Scoped to co-resident mode (headroom > 0) so a normal host's sizing, MSR
-    # enablement, and reboot behaviour are unchanged.
     if [ "${HUGEPAGES_RESERVE_EXTRA_MB:-0}" -gt 0 ] 2>/dev/null; then
+        if [ "${HUGEPAGES_POOL_CEILING_MB:-0}" -gt 0 ] &&
+            [ "$(_cmdline_reserved_2mb "$CURRENT" 2M)" -gt "$((HUGEPAGES_POOL_CEILING_MB / 2))" ]; then
+            return 0
+        fi
         local _need _have
-        _need=$(RX_THREADS="$RX_SETUP_THREADS" RESERVE_EXTRA_MB="${HUGEPAGES_RESERVE_EXTRA_MB:-0}" THREADS_CAP="${THREADS_CAP:-}" "$SCRIPT_DIR/util/proposed-grub.sh" --runtime 2>/dev/null) || _need=""
+        _need=$(RX_THREADS="$RX_SETUP_THREADS" RESERVE_EXTRA_MB="${HUGEPAGES_RESERVE_EXTRA_MB:-0}" THREADS_CAP="${THREADS_CAP:-}" "$(_lib_dir)/util/proposed-grub.sh" --runtime 2>/dev/null) || _need=""
         _have=$(_cmdline_reserved_2mb "$CURRENT")
         if [ -n "$_need" ] && [ "$_have" -gt 0 ] 2>/dev/null && [ "$_have" -ge "$_need" ] 2>/dev/null; then
             MERGED="$CURRENT"
@@ -1547,13 +1458,8 @@ _grub_proposed() {
     fi
 }
 
-# Total HugePages a kernel cmdline reserves, in 2MB-equivalent pages (a 1G page = 512 × 2MB). Each
-# `hugepages=N` pairs with the preceding `hugepagesz=`, or `default_hugepagesz=` if none precedes it —
-# the kernel's own rule. Used by the #305 co-resident keep-existing guard to tell whether the LIVE
-# reservation already backs miner + headroom.
-_cmdline_reserved_2mb() { # <cmdline> -> reserved 2MB-equivalent pages
-    # One awk statement (not a multi-line string): kcov credits it when a test exercises it.
-    awk '{ cur=""; def=""; t=0; for (i=1;i<=NF;i++) { if ($i ~ /^hugepagesz=/) { split($i,a,"="); cur=a[2] } else if ($i ~ /^default_hugepagesz=/) { split($i,a,"="); def=a[2] } else if ($i ~ /^hugepages=/) { split($i,a,"="); n=a[2]+0; s=(cur!=""?cur:def); if (s=="1G"||s=="1073741824"||s=="1048576K") t+=n*512; else t+=n } } print t+0 }' <<<"$1"
+_cmdline_reserved_2mb() {
+    awk -v size="${2:-}" '{ cur=""; def=""; t=0; for (i=1;i<=NF;i++) { if ($i ~ /^hugepagesz=/) { split($i,a,"="); cur=a[2] } else if ($i ~ /^default_hugepagesz=/) { split($i,a,"="); def=a[2] } else if ($i ~ /^hugepages=/) { split($i,a,"="); n=a[2]+0; s=(cur!=""?cur:def); if (s=="1G"||s=="1073741824"||s=="1048576K") { if (size!="2M") t+=n*512 } else t+=n } } print t+0 }' <<<"$1"
 }
 
 # 2MB pages the running miner already holds (kB -> pages), 0 when stopped: pages it holds now are
@@ -1590,6 +1496,7 @@ _hugepages_avail() { # -> 2MB pages the miner could draw on right now (free + al
 }
 
 _ensure_hugepages() { # <required 2MB pages>
+    [ "${SHARED_HOST:-false}" != true ] || return 0
     local required=$1 current avail target ceiling_pages
     current=$(cat "$NR_HUGEPAGES_FILE" 2>/dev/null) || current=0
     avail=$(_hugepages_avail)
@@ -1632,6 +1539,10 @@ _ensure_hugepages() { # <required 2MB pages>
 }
 
 tune_kernel() {
+    [ "${SHARED_HOST:-false}" != true ] || {
+        log "Shared host: skipping kernel, MSR and HugePages tuning."
+        return 0
+    }
     if [ "$OS_TYPE" != "Linux" ]; then
         log "Skipping kernel tuning (Not supported on $OS_TYPE)."
         return
@@ -1657,15 +1568,16 @@ tune_kernel() {
     [ -n "$RX_SETUP_THREADS" ] && log "Sizing the HugePages reservation for $RX_SETUP_THREADS mining thread(s) (#65)."
 
     log "Applying runtime memory tuning..."
-    if [ -f "$SCRIPT_DIR/util/proposed-grub.sh" ]; then
+    if [ -f "$(_lib_dir)/util/proposed-grub.sh" ]; then
         # Calculate exact requirement based on hardware, the tuned thread count, and 1GB page status
-        REQUIRED_PAGES=$(RX_THREADS="$RX_SETUP_THREADS" RESERVE_EXTRA_MB="${HUGEPAGES_RESERVE_EXTRA_MB:-0}" THREADS_CAP="${THREADS_CAP:-}" "$SCRIPT_DIR/util/proposed-grub.sh" --runtime)
+        REQUIRED_PAGES=$(RX_THREADS="$RX_SETUP_THREADS" RESERVE_EXTRA_MB="${HUGEPAGES_RESERVE_EXTRA_MB:-0}" THREADS_CAP="${THREADS_CAP:-}" "$(_lib_dir)/util/proposed-grub.sh" --runtime)
         log "Hardware-optimized HugePages: $REQUIRED_PAGES (2MB pages) calculated."
         _ensure_hugepages "$REQUIRED_PAGES"
     else
         # Fallback when proposed-grub.sh is missing: 3072 × 2MB = 6 GB of huge pages — enough for the
         # ~2.3 GB RandomX dataset plus per-thread scratchpads on a large desktop/server, without over-
         # reserving on smaller hosts. proposed-grub.sh computes an exact, hardware-sized value instead.
+        [ "${RX_MODE:-}" != light ] || error "RandomX light mode requires util/proposed-grub.sh for safe HugePages sizing."
         warn "Utility script not found. Fallback to safe default (3072)."
         _ensure_hugepages 3072
     fi
@@ -1678,25 +1590,28 @@ tune_kernel() {
         # the 1G reservation XMRig falls back to 2MB pages at 100%: working, small known cost
         # (pithead#797 R0 item 2).
         log "Appliance mode: skipping GRUB updates — the kernel cmdline is image-owned."
-    elif [ -f "$SCRIPT_DIR/util/proposed-grub.sh" ] && [ -f "$GRUB_DEFAULT" ]; then
-        # proposed-grub.sh prints a generic "quiet splash" prefix plus the HugePage/MSR params we
-        # manage. Keep only the params we manage and MERGE them into the existing cmdline so we don't
-        # clobber other kernel parameters the user/distro set (#19 — boot-safety).
+    elif [ -f "$(_lib_dir)/util/proposed-grub.sh" ] && [ -f "$GRUB_DEFAULT" ]; then
         _grub_proposed
 
-        if [ "$CURRENT" = "$MERGED" ]; then
-            # Either already optimal, or _grub_proposed's co-resident keep-existing guard (#305) set
-            # MERGED := CURRENT because the ambient reservation already covers miner + headroom — either
-            # way there's nothing to write and no reboot.
-            log "GRUB is already configured for the required HugePages reservation (no reboot)."
+        if ! grub_cmdline_editable "$GRUB_DEFAULT"; then
+            warn "Kernel parameters RigForge would have set: $MANAGED"
         else
-            sudo cp "$GRUB_DEFAULT" "$GRUB_DEFAULT.bak"
-            sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$(_sed_escape_replacement "$MERGED")\"|" "$GRUB_DEFAULT"
-            if command -v update-grub >/dev/null; then
-                sudo update-grub
-                REBOOT_REQUIRED=true
+            local _changed=false _rc=0
+            if [ "$CURRENT" = "$MERGED" ]; then
+                log "GRUB is already configured for the required HugePages reservation (no reboot unless the generated config needs repair)."
             else
-                warn "'update-grub' not found. Please manually update your bootloader."
+                [ -e "$GRUB_DEFAULT.bak" ] || sudo cp "$GRUB_DEFAULT" "$GRUB_DEFAULT.bak"
+                sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$(_sed_escape_replacement "$MERGED")\"|" "$GRUB_DEFAULT"
+                _changed=true
+            fi
+            if ! command -v update-grub >/dev/null; then
+                [ "$_changed" != true ] || warn "'update-grub' not found. Please manually update your bootloader."
+            else
+                [ "$_changed" != true ] || sudo update-grub
+                grub_dropin_ensure "$MERGED" || _rc=$?
+                if [ "$_rc" != 1 ] && { [ "$_changed" = true ] || [ "$GRUB_DROPIN_WROTE" = true ]; }; then
+                    REBOOT_REQUIRED=true
+                fi
             fi
         fi
     else
@@ -1705,6 +1620,10 @@ tune_kernel() {
 }
 
 configure_limits() {
+    [ "${SHARED_HOST:-false}" != true ] || {
+        log "Shared host: preserving mounts and host memlock limits."
+        return 0
+    }
     if [ "$OS_TYPE" != "Linux" ]; then
         return
     fi
@@ -1741,13 +1660,11 @@ configure_limits() {
     append_once "$LIMITS_CONF" "$REAL_USER hard memlock unlimited"
 }
 
-# Put a `rigforge` command on PATH: a symlink in BIN_DIR pointing at this script, so the operator can
-# run `sudo rigforge <cmd>` from anywhere instead of `./rigforge.sh`. OPT-IN via `add_to_path` in
-# config.json (off by default). Best-effort and idempotent — it never fails the deploy. `uninstall`
-# removes it regardless, but only while it's still our symlink.
 link_cli() {
     [ "${ADD_TO_PATH:-false}" = "true" ] || return 0
-    local target="$SCRIPT_DIR/rigforge.sh" link="$BIN_DIR/rigforge"
+    _package_install && { log "Package install ($(_package_channel)): the package owns the 'rigforge' command — skipping add_to_path." && return 0; }
+    local link="$BIN_DIR/rigforge" target
+    target="$(_lib_dir)/rigforge.sh"
     if [ ! -d "$BIN_DIR" ]; then
         warn "Skipped the 'rigforge' command — $BIN_DIR doesn't exist. Run it as './rigforge.sh' instead."
         return 0
@@ -1759,8 +1676,6 @@ link_cli() {
         warn "Didn't add the 'rigforge' command — $link already exists and isn't a RigForge symlink."
         return 0
     fi
-    # Use sudo only when BIN_DIR isn't writable (it is when setup runs as root on Linux); empty prefix
-    # otherwise. shellcheck SC2086: the unquoted prefix is intentional (it must vanish when empty).
     local sudo_pfx=""
     [ -w "$BIN_DIR" ] || sudo_pfx="sudo"
     # shellcheck disable=SC2086
@@ -1807,12 +1722,8 @@ decide_rebuild() {
     fi
 }
 
-# Re-own everything written as root back to the invoking operator. setup/upgrade/tune/apply/restore write
-# files under WORKER_ROOT as root (the XMRig build, the generated config, logs, tune-overrides), and the
-# first-run config.json is created as root under `sudo` — leaving a tree the operator can't edit, re-run
-# `setup` over without sudo, or `git clean`. Reconcile ownership once at the end of each such command,
-# rather than chmod-ing every individual `sudo cp`/`tee`. No-op unless we're root on Linux/macOS.
 _reown_worker() {
+    [ ! -f "$CONFIG_JSON" ] || chmod 600 "$CONFIG_JSON" 2>/dev/null || true
     [ "$(id -u)" -eq 0 ] || return 0
     local owner
     case "$OS_TYPE" in
@@ -1820,12 +1731,15 @@ _reown_worker() {
     Darwin) owner="$REAL_USER" ;;
     *) return 0 ;;
     esac
-    if [ -n "${WORKER_ROOT:-}" ] && [ -e "$WORKER_ROOT" ]; then sudo chown -R "$owner" "$WORKER_ROOT" 2>/dev/null || true; fi
+    if ! _rg_claim_worker && ! _rg_worker_kept >/dev/null && [ -e "${WORKER_ROOT:-}" ]; then sudo chown -R "$owner" "${@:-$WORKER_ROOT}" 2>/dev/null || true; fi
     if [ -f "$CONFIG_JSON" ]; then sudo chown "$owner" "$CONFIG_JSON" 2>/dev/null || true; fi
-    # Privilege separation (#140): the unprivileged miner must keep write access to its autosaved
-    # config and its log after the blanket re-own above. Every re-owning verb routes through here.
-    if [ -n "${MINER_USER:-}" ] && [ "$OS_TYPE" = Linux ]; then
+    [ "$OS_TYPE" = Linux ] || return 0
+    if [ "${SHARED_HOST:-false}" = true ] && [ "${RIGFORGE_APPLIANCE:-0}" != 1 ] && [ -d "$WORKER_ROOT" ]; then sudo touch "$WORKER_ROOT/xmrig.log" 2>/dev/null || true; fi
+    if [ -n "${MINER_USER:-}" ]; then
         sudo chown "$MINER_USER:$MINER_USER" "$WORKER_ROOT/xmrig/build/config.json" "$WORKER_ROOT/xmrig.log" 2>/dev/null || true
+    elif [ "${SHARED_HOST:-false}" = true ]; then
+        sudo chown "root:$REAL_USER" "$WORKER_ROOT/xmrig/build/config.json" "$WORKER_ROOT/xmrig.log" 2>/dev/null || true
+        sudo chmod 0640 "$WORKER_ROOT/xmrig/build/config.json" 2>/dev/null || true
     fi
 }
 
@@ -1862,7 +1776,7 @@ _setup_plan() {
     else
         _p "checking the build" "skip the build — XMRig $XMRIG_VERSION already built at the pinned commit"
     fi
-    _p "preparing workspace" "workspace at $WORKER_ROOT (an existing prior install would be archived first)"
+    _p "preparing workspace" "workspace at $WORKER_ROOT"
     if [ "$RIGFORGE_APPLIANCE" = 1 ]; then
         # Same check install_dependencies runs (shared _missing_appliance_tools — no second copy).
         local _mt
@@ -1872,6 +1786,8 @@ _setup_plan() {
         else
             _p "installing dependencies" "appliance mode: baked into the image — no package install"
         fi
+    elif _package_install; then
+        _p "installing dependencies" "package install ($(_package_channel)): the package manager owns the dependencies — no package install"
     elif [ "$OS_TYPE" = "Darwin" ]; then
         _p "installing dependencies" "install/verify via brew: cmake libuv openssl hwloc"
     elif _detect_pkg_manager; then
@@ -1886,12 +1802,14 @@ _setup_plan() {
         _p "installing dependencies" "no supported package manager found — manual install"
     fi
     if [ "$XMRIG_REBUILD" = true ]; then
-        _p "compiling XMRig" "compile in $WORKER_ROOT/xmrig/build and record the binary SHA-256"
+        _p "compiling XMRig" "compile in $WORKER_ROOT/xmrig.new/build, record the binary SHA-256, then archive any prior install and swap the build in"
     else
         _p "compiling XMRig" "skipped (already built; SHA-256 record kept)"
     fi
     _p "generating XMRig config" "write $WORKER_ROOT/xmrig/build/config.json$([ -f "$WORKER_ROOT/tune-overrides.json" ] && echo ' + overlay tune-overrides.json')"
-    if [ "$OS_TYPE" != "Linux" ]; then
+    if [ "${SHARED_HOST:-false}" = true ]; then
+        _p "shared host" "CPU quota ${SHARED_CPU_QUOTA}% of one CPU, memory ${SHARED_MEMORY_MAX_MB} MiB; verify cgroup v2, preserve host tuning"
+    elif [ "$OS_TYPE" != "Linux" ]; then
         _p "tuning the kernel" "skipped (not supported on $OS_TYPE — no HugePages/MSR here)"
         _p "configuring limits" "skipped (Linux-only)"
         _p "installing the service" "none on macOS — run via '$0 start' (nohup) or the launchd login agent"
@@ -1905,18 +1823,22 @@ _setup_plan() {
             _msr="modprobe msr at runtime only (appliance: no modules-load drop-in)"
             _grubline="skipping GRUB updates (appliance: the kernel cmdline is image-owned)"
         fi
-        if [ -f "$SCRIPT_DIR/util/proposed-grub.sh" ]; then
+        if [ -f "$(_lib_dir)/util/proposed-grub.sh" ]; then
             _rx_setup_threads
-            _pages=$(RX_THREADS="$RX_SETUP_THREADS" RESERVE_EXTRA_MB="${HUGEPAGES_RESERVE_EXTRA_MB:-0}" THREADS_CAP="${THREADS_CAP:-}" "$SCRIPT_DIR/util/proposed-grub.sh" --runtime 2>/dev/null) || _pages="?"
+            _pages=$(RX_THREADS="$RX_SETUP_THREADS" RESERVE_EXTRA_MB="${HUGEPAGES_RESERVE_EXTRA_MB:-0}" THREADS_CAP="${THREADS_CAP:-}" "$(_lib_dir)/util/proposed-grub.sh" --runtime 2>/dev/null) || _pages="?"
             if [ "$RIGFORGE_APPLIANCE" != 1 ] && [ -f "$GRUB_DEFAULT" ]; then
                 _grub_proposed
-                if [ "$CURRENT" = "$MERGED" ]; then
+                if ! grub_cmdline_editable "$GRUB_DEFAULT" 2>/dev/null; then
+                    _grubline="GRUB line is not one plain double-quoted line: left untouched, set by hand: $MANAGED"
+                elif [ "$CURRENT" = "$MERGED" ]; then
                     _grubline="GRUB already configured (no reboot needed for it)"
                 else
                     _grubline="GRUB cmdline: '$CURRENT' -> '$MERGED'"
                     _reboot=" — a reboot WILL be required"
                 fi
             fi
+        elif [ "${RX_MODE:-}" = light ]; then
+            _pages="FAIL: RandomX light mode requires util/proposed-grub.sh"
         fi
         # Grow-only preview (#328): same availability check _ensure_hugepages runs, read-only.
         local _hpline="grow the pool so $_pages 2MB HugePages are available (grow-only runtime sysctl)"
@@ -1936,7 +1858,7 @@ _setup_plan() {
                 _p "configuring limits" "fstab already configured; memlock unlimited for $REAL_USER in $LIMITS_CONF"
             fi
         fi
-        _p "installing the service" "render systemd/xmrig.service.template -> $SYSTEMD_DIR/$SERVICE_NAME.service (User=${MINER_USER:-root}), daemon-reload, enable${ENABLE_RUNTIME:+ $ENABLE_RUNTIME} --now"
+        _p "installing the service" "render systemd/xmrig.service.template -> $SYSTEMD_DIR/$SERVICE_NAME.service (User=${MINER_USER:-root}), daemon-reload, enable${ENABLE_RUNTIME:+ $ENABLE_RUNTIME}; restart if binary/config changed, otherwise start (deferred if reboot required)"
     fi
     case "$AUTOTUNE_MODE" in
     disabled) _p "configuring autotune" "no periodic timer (autotune disabled) — an installed one would be removed" ;;
@@ -1961,12 +1883,14 @@ _setup_plan() {
     else
         _p "configuring the API firewall" "no api_allow_from — no firewall scoping (an installed table would be removed)"
     fi
-    if [ "$ADD_TO_PATH" = true ]; then
-        _p "linking the rigforge command" "symlink $BIN_DIR/rigforge -> $SCRIPT_DIR/rigforge.sh"
+    if _package_install; then
+        _p "linking the rigforge command" "package install ($(_package_channel)): the package owns the command — no symlink"
+    elif [ "$ADD_TO_PATH" = true ]; then
+        _p "linking the rigforge command" "symlink $BIN_DIR/rigforge -> $(_lib_dir)/rigforge.sh"
     else
         _p "linking the rigforge command" "add_to_path is off — no symlink"
     fi
-    _p "reconciling file ownership" "chown the worker tree back to $REAL_USER${MINER_USER:+ (config+log to $MINER_USER)}"
+    _p "reconciling file ownership" "$(_rg_keeps_root "$(dirname "$WORKER_ROOT")" && echo "keep the worker tree root-owned" || echo "chown the worker tree back to $REAL_USER")${MINER_USER:+ (config+log to $MINER_USER)}"
     _p "finishing up" "print the summary$([ "$OS_TYPE" = Linux ] && echo ' (and the reboot notice when HugePages changed)')"
     echo "Dry run — nothing was changed. Run 'sudo $0 setup' to apply."
 }
@@ -1979,23 +1903,27 @@ _persist_appliance_mode() {
     fi
 }
 main() {
-    local _arg
+    local _arg _api_rc=0 _control_rc=0 config_before="" config_after="" XMRIG_CONFIG_CHANGED=false no_guard=""
     for _arg in "$@"; do
         case "$_arg" in
         --dry-run)
             _setup_plan
             return 0
             ;;
-        *) error "Unknown option for setup: '$_arg' (use --dry-run). Run '$0 help'." ;;
+        --no-root-guard) no_guard=1 ;;
+        *) error "Unknown option for setup: '$_arg' (use --dry-run, --no-root-guard). Run '$0 help'." ;;
         esac
     done
     _persist_appliance_mode
     CURRENT_STEP="verifying prerequisites"
     check_prerequisites
+    _root_guard_check "$no_guard" || return 1
     CURRENT_STEP="ensuring config exists"
     ensure_config_exists
+    _seed_appliance_tor_default
     CURRENT_STEP="parsing config"
     parse_config
+    _shared_host_prepare
     CURRENT_STEP="checking the build"
     decide_rebuild
     CURRENT_STEP="preparing workspace"
@@ -2005,11 +1933,16 @@ main() {
     CURRENT_STEP="compiling XMRig"
     compile_xmrig
     CURRENT_STEP="generating XMRig config"
+    if [ -f config.json ]; then config_before=$(_sha256 config.json); fi
     generate_xmrig_config
+    if [ -f config.json ]; then config_after=$(_sha256 config.json); fi
+    if [ "$config_before" != "$config_after" ]; then XMRIG_CONFIG_CHANGED=true; fi
     CURRENT_STEP="tuning the kernel"
     tune_kernel
     CURRENT_STEP="configuring limits"
     configure_limits
+    CURRENT_STEP="configuring the API firewall"
+    install_api_firewall early >/dev/null
     CURRENT_STEP="installing the service"
     install_service
     CURRENT_STEP="configuring autotune"
@@ -2017,17 +1950,20 @@ main() {
     CURRENT_STEP="configuring the watchdog"
     install_watchdog
     CURRENT_STEP="configuring the sister API"
-    install_api
+    install_api || _api_rc=1
     CURRENT_STEP="configuring the control path"
-    install_control
+    install_control || _control_rc=1
     CURRENT_STEP="configuring the API firewall"
     install_api_firewall
     CURRENT_STEP="linking the rigforge command"
-    link_cli # opt-in (add_to_path): put `rigforge` on PATH so the operator can run it from anywhere
+    link_cli
     CURRENT_STEP="reconciling file ownership"
-    _reown_worker # hand the build/config/logs back to the operator so they can edit + re-run without sudo
+    _reown_worker
     CURRENT_STEP="finishing up"
     finish_deployment
+    [ "$_control_rc" -eq 0 ] || _control_failed setup
+    [ "$_api_rc" -eq 0 ] || _sister_api_failed setup || true
+    [ "$_api_rc:$_control_rc" = 0:0 ]
 }
 
 # --- Lifecycle: upgrade & uninstall ---
@@ -2067,11 +2003,6 @@ _post_upgrade_retune() {
 # never in effect" gap #413 is about, one layer further down. So an upgrade restarts, exactly as
 # `apply` does after regenerating the same file.
 #
-# Deliberately NOT gated on "did the generated config actually change": the config we emit carries
-# `autosave: true`, so XMRig rewrites build/config.json itself at runtime and the on-disk copy is never
-# byte-identical to a freshly generated one. A before/after hash would therefore report "changed" on
-# every rig on every upgrade — the same restart, dressed up as a measurement.
-#
 # A miner that was NOT running is never started here: the regenerated config and unit sit on disk and
 # the next deliberate `start`/`apply` picks them up. An upgrade must respect a hold, whether it came
 # from the operator or from the watchdog's thermal cutoff (#396's class). install_service's own start is
@@ -2091,88 +2022,52 @@ _upgrade_restart() { # <was-active: yes|no>
     sudo systemctl restart "$SERVICE_NAME.service"
 }
 
-# upgrade --check: compare the local VERSION against GitHub's latest release tag, on demand only.
-# This is the one place RigForge talks to GitHub's API, and it runs exactly when the operator types
-# it — never scheduled, never piggybacked on another verb (SECURITY.md's "no version ping" promise
-# stands because the check is explicit). Always returns 0: an update *hint* must never break a
-# script that calls it. Reads one file and one URL; no parse_config, no root, no other side effects.
-_upgrade_check() {
-    local local_v remote_v url body highest
-    local_v=$(tr -d '[:space:]' <"$SCRIPT_DIR/VERSION" 2>/dev/null || true) # guard inside the $() (#210)
-    if [ -z "$local_v" ]; then
-        warn "No VERSION file at $SCRIPT_DIR/VERSION — can't compare against the latest release."
-        return 0
-    fi
-    body=$(curl -fsS --max-time 5 "https://api.github.com/repos/p2pool-starter-stack/rigforge/releases/latest" 2>/dev/null || true)
-    if [ -z "$body" ]; then
-        warn "Couldn't reach GitHub to check for a newer release — try again later."
-        return 0
-    fi
-    remote_v=$(printf '%s' "$body" | jq -r '.tag_name // empty' 2>/dev/null || true)
-    url=$(printf '%s' "$body" | jq -r '.html_url // empty' 2>/dev/null || true)
-    remote_v="${remote_v#v}"
-    if [ -z "$remote_v" ]; then
-        warn "Couldn't reach GitHub to check for a newer release — try again later."
-        return 0
-    fi
-    if [ "$local_v" = "$remote_v" ]; then
-        log "RigForge $local_v is the latest release."
-        return 0
-    fi
-    highest=$(printf '%s\n%s\n' "$local_v" "$remote_v" | sort -V | tail -n1)
-    if [ "$highest" = "$remote_v" ]; then
-        log "A newer RigForge is available: $remote_v (you have $local_v)."
-        if [ -n "$url" ]; then
-            log "Release notes: $url"
-        fi
-        log "Update: cd $SCRIPT_DIR && git fetch --tags && git checkout v$remote_v && sudo $0 upgrade  (development checkouts on a branch: git pull && sudo $0 upgrade)"
-    else
-        log "RigForge $local_v is ahead of the latest release ($remote_v) — development build."
-    fi
-    return 0
-}
-
-# Upgrade redeploys this release: regenerate config, reinstall every unit, re-tune, re-own, and restart. The COMPILE is
-# what's conditional (only a changed XMRig pin needs one), not the upgrade. Skips the setup-only steps
-# (dependency install, kernel tuning) — those don't change on a RigForge release.
 upgrade() {
-    local arg
+    local arg _api_rc=0 _control_rc=0 no_guard=""
     for arg in "$@"; do
         case "$arg" in
         --check)
             _upgrade_check
             return 0
             ;;
-        *) error "Unknown option for upgrade: '$arg' (use --check). Run '$0 help'." ;;
+        --no-root-guard) no_guard=1 ;;
+        *) error "Unknown option for upgrade: '$arg' (use --check, --no-root-guard). Run '$0 help'." ;;
         esac
     done
     _persist_appliance_mode
     check_prerequisites
+    _root_guard_check "$no_guard" || return 1
     parse_config
+    _shared_host_prepare
     decide_rebuild
-    # #413: reinstall the whole release even when the XMRig pin (and therefore build) is unchanged.
     local was_active=no
     if [ "$OS_TYPE" = Linux ] && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
         was_active=yes
     fi
-    SERVICE_NO_START=true # _upgrade_restart below owns the restart decision, not install_service
+    SERVICE_NO_START=true
     prepare_workspace
     compile_xmrig
     generate_xmrig_config
+    install_api_firewall early >/dev/null
     install_service
     install_autotune
     install_watchdog
-    install_api
-    install_control
+    install_api || _api_rc=1
+    install_control || _control_rc=1
     install_api_firewall
     if [ "$XMRIG_REBUILD" = true ]; then
         log "Upgraded to XMRig $XMRIG_VERSION."
     else
         log "XMRig $XMRIG_VERSION (commit ${XMRIG_COMMIT:0:12}) was already built — regenerated the config and reinstalled the units."
     fi
-    _upgrade_restart "$was_active"
+    _reown_worker
+    { _pkg_restart_gate "$_api_rc" "$_control_rc" && _upgrade_restart "$was_active"; } || return 1
+    [ "$OS_TYPE" != Linux ] || [ "${SHARED_HOST:-false}" = true ] || _shared_host_remove
     _post_upgrade_retune
     _reown_worker
+    [ "$_control_rc" -eq 0 ] || _control_failed upgrade
+    [ "$_api_rc" -eq 0 ] || _sister_api_failed upgrade || true
+    [ "$_api_rc:$_control_rc" = 0:0 ] && _pkg_upgrade_clear
 }
 
 # Map a HOME_DIR value to its worker root, validating it first. HOME_DIR becomes a filesystem path we
@@ -2183,7 +2078,7 @@ upgrade() {
 _worker_root_for_home() { # <raw HOME_DIR> -> echoes "<root>", or returns 1 if invalid
     local raw="$1" trimmed
     if [ "$raw" = "DYNAMIC_HOME" ] || [ -z "$raw" ] || [ "$raw" = "null" ]; then
-        echo "$SCRIPT_DIR/data/worker"
+        echo "$(_state_dir)/data/worker"
     elif [[ "$raw" =~ ^/[A-Za-z0-9._/-]+$ ]] && [[ "$raw" != *..* ]]; then
         # Syntactically valid is not enough: HOME_DIR feeds mkdir/cd/`sudo rm -rf`, so the
         # filesystem's own top levels ("/", "/etc", bare "/home", ...) must fail closed too. (#135)
@@ -2241,10 +2136,11 @@ uninstall() {
     fi
 
     # Work out the worker root the same way parse_config would, without requiring a valid config.
-    local worker_root
+    local worker_root _d
     worker_root=$(_worker_root_from_config)
+    local preserve_host=no
+    _shared_host_preserves_tuning "$worker_root" && preserve_host=yes
 
-    # 1. systemd service (+ the optional autotune timer, #46)
     local _mu
     _mu=$(jq -r '.miner_user // empty' "$CONFIG_JSON" 2>/dev/null || true)
     if [ -n "$_mu" ] && id -u "$_mu" >/dev/null 2>&1; then
@@ -2257,12 +2153,16 @@ uninstall() {
         sudo rm -f "$SYSTEMD_DIR/rigforge-api.socket" "$SYSTEMD_DIR/rigforge-api@.service" \
             "$SYSTEMD_DIR/rigforge-api.service" "$SYSTEMD_DIR/rigforge-api-refresh.service" "$SYSTEMD_DIR/rigforge-api-refresh.timer"
     fi
-    if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ]; then
-        # #308: tear down the remote-upgrade units too, or uninstall leaves a live code-update surface.
-        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path 2>/dev/null || true
+    if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-restart.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-update.path" ]; then
+        sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path 2>/dev/null || true
         sudo rm -f "$SYSTEMD_DIR/rigforge-control.service" "$SYSTEMD_DIR/rigforge-control-apply.service" "$SYSTEMD_DIR/rigforge-control-apply.path" \
-            "$SYSTEMD_DIR/rigforge-control-upgrade.service" "$SYSTEMD_DIR/rigforge-control-upgrade.path"
+            "$SYSTEMD_DIR/rigforge-control-upgrade.service" "$SYSTEMD_DIR/rigforge-control-upgrade.path" \
+            "$SYSTEMD_DIR"/rigforge-control-{restart,update}.{service,path}
     fi
+    for _d in "${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" "${RIGFORGE_CONTROL_UPGRADE_STATE:-/var/lib/rigforge-control-upgrade}"; do
+        _d=${_d%/}
+        case "$_d" in /*[!/]) sudo rm -rf -- "$_d" ;; esac
+    done
     command -v nft >/dev/null 2>&1 && sudo nft destroy table inet rigforge 2>/dev/null || true
     if [ -f "$SYSTEMD_DIR/rigforge-autotune.timer" ]; then
         sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-autotune.timer 2>/dev/null || true
@@ -2280,47 +2180,49 @@ uninstall() {
         log "Removed the $SERVICE_NAME service."
     fi
 
-    # 2. logrotate policy
-    sudo rm -f "$LOGROTATE_DIR/xmrig"
+    sudo rm -f "$LOGROTATE_DIR/xmrig" "$ROOT_GUARD_STAMP" "$SYSTEMD_DIR/rigforge-api-firewall.nft"
 
-    # 3. fstab HugePage mounts
-    remove_line "$FSTAB" "hugetlbfs /dev/hugepages hugetlbfs defaults 0 0"
-    remove_line "$FSTAB" "hugetlbfs_1g $HUGEPAGES_1G_DIR hugetlbfs pagesize=1G 0 0"
+    _shared_host_remove
+    if [ "$preserve_host" = no ]; then
+        remove_line "$FSTAB" "hugetlbfs /dev/hugepages hugetlbfs defaults 0 0"
+        remove_line "$FSTAB" "hugetlbfs_1g $HUGEPAGES_1G_DIR hugetlbfs pagesize=1G 0 0"
 
-    # 4. memlock limits (current per-user form + the legacy wildcard form, for older installs)
-    remove_line "$LIMITS_CONF" "$REAL_USER soft memlock unlimited"
-    remove_line "$LIMITS_CONF" "$REAL_USER hard memlock unlimited"
-    remove_line "$LIMITS_CONF" "* soft memlock unlimited"
-    remove_line "$LIMITS_CONF" "* hard memlock unlimited"
+        remove_line "$LIMITS_CONF" "$REAL_USER soft memlock unlimited"
+        remove_line "$LIMITS_CONF" "$REAL_USER hard memlock unlimited"
 
-    # 5. msr module autoload
-    sudo rm -f "$MODULES_LOAD_DIR/msr.conf"
-    remove_line "$MODULES_FILE" "msr"
+        sudo rm -f "$MODULES_LOAD_DIR/msr.conf"
+        remove_line "$MODULES_FILE" "msr"
 
-    # 6. 1G HugePage mount
-    if command -v mountpoint >/dev/null 2>&1 && mountpoint -q "$HUGEPAGES_1G_DIR" 2>/dev/null; then
-        sudo umount "$HUGEPAGES_1G_DIR" 2>/dev/null || true
-    fi
-    sudo rmdir "$HUGEPAGES_1G_DIR" 2>/dev/null || true
+        if command -v mountpoint >/dev/null 2>&1 && mountpoint -q "$HUGEPAGES_1G_DIR" 2>/dev/null; then
+            sudo umount "$HUGEPAGES_1G_DIR" 2>/dev/null || true
+        fi
+        sudo rmdir "$HUGEPAGES_1G_DIR" 2>/dev/null || true
 
-    # 7. GRUB cmdline — strip only the params we added
-    if [ -f "$GRUB_DEFAULT" ]; then
-        local cur stripped
-        cur=$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"$/\1/p' "$GRUB_DEFAULT" | head -n1)
-        stripped=$(grub_strip_managed "$cur")
-        if [ "$cur" != "$stripped" ]; then
-            sudo cp "$GRUB_DEFAULT" "$GRUB_DEFAULT.bak"
-            sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$(_sed_escape_replacement "$stripped")\"|" "$GRUB_DEFAULT"
+        local _regen=false
+        grub_dropin_remove && _regen=true
+        if [ -f "$GRUB_DEFAULT" ] && grub_cmdline_editable "$GRUB_DEFAULT"; then
+            local cur stripped
+            cur=$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"$/\1/p' "$GRUB_DEFAULT" | head -n1)
+            stripped=$(grub_strip_managed "$cur")
+            if [ "$cur" != "$stripped" ]; then
+                [ -e "$GRUB_DEFAULT.bak" ] || sudo cp "$GRUB_DEFAULT" "$GRUB_DEFAULT.bak"
+                sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"$(_sed_escape_replacement "$stripped")\"|" "$GRUB_DEFAULT"
+                _regen=true
+                log "Reverted RigForge's GRUB kernel parameters."
+            fi
+        fi
+        if [ "$_regen" = true ]; then
             if command -v update-grub >/dev/null; then
                 sudo update-grub
                 REBOOT_REQUIRED=true
             else
                 warn "'update-grub' not found — revert your bootloader config manually."
             fi
-            log "Reverted RigForge's GRUB kernel parameters."
         fi
-    fi
 
+    else
+        log "Shared-host history: preserving existing HugePages, mounts, MSR and boot settings."
+    fi
     # 8. worker build + logs (leave config.json in the repo root)
     if [ -n "$worker_root" ] && [ -d "$worker_root" ]; then
         sudo rm -rf "$worker_root"
@@ -2329,7 +2231,7 @@ uninstall() {
     rmdir "$APPLIANCE_MARKER" 2>/dev/null || true
 
     # 9. the `rigforge` CLI symlink — only if it's still ours (never touch a file we didn't create)
-    if [ -L "$BIN_DIR/rigforge" ] && [ "$(readlink "$BIN_DIR/rigforge" 2>/dev/null)" = "$SCRIPT_DIR/rigforge.sh" ]; then
+    if [ -L "$BIN_DIR/rigforge" ] && [ "$(readlink "$BIN_DIR/rigforge" 2>/dev/null)" = "$(_lib_dir)/rigforge.sh" ]; then
         sudo rm -f "$BIN_DIR/rigforge"
         log "Removed the 'rigforge' command ($BIN_DIR/rigforge)."
     fi
@@ -2392,18 +2294,13 @@ _restore_overrides() { # <previous_overrides_json>
     _apply_runtime >/dev/null 2>&1 || true
 }
 
-# Restart the miner that a --bench run stopped, and clean the temp dir. Installed as an EXIT trap by
-# tune() so the service comes back even if the run errors or is interrupted.
 _tune_bench_cleanup() {
-    # #347: an aborted LIVE sweep would otherwise persist the mid-sweep candidate — _measure_live applies
-    # each one straight into tune-overrides.json and restarts the miner on it. Restore the pre-sweep
-    # overrides FIRST: the restore itself restarts the service, and any restart must re-read the restored
-    # file, never the candidate. tune() clears the flag once the winner deliberately lands in the file.
     if [ "${_TUNE_LIVE_DIRTY:-0}" = 1 ]; then
         _TUNE_LIVE_DIRTY=0
         log "Live sweep interrupted — restoring the pre-tune overrides and restarting the miner on them."
         _restore_overrides "$_TUNE_PRE_OVERRIDES"
     fi
+    [ -n "$TUNE_OVERRIDES" ] && sudo rm -f "${TUNE_OVERRIDES%.json}-pre.json" 2>/dev/null || true
     [ -n "${TUNE_TMP:-}" ] && rm -rf "$TUNE_TMP" 2>/dev/null
     if [ "${_TUNE_SVC_STOPPED:-0}" = 1 ]; then
         _TUNE_SVC_STOPPED=0
@@ -2420,58 +2317,37 @@ _median() {
         END{ if(NR==0) exit; print (NR%2) ? a[(NR+1)/2] : (a[NR/2]+a[NR/2+1])/2 }'
 }
 
-# Tiny file-backed memo (bash 3.2 has no associative arrays). Keyed by the candidate tuple so the
-# hill-climb — which revisits the current point as it sweeps each knob — never re-benchmarks a combo.
-_memo_get() { awk -F'\t' -v k="$1" '$1==k{print $2; exit}' "$MEMO_FILE" 2>/dev/null; }
-_memo_put() { printf '%s\t%s\n' "$1" "$2" >>"$MEMO_FILE"; }
-# Parallel store for each candidate's sample stddev (kept out of the median memo so its value stays a
-# bare number for every existing caller), and the state's memo key (#63).
-_memo_sd_get() { awk -F'\t' -v k="$1" '$1==k{print $2; exit}' "$MEMO_SD_FILE" 2>/dev/null; }
-_memo_sd_put() { printf '%s\t%s\n' "$1" "$2" >>"$MEMO_SD_FILE"; }
-_memo_hpw_get() { awk -F'\t' -v k="$1" '$1==k{print $2; exit}' "$MEMO_HPW_FILE" 2>/dev/null; } # #79
-_memo_hpw_put() { printf '%s\t%s\n' "$1" "$2" >>"$MEMO_HPW_FILE"; }
-# #79: efficiency mode needs a power source. True if TUNE_POWER_CMD is set or RAPL is readable.
+_memo_get() { awk -F'\t' -v k="$2" '$1==k{print $2; exit}' "$1" 2>/dev/null; }
+_memo_put() { printf '%s\t%s\n' "$2" "$3" >>"$1"; }
 _power_supported() {
     [ -n "${TUNE_POWER_CMD:-}" ] && return 0
     [ -n "$(_rapl_sum energy_uj)" ] && return 0
     return 1
 }
-_memo_thr_get() { awk -F'\t' -v k="$1" '$1==k{print $2; exit}' "$MEMO_THROTTLE_FILE" 2>/dev/null; } # #62
-_memo_thr_put() { printf '%s\t%s\n' "$1" "$2" >>"$MEMO_THROTTLE_FILE"; }
 _state_key() { printf '%s|%s|%s|%s|%s|%s|%s|%s' "$S_p" "$S_y" "$S_t" "$S_g" "$S_pr" "$S_hj" "$S_cq" "$S_wr"; }
-# Population stddev of the args (0 with fewer than 2).
 _stddev() {
     printf '%s\n' "$@" | awk '{ s += $1; ss += $1 * $1; n++ } END { if (n < 2) { print 0; exit } m = s / n; v = ss / n - m * m; if (v < 0) v = 0; printf "%.4f", sqrt(v) }'
 }
-# Variance-aware acceptance (#63): the candidate wins only if its median beats the best by BOTH the
-# TUNE_MIN_DELTA floor AND more than the combined sample-noise band (TUNE_SIGMA × √(sd_cand²+sd_best²)),
-# so jitter on noisy hardware can't trigger a phantom adoption. sd is looked up by each combo's memo key.
-_accept_better() { # <cand_median> <cand_key> <best_median> <best_key>
-    # #62: a throttled candidate's reading is unreliable — never adopt it.
-    if [ "$(_memo_thr_get "$2")" = 1 ]; then return 1; fi
-    # #79: the efficiency target ranks by hashrate-per-watt instead of raw H/s. The variance band (#63)
-    # carries over proportionally — each candidate's relative H/s spread applied to its hs_per_watt. Any
-    # pair missing a power reading falls back to the raw-H/s comparison so the search still progresses.
+_accept_better() {
+    if [ "$(_memo_get "$MEMO_THROTTLE_FILE" "$2")" = 1 ]; then return 1; fi
     if [ "${TUNE_TARGET:-perf}" = efficiency ]; then
         local chpw bhpw
-        chpw=$(_memo_hpw_get "$2")
-        bhpw=$(_memo_hpw_get "$4")
+        chpw=$(_memo_get "$MEMO_HPW_FILE" "$2")
+        bhpw=$(_memo_get "$MEMO_HPW_FILE" "$4")
         if [ -n "$chpw" ] && [ -n "$bhpw" ]; then
-            awk -v c="$chpw" -v b="$bhpw" -v cm="$1" -v best="$3" -v csd="$(_memo_sd_get "$2")" -v bsd="$(_memo_sd_get "$4")" \
+            awk -v c="$chpw" -v b="$bhpw" -v cm="$1" -v best="$3" -v csd="$(_memo_get "$MEMO_SD_FILE" "$2")" -v bsd="$(_memo_get "$MEMO_SD_FILE" "$4")" \
                 -v delta="${TUNE_MIN_DELTA:-0.01}" -v sig="${TUNE_SIGMA:-1}" \
                 'BEGIN { crel = (cm > 0 ? csd / cm : 0); brel = (best > 0 ? bsd / best : 0); band = sig * sqrt((c * crel) ^ 2 + (b * brel) ^ 2); exit !(c > b * (1 + delta) && (c - b) > band) }'
             return
         fi
     fi
-    awk -v cm="$1" -v best="$3" -v csd="$(_memo_sd_get "$2")" -v bsd="$(_memo_sd_get "$4")" \
+    awk -v cm="$1" -v best="$3" -v csd="$(_memo_get "$MEMO_SD_FILE" "$2")" -v bsd="$(_memo_get "$MEMO_SD_FILE" "$4")" \
         -v delta="${TUNE_MIN_DELTA:-0.01}" -v sig="${TUNE_SIGMA:-1}" \
         'BEGIN { band = sig * sqrt(csd * csd + bsd * bsd); exit !(cm > best * (1 + delta) && (cm - best) > band) }'
 }
 
 # --- Auto-tuning: power & thermal sensing (#81) ---
 
-# Best-effort temperature (°C) for the hashrate-per-watt view (#54). Defaults to the standard Linux
-# thermal zone; TUNE_TEMP_CMD overrides. Read right after the loaded window (the cores are still hot).
 _read_temp() {
     if [ -n "${TUNE_TEMP_CMD:-}" ]; then
         eval "$TUNE_TEMP_CMD"
@@ -2551,118 +2427,42 @@ _now_s() { date +%s.%N 2>/dev/null; }
 
 # --- Auto-tuning: config build & H/s measurement ---
 
-# A candidate's knob values as an overrides snippet (the same shape tune writes for the winner).
 _tune_knobs_json() { # <prefetch> <yield> <threads> <onegb> <priority> <hpjit> <cacheqos> <wrmsr>
-    jq -cn --argjson p "$1" --argjson y "$2" --arg t "$3" --argjson g "$4" --argjson pr "$5" \
+    local rx='{}'
+    [ "$3" != "-1" ] && { [[ "$3" =~ ^[0-9]+$ ]] && rx="{\"rx\": $(_rx_object "$3")}" || rx="{\"rx\": $3}"; }
+    jq -cn --argjson p "$1" --argjson y "$2" --argjson rx "$rx" --argjson g "$4" --argjson pr "$5" \
         --argjson hj "$6" --argjson cq "$7" --argjson wr "$8" '
         { randomx: { scratchpad_prefetch_mode: $p, "1gb-pages": $g, cache_qos: $cq, wrmsr: $wr },
-          cpu: { yield: $y, priority: $pr, "huge-pages-jit": $hj,
-                 rx: (if $t == "-1" then -1 else ($t|tonumber) end) } }'
+          cpu: ({ yield: $y, priority: $pr, "huge-pages-jit": $hj } + $rx) }' | _xmrig_unpinned
 }
 
-# Materialize a full candidate config by merging the knob snippet over the base config.
 _tune_config() { # <out> <prefetch> <yield> <threads> <onegb> <priority>
     local out="$1"
     shift
-    _tune_knobs_json "$@" | jq -s '.[0] * .[1]' "$TUNE_BASE" - >"$out"
+    _tune_knobs_json "$@" | jq -s '.[0] * .[1]' "$TUNE_BASE" - >"$out" || return 1
+    _merge_xmrig_overlay "$out" || return 1
+    _apply_randomx_config "$out" || return 1
+    chmod 600 "$out"
+    _rx_clamp_candidate "$out" "$TUNE_BASE" "$3"
 }
 
-# Run `xmrig --bench=<size>` headlessly and echo its full output. XMRig's `--bench` prints the result and
-# then waits for Ctrl+C instead of exiting (#75). It block-buffers stdout to a non-TTY, but flushes its
-# `--log-file` per line — so we point that at a temp file and poll it for the 'benchmark finished' line
-# (which carries the hashrate), then stop xmrig. We also keep stdout (a fake xmrig in the tests writes
-# there and exits — process-gone ends the loop too). `http`/`pools`/`log-file`/`background` are stripped
-# from the config so xmrig doesn't serve the API, mine, or daemonize. `BENCH_TIMEOUT` bounds a stuck run.
-_xmrig_bench() { # <bin> <bench-size> <config|"">
-    local bin="$1" size="$2" cfg="${3:-}" bcfg="" tmpcfg="" out logf xpid deadline freqs="" f
-    local wsamples="" pe0="" pt0="" pmax="" w # #81: power-window state
-    out="$(mktemp 2>/dev/null || echo "/tmp/rf-bo-$$")"
-    logf="$(mktemp 2>/dev/null || echo "/tmp/rf-bl-$$")"
-    if [ -n "$cfg" ] && [ -f "$cfg" ] && command -v jq >/dev/null 2>&1; then
-        tmpcfg="$(mktemp 2>/dev/null || true)"
-        if [ -n "$tmpcfg" ] && jq 'del(.http, .pools, ."log-file", .background)' "$cfg" >"$tmpcfg" 2>/dev/null; then bcfg="$tmpcfg"; fi
-    fi
-    # shellcheck disable=SC2086 # the :+ expansion is an intentional optional word
-    "$bin" --bench="$size" ${bcfg:+--config="$bcfg"} --log-file="$logf" >"$out" 2>&1 &
-    xpid=$!
-    # #62: when asked, sample the effective CPU clock THROUGHOUT the (sustained) window and keep the min,
-    # so the caller can tell a throttled run from a genuinely slow config. One sample up front covers a
-    # very short (test) run; the poll loop adds samples across a real ~minutes-long benchmark.
-    if [ -n "${BENCH_FREQ_FILE:-}" ]; then
-        f=$(_cpu_eff_khz)
-        [ -n "$f" ] && freqs="$f"
-    fi
-    # #81: bracket the same loaded window for power. With TUNE_POWER_CMD we poll instantaneous watts in the
-    # loop; otherwise we read the RAPL package energy counter now and at the end and divide by the elapsed
-    # time. Averaged into BENCH_WATTS_FILE, so hs_per_watt reflects LOAD power, not the old idle reading.
-    if [ -n "${BENCH_WATTS_FILE:-}" ]; then
-        if [ -n "${TUNE_POWER_CMD:-}" ]; then
-            w=$(_read_watts_now)
-            case "$w" in '') ;; *) wsamples="$w" ;; esac
-        else
-            # `|| true` (same idiom as _autotune_sample's RAPL guard, #81/#290): no powercap sysfs is an
-            # expected "no RAPL" outcome, not a failure — an unguarded _rapl_sum here fires the ERR trap.
-            pe0=$(_rapl_sum energy_uj || true)
-            pt0=$(_now_s)
-            pmax=$(_rapl_sum max_energy_range_uj || true)
-        fi
-    fi
-    deadline=$(($(date +%s) + ${BENCH_TIMEOUT:-1800}))
-    while kill -0 "$xpid" 2>/dev/null; do
-        grep -qs 'benchmark finished' "$logf" "$out" && break
-        [ "$(date +%s)" -ge "$deadline" ] && break
-        if [ -n "${BENCH_FREQ_FILE:-}" ]; then
-            f=$(_cpu_eff_khz)
-            [ -n "$f" ] && freqs="$freqs $f"
-        fi
-        if [ -n "${BENCH_WATTS_FILE:-}" ] && [ -n "${TUNE_POWER_CMD:-}" ]; then
-            w=$(_read_watts_now)
-            case "$w" in '') ;; *) wsamples="$wsamples $w" ;; esac
-        fi
-        sleep 0.2
-    done
-    # #81: read the end-of-window energy BEFORE killing xmrig (still loaded), then average over the window.
-    if [ -n "${BENCH_WATTS_FILE:-}" ]; then
-        local pe1="" pt1="" secs="" wout=""
-        if [ -n "${TUNE_POWER_CMD:-}" ]; then
-            # shellcheck disable=SC2086 # intentional word-split of the sample list
-            wout=$(_mean $wsamples)
-        elif [ -n "$pe0" ]; then
-            pe1=$(_rapl_sum energy_uj || true) # guard (#290): a mid-window sysfs read can still miss
-            pt1=$(_now_s)
-            secs=$(awk -v a="$pt0" -v b="$pt1" 'BEGIN { if (a == "" || b == "") exit; printf "%.3f", b - a }')
-            wout=$(_watts_from_energy "$pe0" "$pe1" "${pmax:-0}" "$secs")
-        fi
-        printf '%s' "$wout" >"$BENCH_WATTS_FILE"
-    fi
-    # `|| true`: xmrig --bench exits ON ITS OWN when the benchmark finishes, so by here it's often already
-    # gone — an unguarded kill then returns non-zero and, under set -Eeuo, fires the ERR trap INSIDE this
-    # measurement subshell, aborting it before it echoes the result (→ spurious "aborted" spam + a 0 H/s
-    # reading). Guarding it keeps the bench result intact whether or not xmrig is still alive.
-    kill "$xpid" 2>/dev/null || true
-    wait "$xpid" 2>/dev/null || true
-    # The MEDIAN clock over the window — robust to the brief low-clock dataset-init phase, which the raw
-    # min would mistake for thermal throttling (#62).
-    # shellcheck disable=SC2086 # $freqs is an intentional word-split list of samples
-    if [ -n "${BENCH_FREQ_FILE:-}" ]; then _median $freqs | awk 'NF{printf "%d", $0+0}' >"$BENCH_FREQ_FILE"; fi
-    cat "$logf" "$out" 2>/dev/null
-    rm -f "$out" "$logf" "$tmpcfg" 2>/dev/null || true
-}
+# shellcheck source=util/benchmark.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/benchmark.sh"
+# shellcheck source=util/stress.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/stress.sh"
 
 # One offline benchmark of a config file → peak H/s (empty on failure).
 _bench_once() {
     local out
-    out=$(_xmrig_bench "$TUNE_BIN" "${TUNE_BENCH:-10M}" "$1")
-    # `|| true` (same idiom as the watchdog's `_read_api_hashrate || true` guard): a candidate with no H/s
-    # line is expected (a zero-hashrate iteration, not a crash) — under pipefail this grep's failure would
-    # otherwise ride out as _bench_once's own exit status and fire the ERR trap ("aborted while ...") at
-    # every call site (#277).
-    printf '%s' "$out" | _parse_hashrate || true
+    out=$(_xmrig_bench "$TUNE_BIN" "${TUNE_BENCH:-10M}" "$1") || true
+    if _bench_result "$out"; then
+        printf '%s' "$BENCH_HR"
+    else
+        warn "Benchmark correctness failure ($BENCH_VERDICT): rejecting this tune candidate."
+        return 1
+    fi
 }
 
-# Live measurement (#54): apply a candidate to the RUNNING miner, discard a warmup window, then take a
-# few API samples over steady state and return their median. Heavier than --bench (it restarts the
-# service per candidate) but reflects real-world conditions. Linux-only; reuses _read_api_hashrate.
 _measure_live() { # <prefetch> <yield> <threads> <onegb> <priority> <hpjit> <cacheqos> <wrmsr>
     local tmp
     tmp=$(mktemp)
@@ -2671,8 +2471,6 @@ _measure_live() { # <prefetch> <yield> <threads> <onegb> <priority> <hpjit> <cac
     _apply_runtime >/dev/null 2>&1 || true
     sleep "${TUNE_LIVE_WARMUP:-60}"
     local i s samples=() n="${TUNE_LIVE_SAMPLES:-3}"
-    # #81: bracket the steady-state window for power — RAPL energy delta over the window, or the mean of
-    # instantaneous TUNE_POWER_CMD samples taken alongside the hashrate samples. Written to BENCH_WATTS_FILE.
     local wsamples="" pe0="" pt0="" pmax="" w
     if [ -n "${BENCH_WATTS_FILE:-}" ] && [ -z "${TUNE_POWER_CMD:-}" ]; then
         # `|| true` (#290/#301, same idiom as _autotune_sample's #81 guard): no powercap sysfs is an
@@ -2704,14 +2502,12 @@ _measure_live() { # <prefetch> <yield> <threads> <onegb> <priority> <hpjit> <cac
         fi
         printf '%s' "$wout" >"$BENCH_WATTS_FILE"
     fi
-    _median "${samples[@]}"
+    printf '%s\n' "${samples[*]}"
 }
 
-# Measure one candidate (memoized): median over TUNE_ITERS bench runs, or one live window. On a cache
-# miss it also records the candidate — samples, median, and any temp/watts — to the results log.
-_measure() { # <prefetch> <yield> <threads> <onegb> <priority> <hpjit> <cacheqos> <wrmsr> -> median H/s
+_measure() {
     local p="$1" y="$2" t="$3" g="$4" pr="$5" hj="$6" cq="$7" wr="$8" key="$1|$2|$3|$4|$5|$6|$7|$8" cached
-    cached=$(_memo_get "$key")
+    cached=$(_memo_get "$MEMO_FILE" "$key")
     if [ -n "$cached" ]; then
         printf '%s' "$cached"
         return 0
@@ -2720,23 +2516,23 @@ _measure() { # <prefetch> <yield> <threads> <onegb> <priority> <hpjit> <cacheqos
     local med samples=() s i cfg minfk="" bf watts="" wsamps=() wv
     if [ "$TUNE_MODE" = live ]; then
         : >"$TUNE_TMP/watts" # #81: _measure_live writes the under-load average watts here
-        med=$(BENCH_WATTS_FILE="$TUNE_TMP/watts" _measure_live "$p" "$y" "$t" "$g" "$pr" "$hj" "$cq" "$wr")
-        [ -n "$med" ] || med=0
-        samples=("$med")
+        read -ra samples <<<"$(BENCH_WATTS_FILE="$TUNE_TMP/watts" _measure_live "$p" "$y" "$t" "$g" "$pr" "$hj" "$cq" "$wr")"
+        [ "${#samples[@]}" -gt 0 ] || samples=(0)
+        med=$(_median "${samples[@]}")
         watts=$(cat "$TUNE_TMP/watts" 2>/dev/null)
     else
         cfg="$TUNE_TMP/cand.json"
-        _tune_config "$cfg" "$p" "$y" "$t" "$g" "$pr" "$hj" "$cq" "$wr"
+        _tune_config "$cfg" "$p" "$y" "$t" "$g" "$pr" "$hj" "$cq" "$wr" || { warn "  tune: rendering the candidate config failed — skipping it." >&2 && printf 0 && return 0; }
         for i in $(seq 1 "${TUNE_ITERS:-5}"); do
             : >"$TUNE_TMP/freq"  # #62: _xmrig_bench writes the effective clock seen during this run
             : >"$TUNE_TMP/watts" # #81: ... and the average watts under load
-            s=$(BENCH_FREQ_FILE="$TUNE_TMP/freq" BENCH_WATTS_FILE="$TUNE_TMP/watts" _bench_once "$cfg")
+            if ! s=$(BENCH_FREQ_FILE="$TUNE_TMP/freq" BENCH_WATTS_FILE="$TUNE_TMP/watts" _bench_once "$cfg"); then
+                samples=(0)
+                break
+            fi
             [ -n "$s" ] || s=0
             samples+=("$s")
             bf=$(cat "$TUNE_TMP/freq" 2>/dev/null)
-            # The freq writer above already floors to whole kHz (awk's OFMT prints large medians in
-            # scientific notation, e.g. 4.6275e+06, which this floor would otherwise mangle into "4").
-            # This is now just a belt-and-suspenders trim of a stray fractional part.
             bf=${bf%.*}
             case "$bf" in '' | *[!0-9]*) ;; *) if [ -z "$minfk" ] || [ "$bf" -lt "$minfk" ]; then minfk="$bf"; fi ;; esac
             wv=$(cat "$TUNE_TMP/watts" 2>/dev/null)
@@ -2756,20 +2552,16 @@ _measure() { # <prefetch> <yield> <threads> <onegb> <priority> <hpjit> <cacheqos
     fi
     if [ "$throttled" = 1 ]; then warn "  tune: candidate throttled to ${minfmhz} MHz (< ${TUNE_MIN_FREQ_MHZ} MHz min) — reading unreliable, skipping it." >&2; fi
 
-    # #65: did this candidate's thread count exceed the HugePages reservation? Recorded per-candidate and
-    # summarized at the end of tune. Only meaningful for a concrete count ("-1" lets XMRig auto-size to fit).
     local hpcapped=false
     if [ -n "${HP_CAP_THREADS:-}" ] && [ "$t" != "-1" ] && [ "$t" -gt "$HP_CAP_THREADS" ] 2>/dev/null; then hpcapped=true; fi
 
     local sd temp
     sd=$(_stddev "${samples[@]}") # sample spread, for the variance-aware acceptance gate (#63)
-    # #81: watts is the median UNDER-LOAD reading collected during the window above (no longer a post-bench
-    # idle sample), so hs_per_watt below ranks candidates by real load efficiency.
     temp=$(_read_temp)
-    jq -cn --argjson p "$p" --argjson y "$y" --arg t "$t" --argjson g "$g" --argjson pr "$pr" \
+    jq -cn --argjson p "$p" --argjson y "$y" --argjson t "$t" --argjson g "$g" --argjson pr "$pr" \
         --argjson hj "$hj" --argjson cq "$cq" --argjson wr "$wr" --argjson med "$med" --arg samples "${samples[*]}" \
         --arg sd "${sd:-0}" --arg mf "${minfmhz:-}" --argjson thr "$throttled" --arg hpc "$hpcapped" --arg watts "${watts:-}" --arg temp "${temp:-}" '
-        { prefetch_mode: $p, yield: $y, threads: ($t|tonumber), "1gb-pages": $g, priority: $pr,
+        { prefetch_mode: $p, yield: $y, threads: $t, "1gb-pages": $g, priority: $pr,
           "huge-pages-jit": $hj, cache_qos: $cq, wrmsr: $wr,
           hashrate: $med, samples: ($samples|split(" ")|map(tonumber)), stddev: ($sd|tonumber),
           min_freq_mhz: (if $mf=="" then null else ($mf|tonumber) end), throttled: ($thr==1),
@@ -2778,19 +2570,22 @@ _measure() { # <prefetch> <yield> <threads> <onegb> <priority> <hpjit> <cacheqos
           temp_c: (if $temp=="" then null else ($temp|tonumber) end),
           hs_per_watt: (if $watts=="" or ($watts|tonumber)==0 then null else ($med/($watts|tonumber)) end) }' \
         >>"$RESULTS_FILE"
-    # #79: store hashrate-per-watt for the efficiency-target gate (empty when there's no power reading).
     local hpw
     hpw=$(awk -v m="$med" -v w="${watts:-0}" 'BEGIN{if(w+0>0)printf "%.4f",m/w}')
-    _memo_put "$key" "$med"
-    _memo_sd_put "$key" "${sd:-0}"
-    _memo_thr_put "$key" "$throttled"
-    _memo_hpw_put "$key" "$hpw"
+    _memo_put "$MEMO_FILE" "$key" "$med"
+    _memo_put "$MEMO_SD_FILE" "$key" "${sd:-0}"
+    _memo_put "$MEMO_THROTTLE_FILE" "$key" "$throttled"
+    _memo_put "$MEMO_HPW_FILE" "$key" "$hpw"
     printf '%s' "$med"
 }
 
 # Knob registry: the candidate values for each knob, and get/set of the current state (S_*). Encapsulates
 # the bash-3.2-friendly indirection so the hill-climb loop stays generic over knob names.
 _knob_values() {
+    if _xmrig_knob_pinned "$1"; then
+        _xmrig_knob_value "$1"
+        return
+    fi
     case "$1" in
     prefetch) echo "$TUNE_PREFETCH_MODES" ;;
     yield) echo "$TUNE_YIELDS" ;;
@@ -2827,8 +2622,8 @@ _hugepages_2m_avail() { # echoes the reserved 2MB page count, or nothing (never 
     awk '/^HugePages_Total:/ {print $2; exit}' "$MEMINFO" 2>/dev/null
 }
 _hugepages_2m_need() { # <threads> -> 2MB pages needed (via proposed-grub.sh), empty if unavailable
-    [ -f "$SCRIPT_DIR/util/proposed-grub.sh" ] || return 0
-    RX_THREADS="$1" "$SCRIPT_DIR/util/proposed-grub.sh" --runtime 2>/dev/null
+    [ -f "$(_lib_dir)/util/proposed-grub.sh" ] || return 0
+    RX_THREADS="$1" "$(_lib_dir)/util/proposed-grub.sh" --runtime 2>/dev/null
 }
 
 # A sensible RandomX thread count for this CPU (~one thread per 2 MB of L3, clamped to the core count),
@@ -2926,21 +2721,16 @@ _hillclimb() {
     HILL_BEST="$best"
 }
 
-# Exhaustive grid search (#6; opt-in via TUNE_SEARCH=grid). Measures every combination of the knobs'
-# candidate values and keeps the best — slower than the hill-climb but immune to local optima and knob
-# interactions, worth it for this small discrete space. Inactive knobs have a single candidate, so they
-# contribute one iteration each. Sets the G_* winner globals directly (tune()'s locals, via dynamic
-# scope), so it must be called DIRECTLY, not in a $(...) subshell.
 _gridsearch() {
     local vp vy vt vg vpr vhj vcq vwr hr
-    for vp in $(_knob_values prefetch); do
-        for vy in $(_knob_values yield); do
-            for vt in $(_knob_values threads); do
-                for vg in $(_knob_values onegb); do
-                    for vpr in $(_knob_values priority); do
-                        for vhj in $(_knob_values hpjit); do
-                            for vcq in $(_knob_values cacheqos); do
-                                for vwr in $(_knob_values wrmsr); do
+    while IFS= read -r vp; do
+        while IFS= read -r vy; do
+            while IFS= read -r vt; do
+                while IFS= read -r vg; do
+                    while IFS= read -r vpr; do
+                        while IFS= read -r vhj; do
+                            while IFS= read -r vcq; do
+                                while IFS= read -r vwr; do
                                     hr=$(_measure "$vp" "$vy" "$vt" "$vg" "$vpr" "$vhj" "$vcq" "$vwr")
                                     log "    grid prefetch=$vp yield=$vy threads=$vt 1gb=$vg prio=$vpr hpjit=$vhj cacheqos=$vcq wrmsr=$vwr -> $hr H/s" >&2
                                     if [ "$G_best" = "-1" ] || _accept_better "$hr" "$vp|$vy|$vt|$vg|$vpr|$vhj|$vcq|$vwr" "$G_best" "$G_best_key"; then
@@ -2955,21 +2745,21 @@ _gridsearch() {
                                         G_cq="$vcq"
                                         G_wr="$vwr"
                                     fi
-                                done
-                            done
-                        done
-                    done
-                done
-            done
-        done
-    done
+                                done < <(_xmrig_knob_lines wrmsr)
+                            done < <(_xmrig_knob_lines cacheqos)
+                        done < <(_xmrig_knob_lines hpjit)
+                    done < <(_xmrig_knob_lines priority)
+                done < <(_xmrig_knob_lines onegb)
+            done < <(_xmrig_knob_lines threads)
+        done < <(_xmrig_knob_lines yield)
+    done < <(_xmrig_knob_lines prefetch)
 }
 
 # The base config's value for the two off-by-default knobs (huge-pages-jit, cache_qos), so a seed starts
 # from what the generated config actually uses (both default false). Shared by the seeds.
 _seed_hj() { jq -r '.cpu."huge-pages-jit" // false' "$TUNE_BASE"; }
 _seed_cq() { jq -r '.randomx.cache_qos // false' "$TUNE_BASE"; }
-_seed_g() { jq -r '.randomx | if has("1gb-pages") then ."1gb-pages" else true end' "$TUNE_BASE"; } # base 1gb-pages value (default true)
+_seed_g() { if [ "${RX_MODE:-}" = light ]; then echo false; else jq -r '.randomx | if has("1gb-pages") then ."1gb-pages" else true end' "$TUNE_BASE"; fi; }
 # wrmsr seed: the base config's value as a single token (true/false/number). An array (advanced custom
 # MSRs) isn't a sweepable scalar, so seed from the safe default 'true' and let the operator set TUNE_WRMSR.
 _seed_wr() { jq -r '(.randomx | if has("wrmsr") then .wrmsr else true end) | if (type=="boolean" or type=="number") then tostring else "true" end' "$TUNE_BASE"; }
@@ -2990,7 +2780,7 @@ _seed_auto() {
 _seed_guess() {
     S_p="${TUNE_GUESS_PREFETCH:-2}"
     S_y=false
-    S_pr=2
+    S_pr=$(jq -r '.cpu.priority // 2' "$TUNE_BASE")
     S_g=$(_seed_g)
     S_t="${TUNE_GUESS_THREADS:-${THREAD_CENTER:--1}}"
     [ -n "$S_t" ] || S_t="-1"
@@ -3027,10 +2817,11 @@ _tune_history() { # <overrides_file> <log_file>
         n=$(jq -r '.results | length' "$logf" 2>/dev/null || echo 0)
     fi
     log "Tuning status for this rig"
+    log "XMRig overlay keys excluded from tuning: $(_xmrig_overlay_pins)"
     echo ""
     if [ -s "$ovr" ] && jq -e . "$ovr" >/dev/null 2>&1; then
         echo "  Winning tune options (applied — $ovr):"
-        jq -r '[(.randomx.scratchpad_prefetch_mode|select(.!=null)|"prefetch_mode=\(.)"),(.cpu.rx|select(.!=null)|"threads=\(.)"),(.cpu.yield|select(.!=null)|"yield=\(.)"),(.randomx."1gb-pages"|select(.!=null)|"1gb-pages=\(.)"),(.cpu.priority|select(.!=null)|"priority=\(.)"),(.cpu."huge-pages-jit"|select(.!=null)|"huge-pages-jit=\(.)"),(.randomx.cache_qos|select(.!=null)|"cache_qos=\(.)"),(.randomx.wrmsr|select(.!=null)|"wrmsr=\(.)")]|.[]|"    • "+.' "$ovr" 2>/dev/null || true
+        jq -r '[(.randomx.scratchpad_prefetch_mode|select(.!=null)|"prefetch_mode=\(.)"),(.cpu.rx|if type=="object" then .threads elif type=="array" then length else . end|select(.!=null)|"threads=\(.)"),(.cpu.yield|select(.!=null)|"yield=\(.)"),(.randomx."1gb-pages"|select(.!=null)|"1gb-pages=\(.)"),(.cpu.priority|select(.!=null)|"priority=\(.)"),(.cpu."huge-pages-jit"|select(.!=null)|"huge-pages-jit=\(.)"),(.randomx.cache_qos|select(.!=null)|"cache_qos=\(.)"),(.randomx.wrmsr|select(.!=null)|"wrmsr=\(.)")]|.[]|"    • "+.' "$ovr" 2>/dev/null || true
         echo "    -> merged into the generated config; the miner is using these now."
     else
         echo "  Winning tune options: none yet — running XMRig's auto defaults."
@@ -3064,25 +2855,33 @@ _tune_history() { # <overrides_file> <log_file>
     fi
 }
 
-# Whether `tune` should re-exec itself under sudo: non-root + interactive (TTY) only, so sudo can actually
-# prompt and we never surprise non-interactive callers (tests/cron/pipes). RIGFORGE_FORCE_ELEVATE=1 forces
-# it regardless (the coverage test drives this path from a real child process).
 _tune_should_elevate() {
     [ "${RIGFORGE_FORCE_ELEVATE:-0}" = 1 ] && return 0
     [ "$(id -u)" -ne 0 ] && [ -t 0 ]
 }
 
+_exec_sudo_self() {
+    local v e=()
+    for v in $(compgen -e | grep -E '^(TUNE|AUTOTUNE)_'); do e+=("$v=${!v}"); done
+    [ "${#e[@]}" -eq 0 ] && exec sudo "$0" "$@"
+    exec sudo env "${e[@]}" "$0" "$@"
+}
+
+_tune_busy() { log "$1: another tune/autotune sweep is already running — not starting a second one." && false; }
+_tune_clear() { sudo rm -f "$TUNE_OVERRIDES" "${TUNE_OVERRIDES%.json}-pre.json" "$1" && log "Cleared tuning state. Run 'sudo $0 apply' to regenerate the baseline config."; }
+_tune_gate() {
+    local s="$WORKER_ROOT/tune-overrides-pre.json"
+    if command -v flock >/dev/null 2>&1 && { [ -f "$WORKER_ROOT/tune.lock" ] && exec 9<"$WORKER_ROOT/tune.lock" || exec 9>"$WORKER_ROOT/tune.lock"; } 2>/dev/null; then flock -n 9 || _tune_busy "$1" || return 1; fi
+    if [ -s "$s" ]; then printf '%s\n' "$(cat "$s")" | sudo tee "$WORKER_ROOT/tune-overrides.json" >/dev/null || return 0; elif [ -f "$s" ]; then sudo rm -f "$WORKER_ROOT/tune-overrides.json" || return 0; else return 0; fi
+    sudo rm -f "$s" && _apply_runtime >/dev/null 2>&1 || true && log "$1: restored the overrides an interrupted sweep left in place."
+}
+
 tune() {
-    # tune mutates system + worker state as root (stops the service, writes tuning as root), so auto-elevate
-    # when run without sudo — a plain `rigforge tune` then just works (sudo prompts) instead of failing
-    # partway with a cryptic error. Interactive-only (_tune_can_elevate): it keeps non-interactive callers
-    # (the test suite, cron, pipes) on their existing path — no surprise elevation, and no re-exec loop if
-    # `sudo` is a passthrough stub. `--history` is read-only, so it never needs root.
     local _hist=0 clear=0 target_set=0 now=0 now_long=0
     case " $* " in *" --history "*) _hist=1 ;; esac
     if [ "$_hist" = 0 ] && [ "$OS_TYPE" = Linux ] && _tune_should_elevate; then
         log "tune needs root — re-running with sudo..."
-        exec sudo "$0" tune "$@"
+        _exec_sudo_self tune "$@"
     fi
     TUNE_MODE="${TUNE_MODE:-bench}"
     TUNE_CONFIRM="${TUNE_CONFIRM:-0}" # #64: A/B-confirm the winner against the previous config, live
@@ -3130,8 +2929,6 @@ tune() {
     [ "$target_set" = 1 ] || TUNE_TARGET="${AUTOTUNE_TARGET:-perf}"
     TUNE_OVERRIDES="$WORKER_ROOT/tune-overrides.json"
     local logf="$WORKER_ROOT/rigforge-tune.json"
-    local pre_overrides="" # #64: the overrides in place BEFORE this run, to A/B against and revert to
-    [ -f "$TUNE_OVERRIDES" ] && pre_overrides=$(cat "$TUNE_OVERRIDES" 2>/dev/null)
 
     if [ "${TUNE_HISTORY:-0}" = 1 ]; then
         _tune_history "$TUNE_OVERRIDES" "$logf" # read-only; works without a built worker
@@ -3139,10 +2936,13 @@ tune() {
     fi
 
     if [ "$clear" = 1 ]; then
-        sudo rm -f "$TUNE_OVERRIDES" "$logf"
-        log "Cleared tuning state. Run 'sudo $0 apply' to regenerate the baseline config."
+        _tune_clear "$logf" || error "tune --clear: could not remove the tuning state."
         return 0
     fi
+    [ "${SHARED_HOST:-false}" != true ] || error "Full tuning is unavailable in shared_host; use tune --now for a bounded live prefetch trial."
+    _tune_gate tune || error "tune: sweep refused — another tune/autotune is running."
+    local pre_overrides=""
+    [ -f "$TUNE_OVERRIDES" ] && pre_overrides=$(cat "$TUNE_OVERRIDES" 2>/dev/null)
 
     if [ "$TUNE_MODE" = live ] && [ "$OS_TYPE" != "Linux" ]; then
         error "tune --live drives the running systemd service and is only supported on Linux."
@@ -3218,17 +3018,18 @@ tune() {
     # leave it at the base value and say so, rather than benchmarking a no-op.
     local nr=0
     [ -r "$HUGEPAGES_1G_NR" ] && nr=$(cat "$HUGEPAGES_1G_NR" 2>/dev/null || echo 0)
-    if [ "${nr:-0}" -gt 0 ] 2>/dev/null; then
+    if [ "${nr:-0}" -gt 0 ] 2>/dev/null && [ "${RX_MODE:-}" != light ]; then
         TUNE_ONEGB="${TUNE_ONEGB:-true false}"
     else
         TUNE_ONEGB="$(_seed_g)"
-        log "Note: 1G HugePages not reserved — skipping the 1gb-pages knob (it needs a GRUB change + reboot; run 'setup')."
+        [ "${RX_MODE:-}" = light ] || log "Note: 1G HugePages not reserved — skipping the 1gb-pages knob (it needs a GRUB change + reboot; run 'setup')."
     fi
 
     # Active knobs = those with more than one candidate value (the rest are fixed, not searched).
     ACTIVE_KNOBS=""
     local k n
     for k in prefetch yield threads onegb priority hpjit cacheqos wrmsr; do
+        if _xmrig_knob_pinned "$k"; then continue; fi
         n=$(_knob_values "$k" | wc -w | tr -d ' ')
         [ "$n" -gt 1 ] && ACTIVE_KNOBS="$ACTIVE_KNOBS $k"
     done
@@ -3250,11 +3051,8 @@ tune() {
     : >"$RESULTS_FILE"
 
     if [ "$TUNE_MODE" = live ]; then
-        # #347: from here every candidate lands in tune-overrides.json and restarts the miner on it
-        # (_measure_live). Mark the file dirty so the EXIT trap above restores the pre-sweep overrides
-        # if the sweep doesn't reach its deliberate winner write below.
-        _TUNE_PRE_OVERRIDES="$pre_overrides"
-        _TUNE_LIVE_DIRTY=1
+        _TUNE_PRE_OVERRIDES="$pre_overrides" _TUNE_LIVE_DIRTY=1
+        printf '%s' "$pre_overrides" | sudo tee "${TUNE_OVERRIDES%.json}-pre.json" >/dev/null
         log "Auto-tuning LIVE against the running miner (warmup ${TUNE_LIVE_WARMUP:-60}s, ${TUNE_LIVE_SAMPLES:-3} samples) — search=$TUNE_SEARCH, knobs={$ACTIVE_KNOBS}."
     else
         log "Auto-tuning via 'xmrig --bench=$TUNE_BENCH' (median of $TUNE_ITERS) — search=$TUNE_SEARCH, knobs={$ACTIVE_KNOBS}, min-delta=$TUNE_MIN_DELTA."
@@ -3287,6 +3085,7 @@ tune() {
                 continue
                 ;;
             esac
+            _xmrig_pin_seed
             log "Seed '$seed': prefetch=$S_p yield=$S_y threads=$S_t 1gb=$S_g priority=$S_pr"
             _hillclimb # sets HILL_BEST and leaves S_* at this seed's winner (must NOT run in a subshell)
             seed_hr="$HILL_BEST"
@@ -3311,26 +3110,25 @@ tune() {
         error "Benchmarks produced no hashrate — check that the worker is built correctly."
     fi
 
-    # Build the overrides snippet from the winning state. Always pin prefetch + yield; pin threads only
-    # if a concrete count won (not auto), and priority / 1gb-pages only if they were actually swept — so
-    # we never freeze a knob the search didn't explore.
-    local ovr
+    local ovr pins
+    pins=" $ACTIVE_KNOBS $(jq -r '[("cpu", "randomx") as $s | .[$s] | objects | keys[] | select(test("\\s") | not) | "\($s).\(.)"] | join(" ")' <<<"$pre_overrides" 2>/dev/null || true) "
     ovr=$(jq -n --argjson p "$G_p" --argjson y "$G_y" '{randomx:{scratchpad_prefetch_mode:$p}, cpu:{yield:$y}}')
-    [ "$G_t" != "-1" ] && ovr=$(printf '%s' "$ovr" | jq --argjson t "$G_t" '.cpu.rx = $t')
-    case " $ACTIVE_KNOBS " in *" priority "*) ovr=$(printf '%s' "$ovr" | jq --argjson pr "$G_pr" '.cpu.priority = $pr') ;; esac
-    case " $ACTIVE_KNOBS " in *" onegb "*) ovr=$(printf '%s' "$ovr" | jq --argjson g "$G_g" '.randomx."1gb-pages" = $g') ;; esac
-    case " $ACTIVE_KNOBS " in *" hpjit "*) ovr=$(printf '%s' "$ovr" | jq --argjson hj "$G_hj" '.cpu."huge-pages-jit" = $hj') ;; esac
-    case " $ACTIVE_KNOBS " in *" cacheqos "*) ovr=$(printf '%s' "$ovr" | jq --argjson cq "$G_cq" '.randomx.cache_qos = $cq') ;; esac
-    case " $ACTIVE_KNOBS " in *" wrmsr "*) ovr=$(printf '%s' "$ovr" | jq --argjson wr "$G_wr" '.randomx.wrmsr = $wr') ;; esac
+    [ "$G_t" != "-1" ] && ovr=$(printf '%s' "$ovr" | jq --argjson t "$G_t" '.cpu.rx = (if ($t | type) == "number" then {mode: 0, threads: $t, max_threads_cnt: $t, intensity: 1, affinity: -1} else $t end)')
+    case "$pins" in *" priority "* | *" cpu.priority "*) ovr=$(printf '%s' "$ovr" | jq --argjson pr "$G_pr" '.cpu.priority = $pr') ;; esac
+    case "$pins" in *" onegb "* | *" randomx.1gb-pages "*) ovr=$(printf '%s' "$ovr" | jq --argjson g "$G_g" '.randomx."1gb-pages" = $g') ;; esac
+    case "$pins" in *" hpjit "* | *" cpu.huge-pages-jit "*) ovr=$(printf '%s' "$ovr" | jq --argjson hj "$G_hj" '.cpu."huge-pages-jit" = $hj') ;; esac
+    case "$pins" in *" cacheqos "* | *" randomx.cache_qos "*) ovr=$(printf '%s' "$ovr" | jq --argjson cq "$G_cq" '.randomx.cache_qos = $cq') ;; esac
+    case "$pins" in *" wrmsr "* | *" randomx.wrmsr "*) ovr=$(printf '%s' "$ovr" | jq --argjson wr "$G_wr" '.randomx.wrmsr = $wr') ;; esac
+    ovr=$(_xmrig_unpinned <<<"$ovr")
     printf '%s\n' "$ovr" >"$TUNE_TMP/ovr.json" && sudo cp "$TUNE_TMP/ovr.json" "$TUNE_OVERRIDES"
     _TUNE_LIVE_DIRTY=0 # #347: the winner — a completed decision — now owns the file; the abort-restore stands down
 
     # Assemble the full search log: the winner, the search parameters, and every measured candidate.
-    jq -s --argjson p "$G_p" --argjson y "$G_y" --arg t "$G_t" --argjson g "$G_g" --argjson pr "$G_pr" \
+    jq -s --argjson p "$G_p" --argjson y "$G_y" --argjson t "$G_t" --argjson g "$G_g" --argjson pr "$G_pr" \
         --argjson hj "$G_hj" --argjson cq "$G_cq" --argjson wr "$G_wr" --arg target "$TUNE_TARGET" \
         --argjson hr "$G_best" --arg mode "$TUNE_MODE" --arg search "$TUNE_SEARCH" --arg seeds "$TUNE_SEEDS" \
         --argjson iters "$TUNE_ITERS" --argjson delta "$TUNE_MIN_DELTA" '
-        { best: { scratchpad_prefetch_mode: $p, yield: $y, threads: ($t|tonumber), "1gb-pages": $g,
+        { best: { scratchpad_prefetch_mode: $p, yield: $y, threads: $t, "1gb-pages": $g,
                   priority: $pr, "huge-pages-jit": $hj, cache_qos: $cq, wrmsr: $wr, hashrate: $hr },
           mode: $mode, target: $target, search: $search, seeds: ($seeds|split(" ")), iterations: $iters, min_delta: $delta,
           results: . }' "$RESULTS_FILE" >"$TUNE_TMP/log.json" && sudo cp "$TUNE_TMP/log.json" "$logf"
@@ -3405,14 +3203,8 @@ _autotune_set_prefetch() { # <overrides_file> <mode>
     rm -f "$tmp"
 }
 
-# #347: autotune's abort protection. Each trial merges a candidate prefetch mode into the overrides file
-# and restarts the miner on it — an abort mid-sweep would otherwise persist that candidate. The EXIT trap
-# restores the pre-sweep mode through the SAME settle step the clean path ends with, so the two cannot
-# diverge. The merge-based restore (_autotune_set_prefetch) preserves any offline-`tune` knobs, exactly
-# like the sweep's own writes.
 _AUTOTUNE_DIRTY=0
-_AUTOTUNE_PRE_MODE=""
-_AUTOTUNE_OVR_FILE=""
+_AUTOTUNE_PRE_MODE="" _AUTOTUNE_OVR_FILE=""
 _autotune_settle() { # <mode> — merge the mode into the overrides and leave the miner running on it
     _autotune_set_prefetch "$_AUTOTUNE_OVR_FILE" "$1"
     _apply_runtime >/dev/null 2>&1 || true
@@ -3423,6 +3215,7 @@ _autotune_cleanup() {
         log "autotune: sweep interrupted — restoring prefetch_mode=$_AUTOTUNE_PRE_MODE."
         _autotune_settle "$_AUTOTUNE_PRE_MODE"
     fi
+    [ -n "${_AUTOTUNE_OVR_FILE:-}" ] && sudo rm -f "${_AUTOTUNE_OVR_FILE%.json}-pre.json" 2>/dev/null || true
 }
 
 # Sample the live miner for one candidate: median H/s over the window and, for the efficiency target,
@@ -3468,6 +3261,13 @@ _autotune_score() { # <target> <hr> <watts>
         printf '%s' "${2:-0}"
     fi
 }
+_autotune_vs_base() {
+    if [ "$1" = efficiency ] && ! awk -v a="$3" -v b="$5" 'BEGIN{exit !(a > 0 && b > 0)}'; then
+        awk -v h="$2" -v s="$6" -v b="$4" 'BEGIN{if (b > 0) printf "%.4f", h * s / b; else printf "%s", h}'
+    else
+        _autotune_score "$1" "$2" "$3"
+    fi
+}
 # Human-readable sample for the log line: "10700 H/s" or "10700 H/s, 83.10 W, 128.84 H/s/W".
 _autotune_fmt() { # <target> <hr> <watts>
     if [ "$1" = efficiency ] && [ -n "$3" ] && awk -v w="$3" 'BEGIN{exit !(w > 0)}'; then
@@ -3493,31 +3293,32 @@ autotune() {
     if [ "$OS_TYPE" != "Linux" ]; then
         error "autotune drives the live systemd service and is only supported on Linux."
     fi
-    # The scheduled run gets AUTOTUNE_TARGET from the systemd unit's env (baked at setup); capture it
-    # before parse_config re-derives one from config.json so the unit's choice wins. An interactive run
-    # (no unit env) falls through to the config value.
     local target_env="${AUTOTUNE_TARGET:-}"
     parse_config
-    local overrides="$WORKER_ROOT/tune-overrides.json"
-    local n="${AUTOTUNE_SAMPLES:-3}" iv="${AUTOTUNE_INTERVAL:-10}" warm="${AUTOTUNE_WARMUP:-60}"
-    local margin="${AUTOTUNE_MARGIN:-0.01}" modes="${AUTOTUNE_MODES:-0 1 2 3}"
+    _shared_host_start_guard
+    if [ "${SHARED_HOST:-false}" = true ] && ! _shared_host_in_slice; then
+        AUTOTUNE_TARGET="${target_env:-${AUTOTUNE_TARGET:-perf}}" _shared_host_run "$(_lib_dir)/rigforge.sh" autotune
+        return
+    fi
+    if _xmrig_knob_pinned prefetch; then
+        log "autotune: randomx.scratchpad_prefetch_mode is pinned by the xmrig overlay; skipping."
+        return 0
+    fi
+    _tune_gate autotune || return 0
+    local overrides="$WORKER_ROOT/tune-overrides.json" n="${AUTOTUNE_SAMPLES:-3}" iv="${AUTOTUNE_INTERVAL:-10}" warm="${AUTOTUNE_WARMUP:-60}" margin="${AUTOTUNE_MARGIN:-0.01}" modes="${AUTOTUNE_MODES:-0 1 2 3}"
     local target="${target_env:-${AUTOTUNE_TARGET:-perf}}"
-    local cur base_hr base_w base_score best_mode best_score m hr w sc last_applied s unit
+    local cur base_hr base_w base_score best_mode best_score m hr w sc last_applied s
 
-    # #95: efficiency ranks by hashrate-per-watt, which needs a power source; without one, optimize raw
-    # H/s instead (same fallback as `tune --efficiency`).
     if [ "$target" = efficiency ] && ! _power_supported; then
         warn "autotune: efficiency target needs a power source (RAPL or TUNE_POWER_CMD) — none available; falling back to performance (raw hashrate) instead."
         target=perf
     fi
-    [ "$target" = efficiency ] && unit="H/s/W" || unit="H/s"
     cur=$(jq -r '.randomx.scratchpad_prefetch_mode // 1' "$overrides" 2>/dev/null || echo 1)
 
-    # Baseline = the mode running right now (no restart needed to measure it).
     s=$(_autotune_sample "$n" "$iv" "$target")
     base_hr=${s%%$'\t'*}
     base_w=${s#*$'\t'}
-    [ -n "$base_hr" ] && [ "$base_hr" != 0 ] || {
+    awk -v h="$base_hr" 'BEGIN{exit !(h + 0 > 0)}' || {
         warn "autotune: could not read a live hashrate from the API — is the miner running? Skipping."
         return 0
     }
@@ -3527,13 +3328,11 @@ autotune() {
     last_applied="$cur"
     log "autotune: optimizing for $(_autotune_desc "$target"); live-sweeping prefetch modes [$modes] against the running miner; baseline mode=$cur at $(_autotune_fmt "$target" "$base_hr" "$base_w") (median of $n)."
 
-    # #347: arm the abort-restore before the first candidate lands in the overrides file.
-    _AUTOTUNE_PRE_MODE="$cur"
-    _AUTOTUNE_OVR_FILE="$overrides"
+    _AUTOTUNE_PRE_MODE="$cur" _AUTOTUNE_OVR_FILE="$overrides"
+    printf '%s' "$(cat "$overrides" 2>/dev/null)" | sudo tee "${overrides%.json}-pre.json" >/dev/null
     _AUTOTUNE_DIRTY=1
     trap '_autotune_cleanup' EXIT
 
-    # Try every OTHER mode once, live; track the running best by the target's score.
     for m in $modes; do
         [ "$m" = "$cur" ] && continue
         _autotune_set_prefetch "$overrides" "$m"
@@ -3544,7 +3343,7 @@ autotune() {
         hr=${s%%$'\t'*}
         w=${s#*$'\t'}
         [ -n "$hr" ] || hr=0
-        sc=$(_autotune_score "$target" "$hr" "$w")
+        sc=$(_autotune_vs_base "$target" "$hr" "$w" "$base_hr" "$base_w" "$base_score")
         log "autotune: prefetch_mode=$m measured $(_autotune_fmt "$target" "$hr" "$w")."
         if awk -v sc="$sc" -v b="$best_score" 'BEGIN{exit !(sc > b)}'; then
             best_mode="$m"
@@ -3552,12 +3351,23 @@ autotune() {
         fi
     done
 
-    # Adopt the winner only if it beats the baseline by the margin (noise guard); else keep the current mode.
     if [ "$best_mode" != "$cur" ] && awk -v b="$best_score" -v base="$base_score" -v m="$margin" 'BEGIN{exit !(b > base * (1 + m))}'; then
-        log "autotune: best is prefetch_mode=$best_mode at $best_score $unit (vs $base_score baseline) — applying it."
+        if [ "$last_applied" != "$best_mode" ]; then
+            _autotune_settle "$best_mode"
+            last_applied="$best_mode"
+            sleep "$warm"
+        fi
+        s=$(_autotune_sample "$n" "$iv" "$target")
+        hr=${s%%$'\t'*}
+        w=${s#*$'\t'}
+        best_score=$(_autotune_vs_base "$target" "${hr:-0}" "$w" "$base_hr" "$base_w" "$base_score")
+        log "autotune: re-measured prefetch_mode=$best_mode at $(_autotune_fmt "$target" "${hr:-0}" "$w") to confirm it."
+    fi
+    if [ "$best_mode" != "$cur" ] && awk -v b="$best_score" -v base="$base_score" -v m="$margin" 'BEGIN{exit !(b > base * (1 + m))}'; then
+        log "autotune: best is prefetch_mode=$best_mode at $(_autotune_fmt "$target" "${hr:-0}" "$w") (vs $(_autotune_fmt "$target" "$base_hr" "$base_w") baseline) — applying it."
     else
         best_mode="$cur"
-        log "autotune: no mode beat the baseline by the margin — keeping prefetch_mode=$cur ($base_score $unit)."
+        log "autotune: no mode beat the baseline by the margin — keeping prefetch_mode=$cur ($(_autotune_fmt "$target" "$base_hr" "$base_w"))."
     fi
     # Leave the chosen mode running (the sweep may have ended on a different one).
     if [ "$last_applied" != "$best_mode" ]; then
@@ -3566,46 +3376,26 @@ autotune() {
     _AUTOTUNE_DIRTY=0 # #347: a deliberate final mode is in place; the abort-restore stands down
 }
 
-# Raw /2/summary JSON from the worker's HTTP API (loopback), or empty when curl/API_CMD is
-# missing/unreachable (#143). Pithead's dashboard separately reads `/1/summary` from the stack host —
-# both are valid XMRig endpoints, the divergence is intentional. Overridable for tests via API_CMD
-# (evaluated as-is — a raw hashrate for _read_api_hashrate's own check below, a full JSON body for
-# every other caller). Shared by tune/autotune/status and the sister API's stats superset — was two
-# near-identical readers, _read_api_summary + _xmrig_summary_json (#353).
-# ALWAYS returns 0 with an empty body when the API is unreachable — curl's exit never escapes. There
-# was a "propagate" mode that let it, so an unreachable miner would "surface upstream"; nothing
-# upstream ever read that status (every caller branches on an empty body) and it broke two ways under
-# the ERR trap (#364). Unguarded callers aborted outright: on a rig (bash 5.2) an API refusing
-# connections killed tune/autotune's sampling loop with exit 7 mid-sweep — the failure #210 hit on
-# miner-0. And on bash 3.2 (macOS) even GUARDED callers printed the banner: set -E inherits the trap
-# into the $( ) each caller reads through, and 3.2 does not carry the caller's suppressed-errexit
-# context (`( ... ) || true`) into that child, so the trap fires there once per frame the failure
-# unwinds — `status` emitted "[ERROR] rigforge aborted while running 'status'" TWICE for a stopped
-# miner while still exiting 0. Swallowing here kills both shapes for every reader at once. The API is
-# open (read-only) with no token by default; only send a Bearer when ACCESS_TOKEN is set (XMRig 401s a
-# token it never asked for). Branches on the Bearer header rather than an empty-array curl arg — an
-# empty array trips set -u on bash 3.2 (macOS).
 _bearer_curl() { # <token> <curl args...>
     local token="$1"
     shift
     printf 'header = %s\n' "$(printf 'Authorization: Bearer %s' "$token" | jq -Rs .)" | curl --config - "$@"
 }
 _read_api_summary() {
-    local url="http://127.0.0.1:8080/2/summary"
+    local url="http://127.0.0.1:8080/2/${1:-summary}"
     if [ -n "${API_CMD:-}" ]; then
-        eval "$API_CMD" || true # the override stands in for the API — a failing one means "unreachable", not "crash"
+        eval "$API_CMD" || true
         return
     fi
     command -v curl >/dev/null 2>&1 || return 0
     if [ -n "${ACCESS_TOKEN:-}" ]; then
+        if [ "$OS_TYPE" = Darwin ]; then _mac_paths && [ -n "$(_mac_pid)$(_mac_agent_pid)" ] || return 0; else systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null || return 0; fi
         _bearer_curl "$ACCESS_TOKEN" -fsS --max-time 5 "$url" 2>/dev/null || true
     else
         curl -fsS --max-time 5 "$url" 2>/dev/null || true
     fi
 }
 
-# Same never-fails contract as its reader: `|| true` covers the jq leg too, so a malformed body (or a
-# missing jq) can't ride pipefail out and trip the ERR trap in a caller's $( ) either (#364).
 _read_api_hashrate() {
     if [ -n "${API_CMD:-}" ]; then
         eval "$API_CMD" || true
@@ -3668,14 +3458,13 @@ backup() {
             included="$included $f"
         fi
     done
-    # A small manifest for provenance — handy when rolling a tune out across a fleet.
     jq -n --arg v "$(cmd_version)" --arg host "$(hostname 2>/dev/null)" --arg files "$included" \
         '{rigforge: $v, source_host: $host, files: ($files | split(" "))}' >"$STAGE_DIR/rigforge-backup.json" 2>/dev/null || true
 
-    local backups_dir="$SCRIPT_DIR/backups" stamp archive
-    mkdir -p "$backups_dir"
+    local stamp archive
+    mkdir -p "$(_state_dir)/backups"
     stamp=$(date +%Y%m%d-%H%M%S)
-    archive="$backups_dir/rigforge-backup-$stamp.tar.gz"
+    archive="$(_state_dir)/backups/rigforge-backup-$stamp.tar.gz"
     (umask 077 && tar -czf "$archive" -C "$STAGE_DIR" .)
     chmod 600 "$archive" 2>/dev/null || true
 
@@ -3684,9 +3473,8 @@ backup() {
     log "Restore with: $0 restore $archive"
 }
 
-# restore [-y|--yes] <archive>: put config.json + tuning back from a backup archive.
 restore() {
-    local assume_yes=0 archive="" arg
+    local assume_yes=0 archive="" arg names home wr old src
     for arg in "$@"; do
         case "$arg" in
         -y | --yes) assume_yes=1 ;;
@@ -3707,51 +3495,26 @@ restore() {
     fi
 
     STAGE_DIR=$(mktemp -d)
-    # Cleanup is armed the moment the temp dir exists — a set -e abort anywhere below (an error() call
-    # included: EXIT traps fire for those same as any other exit) must not leak this secret-bearing
-    # staging content. Same EXIT-trap treatment tune() got in #135. (#353)
     trap 'rm -rf "$STAGE_DIR"' EXIT
-    tar -xzf "$archive" -C "$STAGE_DIR" 2>/dev/null || error "Could not extract $archive — is it a RigForge backup?"
+    names=$(tar -tzf "$archive" 2>/dev/null) || error "Could not extract $archive — is it a RigForge backup?"
+    ! grep -Eq '(^|/)\.\.(/|$)|^/' <<<"$names" || error "Archive has a member path that is absolute or contains '..'; refusing it."
+    tar -xzf "$archive" -C "$STAGE_DIR" --no-same-owner --no-same-permissions 2>/dev/null || error "Could not extract $archive — is it a RigForge backup?"
+    [ -z "$(find "$STAGE_DIR" \( ! -type f ! -type d \) -o \( -type f -links +1 \))" ] || error "Archive has a member that is not a regular file or directory; refusing it."
     [ -f "$STAGE_DIR/config.json" ] || error "Archive has no config.json — not a RigForge backup."
-    # Validate the staged config BEFORE it ever touches the live one — same subshell idiom as
-    # _control_commit (rigforge.sh:~3652): parse_config's error() only exits the subshell, so a bad
-    # backup can be rejected without corrupting this shell's CONFIG_JSON. shellcheck flags this as
-    # SC2031 (info), same as there — intentional, not suppressed.
-    (CONFIG_JSON="$STAGE_DIR/config.json" && parse_config) >/dev/null 2>&1 || error "Backup's config.json failed validation — existing config left untouched."
-    if [ -f "$STAGE_DIR/rigforge-backup.json" ]; then
-        local src
-        src=$(jq -r '.source_host // empty' "$STAGE_DIR/rigforge-backup.json" 2>/dev/null)
-        [ -n "$src" ] && log "Backup was made on host: $src"
-    fi
+    home=$(jq -r '.HOME_DIR // empty' "$CONFIG_JSON" 2>/dev/null || true)
+    _worker_root_for_home "$home" >/dev/null || home=
+    wr=$(_worker_root_for_home "$home")
+    old=$(jq -r 'if type == "object" then .HOME_DIR // "" | tostring else "" end' "$STAGE_DIR/config.json" 2>/dev/null | tr -cd '[:alnum:]._/-' || true)
+    jq --arg h "$home" 'if type != "object" then . elif $h == "" then del(.HOME_DIR) else .HOME_DIR = $h end' "$STAGE_DIR/config.json" >"$STAGE_DIR/home.json" && mv -f "$STAGE_DIR/home.json" "$STAGE_DIR/config.json" || error "Could not read the backup's config.json — existing config left untouched."
+    chmod 600 "$STAGE_DIR/config.json"
+    _restore_validate "$STAGE_DIR/config.json" || error "Backup's config.json failed validation — existing config left untouched."
+    [ -z "$old" ] || [ "$(_worker_root_for_home "${old%/}")" = "$(_worker_root_for_home "${home%/}")" ] || warn "The backup's HOME_DIR '$old' is not kept; the restored config and tuning use this install's worker folder $wr."
+    src=$(jq -r '.source_host // empty' "$STAGE_DIR/rigforge-backup.json" 2>/dev/null | tr -cd '[:alnum:]._:-' || true)
+    [ -z "$src" ] || log "Backup was made on host: $src"
 
-    # config.json -> repo root; tuning -> the worker root resolved from the RESTORED config (so it lands
-    # correctly even if this machine's paths differ from the source's).
-    cp "$STAGE_DIR/config.json" "$CONFIG_JSON"
-    _stamp_config_meta restore # #254: attribute this config to a restore (bumps revision if it differs)
-    local restored="config.json" wr f
-    wr=$(_worker_root_from_config)
-    for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
-        if [ -f "$STAGE_DIR/$f" ]; then
-            mkdir -p "$wr" 2>/dev/null || sudo mkdir -p "$wr"
-            cp "$STAGE_DIR/$f" "$wr/$f" 2>/dev/null || sudo cp "$STAGE_DIR/$f" "$wr/$f"
-            restored="$restored $f"
-        fi
-    done
-
-    log "Restored: $restored"
-    case " $restored " in
-    *" tune-overrides.json "*)
-        warn "Tuning is CPU-specific — only reuse it between identical CPUs; on different hardware, re-tune ('sudo $0 tune')."
-        ;;
-    esac
-    log "Next: 'sudo $0 setup' to build + apply (or 'sudo $0 apply' if XMRig is already built)."
-    WORKER_ROOT="$wr" _reown_worker # restored config.json + tuning were written as root
+    _restore_commit "$STAGE_DIR" "$wr"
 }
 
-# Structural secret redaction for the support bundle (#147): jq path operations only — NEVER sed
-# over secret values (a regex that misses one quoting variant leaks; a JSON path can't). Tokens and
-# pool passwords go entirely; the pool user (usually a wallet) keeps first-4…last-4 so a maintainer
-# can still tell rigs apart and spot the same-wallet-wrong-field misconfig.
 _redact_config() {
     jq 'def mask: if length > 12 then .[0:4] + "…" + .[-4:] else "<redacted>" end; (if (.ACCESS_TOKEN // "") != "" then .ACCESS_TOKEN = "<redacted>" else . end) | (if (.ACCESS_TOKENS // {}) != {} then .ACCESS_TOKENS = (.ACCESS_TOKENS | map_values("<redacted>")) else . end) | (if .http?."access-token" != null then .http."access-token" = "<redacted>" else . end) | (if .pools then .pools = (.pools | map((if (.pass // "") != "" then .pass = "<redacted>" else . end) | (if (.user // "") != "" then .user = (.user | mask) else . end))) else . end)'
 }
@@ -3766,19 +3529,16 @@ support_bundle() {
     done
     [ -f "$CONFIG_JSON" ] || error "No config.json to collect. Run 'setup' first."
 
-    local wr collected="" skipped="" f
+    local wr collected="" skipped="" f topo_why="" stamp archive
     wr=$(_worker_root_from_config)
     STAGE_DIR=$(mktemp -d)
-    # Cleanup is armed the moment the temp dir exists — a set -e abort anywhere below must not leak
-    # this secret-bearing staging content. Same EXIT-trap treatment tune() got in #135. (#353)
-    trap 'rm -rf "$STAGE_DIR"' EXIT
+    BUNDLE_TMP=""
+    trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     _take() { collected="$collected $1"; }
     _skip() { skipped="$skipped $1"; }
 
     cmd_version >"$STAGE_DIR/version.txt" && _take version.txt
-    # Subprocess, not a function call: doctor's error-exits can't kill the bundle. Strip ANSI codes.
     ("$0" doctor </dev/null 2>&1 || true) | sed -e $'s/\x1b\[[0-9;]*m//g' >"$STAGE_DIR/doctor.txt" && _take doctor.txt
-    # Fail closed: if jq can't redact a file, the file stays OUT of the bundle — never the original.
     if _redact_config <"$CONFIG_JSON" >"$STAGE_DIR/config.redacted.json" 2>/dev/null; then
         _take config.redacted.json
     else
@@ -3793,15 +3553,23 @@ support_bundle() {
             _skip "xmrig-config.redacted.json(unparseable)"
         fi
     fi
-    if [ -n "$wr" ] && [ -f "$wr/xmrig.log" ]; then
-        tail -n 500 "$wr/xmrig.log" >"$STAGE_DIR/xmrig.log.tail" 2>/dev/null && _take xmrig.log.tail
+    if [ -n "$wr" ] && [ -f "$wr/xmrig/build/config.json" ] && _xmrig_logging_in_effect <"$wr/xmrig/build/config.json" >"$STAGE_DIR/xmrig-logging.json" 2>/dev/null; then
+        _take xmrig-logging.json
+    fi
+    [ -z "$wr" ] || _bundle_member "$wr/xmrig.log" xmrig.log.tail tail -n 500
+    if [ -f "$wr/rigforge-bench.json" ] && _bench_bundle "$wr/rigforge-bench.json" >"$STAGE_DIR/rigforge-bench.json"; then
+        _take rigforge-bench.json
+    else
+        rm -f "$STAGE_DIR/rigforge-bench.json"
+        _skip "rigforge-bench.json(absent-or-invalid)"
     fi
     for f in tune-overrides.json rigforge-tune.json; do
-        [ -n "$wr" ] && [ -f "$wr/$f" ] && cp "$wr/$f" "$STAGE_DIR/$f" && _take "$f"
+        [ -z "$wr" ] || _bundle_member "$wr/$f" "$f" cat
     done
     for f in "$SERVICE_NAME.service" rigforge-autotune.service rigforge-autotune.timer; do
         [ -f "$SYSTEMD_DIR/$f" ] && cp "$SYSTEMD_DIR/$f" "$STAGE_DIR/$f" 2>/dev/null && _take "$f"
     done
+    { [ -n "$wr" ] && topo_why=$(_bundle_topology "$wr" "$STAGE_DIR/xmrig-topology.xml") && _take xmrig-topology.xml; } || _skip "xmrig-topology.xml(${topo_why:-no-worker-root})"
     {
         uname -a
         if [ "$OS_TYPE" = Linux ]; then
@@ -3816,11 +3584,12 @@ support_bundle() {
         '{rigforge: $v, source_host: $host, files: ($files | split(" ")), not_collected: (["journalctl (system-wide)", "shell history", "unredacted configs", "backups/"] + (if $skipped != "" then ($skipped | split(" ")) else [] end))}' \
         >"$STAGE_DIR/manifest.json" 2>/dev/null || true
 
-    local stamp archive
     stamp=$(date +%Y%m%d-%H%M%S)
-    archive="$SCRIPT_DIR/rigforge-support-$(hostname 2>/dev/null)-$stamp.tar.gz"
-    (umask 077 && tar -czf "$archive" -C "$STAGE_DIR" .)
-    chmod 600 "$archive" 2>/dev/null || true
+    archive="$(_state_dir)/rigforge-support-$(hostname 2>/dev/null)-$stamp.tar.gz"
+    BUNDLE_TMP=$(mktemp "$(_state_dir)/.rigforge-support.XXXXXX")
+    (umask 077 && tar -czf - -C "$STAGE_DIR" . >"$BUNDLE_TMP")
+    _bundle_publish "$BUNDLE_TMP" "$archive" || error "Could not create the bundle $archive (it may already exist); nothing was overwritten."
+    rm -f "$BUNDLE_TMP"
 
     log "Collected:${collected}"
     log "NOT collected: journalctl, shell history, unredacted configs, ./backups (tokens and pool passwords are redacted; pool user/wallet is masked to first-4…last-4)."
@@ -3853,7 +3622,7 @@ _mac_pid() { # echo the live ad-hoc miner PID (empty if not running)
 _mac_label() { echo "com.rigforge.$SERVICE_NAME"; }
 _mac_plist() { echo "${HOME:-/tmp}/Library/LaunchAgents/$(_mac_label).plist"; }
 _mac_enabled() { [ -f "$(_mac_plist)" ]; } # the login agent is installed => launchd owns the miner
-_mac_agent_pid() { launchctl list "$(_mac_label)" 2>/dev/null | awk -F'= ' '/"PID"/{gsub(/[^0-9]/,"",$2); print $2; exit}'; }
+_mac_agent_pid() { launchctl list "$(_mac_label)" 2>/dev/null | awk -F'= ' '/"PID"/{gsub(/[^0-9]/,"",$2); print $2; exit}' || true; }
 
 mac_start() {
     _mac_paths
@@ -3964,10 +3733,11 @@ mac_disable() {
     fi
 }
 
-# One-glance live summary from a single /2/summary fetch (#143). Facts only, no ✓/! judgment
-# markers (that's doctor's job); plain aligned lines stay grep-friendly. Never sudo, never prompts.
+_pool_algorithm() {
+    jq -r '.algo | select(type == "string" and . != "" and . != "rx/0")' 2>/dev/null || true
+}
 _status_api_summary() {
-    local body hs pool up acc rej hp
+    local body hs pool up acc rej hp pa
     body=$(_read_api_summary)
     if [ -z "$body" ]; then
         echo "RigForge: worker API not reachable at 127.0.0.1:8080 (miner stopped or still starting)."
@@ -3981,6 +3751,8 @@ _status_api_summary() {
     [ -n "${hs:-}" ] || return 0 # half-up API / unparseable body: stay quiet, platform block follows
     printf '  %-10s %s H/s\n' "Hashrate:" "$hs"
     printf '  %-10s %s\n' "Pool:" "$pool"
+    pa=$(printf '%s' "$body" | _pool_algorithm)
+    [ -n "$pa" ] && printf '  Algorithm: %s\n' "$pa"
     printf '  %-10s %s\n' "Uptime:" "$(_render_duration "$up")"
     printf '  %-10s %s accepted / %s rejected\n' "Shares:" "$acc" "$rej"
     [ -n "$hp" ] && printf '  %-10s %s\n' "HugePages:" "$hp"
@@ -3996,16 +3768,16 @@ _render_duration() {
 }
 
 svc_status() {
+    _shared_host_status_report
+    _config_apply_check
+    _pkg_upgrade_status
     [ "$OS_TYPE" = "Linux" ] || {
         mac_status
-        # parse_config in a subshell: it error-exits on a bad config, and ACCESS_TOKEN only exists
-        # after it — a bad/missing config must degrade to the platform block, never crash status.
-        (parse_config >/dev/null 2>&1 && _status_api_summary) || true
+        (RIGFORGE_TOLERATE_DONATION_TOR=1 parse_config >/dev/null 2>&1 && _status_api_summary) || true
         return
     }
-    (parse_config >/dev/null 2>&1 && _status_api_summary) || true
-    # Read-only: `systemctl status` is world-readable, so no sudo (don't prompt for a password to look).
-    systemctl status "$SERVICE_NAME" || true # `status` exits non-zero when stopped; not an error
+    (RIGFORGE_TOLERATE_DONATION_TOR=1 parse_config >/dev/null 2>&1 && _status_api_summary) || true
+    systemctl status "$SERVICE_NAME" || true
 }
 svc_logs() {
     [ "$OS_TYPE" = "Linux" ] || {
@@ -4018,6 +3790,7 @@ svc_logs() {
     journalctl -u "$SERVICE_NAME" -f || true # -f exits 130 on Ctrl-C
 }
 svc_start() {
+    _shared_host_start_guard
     [ "$OS_TYPE" = "Linux" ] || {
         mac_start
         return
@@ -4032,6 +3805,7 @@ svc_stop() {
     sudo systemctl stop "$SERVICE_NAME" && log "Stopped $SERVICE_NAME."
 }
 svc_restart() {
+    _shared_host_start_guard
     [ "$OS_TYPE" = "Linux" ] || {
         mac_stop
         mac_start
@@ -4054,15 +3828,10 @@ svc_disable() {
     sudo systemctl disable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} "$SERVICE_NAME" && log "Disabled $SERVICE_NAME (won't start on boot)."
 }
 # --- Commands: version, apply & bench ---
-
 # Tab completion (#145): PRINT a completion script, install nothing — the operator opts in with
-# `source <(rigforge completion bash)` or by writing it to the completions dir. Static on purpose
-# (zero deps, no callback into rigforge at tab-time); the suite diffs _rigforge_verbs against the
-# dispatch case, so adding a verb without updating this list fails CI. The internal hyphenated
-# verbs (api-refresh, msr-apply, control-apply, control-upgrade) and the -v/-h flag spellings are deliberately not completed.
 _completion_bash() {
     cat <<'RIGFORGE_COMPLETION'
-_rigforge_verbs="setup upgrade uninstall tune autotune watchdog doctor bios status logs start up stop down restart enable disable apply bench backup restore support-bundle version help completion"
+_rigforge_verbs="setup upgrade uninstall tune autotune watchdog doctor bios stress status logs start up stop down restart enable disable apply bench backup restore support-bundle version help completion"
 _rigforge() {
     local cur verb
     cur="${COMP_WORDS[COMP_CWORD]}"
@@ -4074,7 +3843,10 @@ _rigforge() {
     case "$verb" in
     tune) COMPREPLY=($(compgen -W "--now --short --long --live --bench --confirm --efficiency --perf --history --clear" -- "$cur")) ;;
     setup | apply) COMPREPLY=($(compgen -W "--dry-run" -- "$cur")) ;;
+    doctor) COMPREPLY=($(compgen -W "--json" -- "$cur")) ;;
     upgrade) COMPREPLY=($(compgen -W "--check" -- "$cur")) ;;
+    bench) COMPREPLY=($(compgen -W "--submit --verify" -- "$cur")) ;;
+    stress) COMPREPLY=($(compgen -W "--minutes" -- "$cur")) ;;
     bios) COMPREPLY=($(compgen -W "--perf --efficiency" -- "$cur")) ;;
     uninstall | backup) COMPREPLY=($(compgen -W "-y --yes" -- "$cur")) ;;
     restore) COMPREPLY=($(compgen -W "-y --yes" -- "$cur") $(compgen -f -- "$cur")) ;;
@@ -4099,7 +3871,7 @@ cmd_completion() {
 
 cmd_version() {
     local v="unknown"
-    if [ -f "$SCRIPT_DIR/VERSION" ]; then v="$(tr -d '[:space:]' <"$SCRIPT_DIR/VERSION")"; fi
+    if [ -f "$(_lib_dir)/VERSION" ]; then v="$(tr -d '[:space:]' <"$(_lib_dir)/VERSION")"; fi
     echo "RigForge $v"
 }
 
@@ -4137,48 +3909,40 @@ _miner_deliberately_stopped() {
     [ "$(systemctl is-active "$SERVICE_NAME" 2>/dev/null || true)" = inactive ]
 }
 
-# The config-regen + restart core of `apply`, WITHOUT touching the autotune timer. Used directly by
-# tune/autotune — which call it in a loop and own the timer themselves — so they don't re-render the unit
-# on every prefetch trial.
-#
-# `preserve-run-state` (#396) is passed by `apply` and by nothing else. With it, a rig that is
-# deliberately stopped is left stopped: the regenerated config sits on disk and takes effect at the next
-# deliberate start (the operator's, or the watchdog's own tick once the temperature is back under the
-# cutoff). Without it the unconditional restart stands — and `tune`/`autotune`/`_restore_overrides` MUST
-# keep it: they call this in a loop and measure the running miner between trials, and tune's --bench leg
-# stops the service itself and relies on the re-apply to bring it back, so a blanket preserve would
-# strand a tune run instead of a held rig. Opt-in per call site, not a global.
 _apply_runtime() { # [preserve-run-state]
     parse_config
     local build="$WORKER_ROOT/xmrig/build"
     [ -d "$build" ] || error "No built worker at $build. Run 'setup' first."
-    # Sampled BEFORE the regen, so the decision is about the state the operator or the watchdog left the
-    # rig in — nothing between here and the restart below changes it.
     local held=no
-    [ "${1:-}" = preserve-run-state ] && _miner_deliberately_stopped && held=yes
-    (cd "$build" && generate_xmrig_config)
+    RIGFORGE_RESTART_FAILED=0
+    { [ "${1:-}" = preserve-run-state ] || [ -f "$WORKER_ROOT/watchdog.thermal-hold" ]; } && _miner_deliberately_stopped && held=yes
+    local render_unit=no
+    if [ "${1:-}" = preserve-run-state ] && [ "$OS_TYPE" = Linux ] && [ -f "$SYSTEMD_DIR/$SERVICE_NAME.service" ]; then
+        render_unit=yes
+    else
+        _shared_host_start_guard
+    fi
+    _stage_xmrig_config || return 1
+    [ "${SHARED_HOST:-false}" != true ] || _reown_worker
+    if [ "$render_unit" = yes ]; then
+        _refresh_xmrig_unit || return 1
+    fi
     if [ "$OS_TYPE" != "Linux" ]; then
         log "Config regenerated. Restart the miner to apply."
     elif [ "$held" = yes ]; then
-        # The thermal hold is named only when it is there, and only to explain the stop — the decision
-        # above never reads the marker, so a manual stop with no marker takes the same branch.
         local why=""
         [ -f "$WORKER_ROOT/watchdog.thermal-hold" ] && why=" (the watchdog is holding it below max_temp_c)"
         log "Applied config. $SERVICE_NAME was stopped$why, so it was left stopped — the new config takes effect at the next 'sudo $0 start'."
     else
-        sudo systemctl restart "$SERVICE_NAME" && log "Applied config and restarted $SERVICE_NAME."
+        sudo systemctl restart "$SERVICE_NAME" || RIGFORGE_RESTART_FAILED=1
+        [ "$RIGFORGE_RESTART_FAILED" -eq 0 ] && log "Applied config and restarted $SERVICE_NAME." || warn "Config regenerated, but restarting $SERVICE_NAME failed."
     fi
     _reown_worker
 }
 
-# apply (#11): re-read config.json and regenerate the live XMRig config, then restart — WITHOUT
-# recompiling. The fast path after editing config.json. As the config-change path it also RECONCILES the
-# periodic-autotune timer with config (#95) — so changing the `autotune` target and running `apply`
-# actually takes effect (not just shows the new value) — then reports the target. install_autotune is the
-# autotune analog of restarting the service; its own log is suppressed in favour of the single status line.
-# apply --dry-run (#146): the three-line plan — symmetric with setup --dry-run.
 _apply_plan() {
     parse_config >/dev/null
+    _stage_xmrig_config preview || return 1
     echo "apply --dry-run — the plan:"
     echo " 1. regenerate $WORKER_ROOT/xmrig/build/config.json$([ -f "$WORKER_ROOT/tune-overrides.json" ] && echo ' (+ overlay tune-overrides.json)')"
     if [ "$OS_TYPE" = Linux ] && _miner_deliberately_stopped; then
@@ -4200,71 +3964,59 @@ apply() {
         case "$_arg" in
         --dry-run)
             _apply_plan
-            return 0
+            return $?
             ;;
         *) error "Unknown option for apply: '$_arg' (use --dry-run). Run '$0 help'." ;;
         esac
     done
     if [ "$OS_TYPE" = Linux ] && [ -f "$SYSTEMD_DIR/$SERVICE_NAME.service" ]; then
-        # A miner_user change only lands in the unit file — re-render + daemon-reload so the
-        # _apply_runtime restart below picks it up (#140).
         parse_config
-        _ensure_miner_user
-        NFT_PATH=$(command -v nft || echo "/usr/sbin/nft")
-        export NFT_PATH
-        export BUILD_DIR="$WORKER_ROOT/xmrig/build"
-        CPUPOWER_PATH=$(command -v cpupower || echo "/usr/bin/cpupower")
-        export CPUPOWER_PATH
-        _render_xmrig_unit
-        sudo systemctl daemon-reload 2>/dev/null || true
+        _shared_host_prepare
+        install_api_firewall early >/dev/null || true
     fi
-    _apply_runtime preserve-run-state # #396: an apply must not start a rig that is deliberately stopped
-    local _wd_rc=0
+    _apply_runtime preserve-run-state || return 1
+    local _wd_rc=0 _api_rc=0 _control_rc=0
+    [ "$OS_TYPE" != Linux ] || [ "${SHARED_HOST:-false}" = true ] || _shared_host_remove
     if [ "$OS_TYPE" = Linux ]; then
         install_autotune >/dev/null 2>&1 || true
-        # #395: of the install_* steps here, a failed watchdog re-render is the one that leaves the
-        # RUNNING cadence silently diverged from the config we are about to stamp as in effect, so it
-        # is captured instead of discarded. The remaining steps still run — abandoning the reconcile
-        # would strand more units than the one that failed — but apply() returns non-zero at the end,
-        # which is what lets control_apply reach its rollback branch instead of recording "applied".
         install_watchdog >/dev/null 2>&1 || _wd_rc=1
-        install_api >/dev/null 2>&1 || true
-        install_control >/dev/null 2>&1 || true
+        install_api || _api_rc=1
+        install_control >/dev/null || _control_rc=1
         install_api_firewall || true
         _autotune_apply_notice
     fi
-    # #254: record who put this config into effect. Default source "local" (a bare `apply` after a
-    # hand-edit); control-apply and restore set RIGFORGE_CONFIG_SOURCE first. No-op unless the writable
-    # config actually changed (so tune/autotune restarts, which reuse _apply_runtime not apply(), and
-    # a re-apply of the same config, never bump the revision).
     _stamp_config_meta "${RIGFORGE_CONFIG_SOURCE:-local}" "${RIGFORGE_CONFIG_CHANGE_ID:-}"
     _apply_pool_check
     if [ "$_wd_rc" -ne 0 ]; then
         RIGFORGE_APPLY_FAIL_REASON="could not re-render the watchdog units"
         warn "The miner watchdog units could NOT be re-rendered ($SYSTEMD_DIR/rigforge-watchdog.{service,timer}) — the watchdog is still on its PREVIOUS schedule, whatever config.json now says. Check free disk space and sudo rights, then re-run 'sudo $0 apply'."
     fi
-    return "$_wd_rc"
+    if [ "$_api_rc" -ne 0 ]; then
+        RIGFORGE_APPLY_FAIL_REASON="could not start the sister API"
+        warn "The configured sister API could NOT be reconciled; check journalctl -u rigforge-api.service, then re-run 'sudo $0 apply'."
+    fi
+    if [ "$_control_rc" -ne 0 ]; then
+        RIGFORGE_APPLY_FAIL_REASON="could not reconcile the control receiver"
+        _control_failed apply
+    fi
+    [ "${RIGFORGE_RESTART_FAILED:-0}" -eq 0 ] || : "${RIGFORGE_APPLY_FAIL_REASON:=could not restart the miner}"
+    [ "$_wd_rc:$_api_rc:$_control_rc" = 0:0:0 ] && [ "${RIGFORGE_RESTART_FAILED:-0}" -eq 0 ]
 }
 
-# #343: apply's honesty check. "Applied config and restarted" used to be the last word even when the
-# rig then sat at 0 H/s forever (an unresolvable pools[0].url just loops on DNS errors, silently) —
-# so after the restart + reconcile, ask the miner itself: poll its local API briefly for a live pool
-# connection and WARN when none appears. Warn, never refuse: the pool may be legitimately down at
-# apply time and the config is already applied, so the exit code stays 0 (doctor is the judgmental
-# verb). Only apply() calls this — tune/autotune restart via _apply_runtime and verify liveness
-# their own way (_wait_miner_live). Tries/interval overridable for the suite.
 _apply_pool_check() {
     [ "$OS_TYPE" = Linux ] || return 0                                  # no restart happened (macOS apply only regenerates)
     systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null || return 0 # stopped service: nothing to verify
-    local tries="${APPLY_POOL_TRIES:-5}" iv="${APPLY_POOL_IVL:-3}" i st="" pool="" n=""
+    local tries="${APPLY_POOL_TRIES:-5}" iv="${APPLY_POOL_IVL:-3}" i st="" pool="" n="" detail=""
     for i in $(seq 1 "$tries"); do
-        IFS="$(printf '\t')" read -r st pool n _ <<EOF
+        IFS="$(printf '\t')" read -r st pool n detail <<EOF
 $(_pool_conn_status)
 EOF
-        [ "$st" = connected ] && break
+        case "$st" in connected | daemon | daemon-down) break ;; esac
         [ "$i" -lt "$tries" ] && sleep "$iv"
     done
     case "$st" in
+    daemon) log "Node RPC reachable: height $n (${detail:-unknown})." ;;
+    daemon-down) warn "Node get_info is unavailable, invalid or timed out — check the configured daemon and its RPC access." ;;
     connected) log "Miner reports a live pool connection to ${pool:-?}." ;;
     disconnected) warn "Miner restarted, but reports NO live pool connection (pool: ${pool:-?}, ${n:-0} failed attempt(s)) — check pools[0].url in config.json, or the pool may be down. Watch: $0 logs" ;;
     *) warn "Couldn't reach the worker API (127.0.0.1:8080) to confirm a pool connection — check '$0 status' in a minute." ;;
@@ -4283,10 +4035,7 @@ for path in sys.argv[1:]:
 PY
 }
 
-# Merge an allowlisted, parse-valid staged change into config.json after snapshotting the old one.
-# rc 0 = committed, 1 = invalid/rejected, 2 = install failed with old config restored, and 3 =
-# storage failed after rename and recovery is uncertain. The caller records the matching terminal.
-_control_commit() { # <staged.json> <backups-dir>
+_control_commit() {
     local staged="$1" backups="$2"
     local CONTROL_WRITABLE_KEYS="pools DONATION autotune watchdog watchdog_interval_min max_temp_c"
     local change allow badkeys stamp backup cand msg
@@ -4305,6 +4054,10 @@ _control_commit() { # <staged.json> <backups-dir>
         echo "rejected non-writable-keys:$badkeys"
         return 1
     fi
+    if [ "$RIGFORGE_APPLIANCE" = 1 ] && printf '%s' "$change" | jq -e 'has("pools")' >/dev/null; then
+        echo "rejected appliance-pools-read-only:change the pool in Pithead configuration (rig.json for the rig role)"
+        return 1
+    fi
     # #257: remote control may tune thermal protection, not remove it. This duplicates the receiver
     # check as an applier-side backstop for anything staged out of band; local apply remains capable.
     local wd_new mt_new
@@ -4321,18 +4074,10 @@ _control_commit() { # <staged.json> <backups-dir>
             return 1
         fi
     fi
-    # #415: resolve masked pool secrets before jq's array-replacing overlay. Match a stored pool by
-    # (url,user), keep only a real stored secret, and reject any sentinel left unresolved. The raw
-    # config view matters: normalized POOLS_JSON invents pass="x" for an absent password (#429).
+    _tor_staged_donation_conflict "$change" && return 1
     if printf '%s' "$change" | jq -e '(.pools | type) == "array"' >/dev/null 2>&1; then
         local resolved unresolved
-        # One jq, two output lines: the surviving markers first, the resolved config second. The
-        # marker check is a post-condition on the merged pools rather than a second pre-scan — after
-        # the merge, a marker that is STILL there is exactly one the rig could not resolve. Reading it
-        # out of the same pass also covers a marker in a pool key this resolver does not handle, which
-        # a pre-scan of the two known keys would have waved through into config.json, and it leaves a
-        # single failure branch: a scan that cannot RUN is no longer a separate outcome to name.
-        resolved=$(printf '%s' "$change" | jq -r --slurpfile base "$CONFIG_JSON" 'def pkey: [(.url? // ""), (.user? // "")]; def lut: reduce ((.pools? // []) | reverse | .[]) as $p ({}; if ($p | type) == "object" then .[$p | pkey | tojson] = $p else . end); def stored($lut; $k): ($lut[pkey | tojson] // {} | .[$k]) as $v | if ($v | type) == "string" and $v != "" then $v else null end; ($base[0] | lut) as $lut | (.pools |= map(if type == "object" then . as $p | reduce ("pass", "tls-fingerprint") as $k (.; ($p | stored($lut; $k)) as $keep | if $keep != null and ((($p[$k] | type) == "object" and $p[$k].__secret__ == true) or ($p | has($k) | not)) then .[$k] = $keep else . end) else . end)) as $r | ([$r.pools[]? | select(type == "object") | to_entries[] | select((.value | type) == "object" and .value.__secret__ == true) | .key] | unique | join(",")), ($r | tojson)' 2>/dev/null) || {
+        resolved=$(printf '%s' "$change" | jq -r --slurpfile base "$CONFIG_JSON" 'def pkey: [(.url? // ""), (.user? // "")]; def lut: reduce ((.pools? // []) | reverse | .[]) as $p ({}; if ($p | type) == "object" then .[$p | pkey | tojson] = $p else . end); def stored($lut; $k): ($lut[pkey | tojson] // {}) as $s | $s[$k] as $v | if ($v | type) != "string" or $v == "" then null elif $k == "pass" and $s.socks5 != .socks5 then {"__secret__": true} else $v end; ($base[0] | lut) as $lut | (.pools |= map(if type == "object" then . as $p | reduce ("pass", "tls-fingerprint") as $k (.; ($p | stored($lut; $k)) as $keep | if $keep != null and ((($p[$k] | type) == "object" and $p[$k].__secret__ == true) or ($p | has($k) | not)) then .[$k] = $keep else . end) else . end)) as $r | ([$r.pools[]? | select(type == "object") | to_entries[] | select((.value | type) == "object" and .value.__secret__ == true) | .key] | unique | join(",")), ($r | tojson)' 2>/dev/null) || {
             echo "rejected secret-merge-failed"
             return 1
         }
@@ -4343,10 +4088,8 @@ _control_commit() { # <staged.json> <backups-dir>
             return 1
         fi
     fi
-    # Build the candidate: current config with ONLY the allowlisted staged keys overlaid (pools and
-    # other arrays replace, scalars replace). Filter again so a stray key can never ride in.
     cand="$CONFIG_JSON.control.$$"
-    if ! jq -n --slurpfile base "$CONFIG_JSON" --argjson chg "$change" --argjson a "$allow" '$base[0] * ($chg | with_entries(select(.key as $k | $a | index($k))))' >"$cand" 2>/dev/null; then
+    if ! (umask 077 && jq -n --slurpfile base "$CONFIG_JSON" --slurpfile chg /dev/fd/3 --argjson a "$allow" '$base[0] * ($chg[0] | with_entries(select(.key as $k | $a | index($k))))' >"$cand" 2>/dev/null 3<<<"$change"); then
         rm -f "$cand"
         echo "rejected merge-failed"
         return 1
@@ -4359,13 +4102,10 @@ _control_commit() { # <staged.json> <backups-dir>
         echo "rejected invalid-config:$(printf '%s' "$msg" | grep -o '\[ERROR\][^\"]*' | head -1 | sed "s/'.*//")"
         return 1
     fi
-    # Only now, with a valid candidate, snapshot the old config and commit. A backup is a HARD
-    # precondition (ADR): never commit a change without first snapshotting the config it replaces —
-    # if the snapshot can't be written, reject the whole change and leave config.json untouched.
     stamp=$(date -u +%Y%m%d-%H%M%S)
     backup="$backups/config-$stamp.json"
-    if ! mkdir -p "$backups" || ! (umask 077 && cp "$CONFIG_JSON" "$backup"); then
-        rm -f "$cand" "$backup" # #438: a cp that died mid-copy leaves a TRUNCATED snapshot behind
+    if ! _rg_config_snapshot "$backup"; then
+        rm -f "$cand"
         echo "rejected backup-failed"
         return 1
     fi
@@ -4406,29 +4146,16 @@ _control_commit() { # <staged.json> <backups-dir>
     return 0
 }
 
-# Prune config-backups/ to the retention cap and hand it to the operator so they can inspect or
-# restore old configs without sudo (recovery = `cp config-backups/config-<stamp>.json config.json`
-# then `sudo rigforge apply`). Override the cap with KEEP_CONFIG_BACKUPS. #438: named for BOTH jobs.
-_sweep_config_backups() { # <backups-dir>
+_sweep_config_backups() {
     local dir="$1" keep="${KEEP_CONFIG_BACKUPS:-20}" old
     # shellcheck disable=SC2012  # names are controlled (config-YYYYmmdd-HHMMSS.json); ls -t orders by recency
     old=$(ls -t "$dir"/config-*.json 2>/dev/null | tail -n +"$((keep + 1))" || true)
     [ -z "$old" ] || printf '%s\n' "$old" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
-    if [ "$(id -u)" -eq 0 ] && [ -n "${REAL_USER:-}" ]; then sudo chown -R "$REAL_USER" "$dir" 2>/dev/null || true; fi
+    [ "$(id -u)" -eq 0 ] && [ -n "${REAL_USER:-}" ] || return 0
+    if _rg_keeps_root "$(dirname "$dir")"; then sudo chown -h "$REAL_USER" "$dir"/config-*.json; else sudo chown -R "$REAL_USER" "$dir"; fi 2>/dev/null || true
 }
 
-# The apply + liveness check control-apply gates its rollback on. Split out so tests can stub it.
-# #395: apply's exit status was discarded here — the liveness wait ran regardless and its verdict
-# became the whole answer, so an apply that failed for a reason the miner's hashrate cannot show
-# (a watchdog unit that would not write) still reported success. Gate on it: a failed apply is a
-# failed apply, and control_apply's rollback branch is the designed response to one.
 _control_do_apply() {
-    # #396: sampled BEFORE the apply, like its fast-path sibling — a rig can be LEGITIMATELY stopped when
-    # a change lands (thermal hold, manual stop) and `apply` leaves it that way. Without this the wait
-    # below would read the operator's own decision as this change's failure, roll a good change back, and
-    # then blame a "liveness failure" nobody could observe (the rollback re-apply leaves it held too).
-    # Success is "the run-state did not DEGRADE": only a rig that WAS live must come back live. Sampled
-    # here, not read out of _apply_runtime, so this function stays checkable on its own.
     local was_held=no
     _miner_deliberately_stopped && was_held=yes
     apply >/dev/null 2>&1 || return 1
@@ -4529,37 +4256,33 @@ _control_do_apply_fast() {
     [ "$is_active" -eq 0 ]
 }
 
-# A status record for the receiver's GET /status (mode 644 so the DynamicUser server reads it back) —
-# a terminal outcome, or control_upgrade's non-terminal `started` marker (#320).
-_control_status() { # <status-file> <status> <cid> <keys-csv> <reason> <backup>
-    local f="$1" cid="$3" body cdir
-    mkdir -p "$(dirname "$f")"
-    # #257: warnings[] flags a safety-relevant change (watchdog / max_temp_c = thermal protection) even
-    # when allowed, so the operator and dashboard can require an extra confirm. Additive to the shape.
-    body=$(jq -n --arg s "$2" --arg c "$3" --arg k "$4" --arg r "$5" --arg b "$6" --arg src control --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{status: $s, change_id: $c, source: $src, applied_at: $when, changed_keys: ($k | split(",") | map(select(length > 0))), reason: (if $r == "" then null else $r end), backup: (if $b == "" then null else $b end), warnings: ($k | split(",") | map(select(. == "watchdog" or . == "max_temp_c")) | map("thermal protection changed: " + .))}')
-    printf '%s' "$body" >"$f.tmp.$$" 2>/dev/null && mv -f "$f.tmp.$$" "$f" && chmod 644 "$f" 2>/dev/null || true
-    [ "$2" = started ] || RIGFORGE_CONTROL_TERMINAL_WRITTEN=1 # #509: `started` (#320) is the one non-terminal status written here
-    # #255: also index by change_id, so a caller can GET /status?change_id=<cid> after a concurrent
-    # change overwrote status.json. cid is server-generated 16-hex; guard it anyway (it becomes a
-    # filename). Keep only the last ~20 outcomes.
-    if [[ "$cid" =~ ^[0-9a-f]{16}$ ]]; then
-        cdir="$(dirname "$f")/changes"
-        mkdir -p "$cdir"
-        printf '%s' "$body" >"$cdir/$cid.json.tmp.$$" 2>/dev/null && mv -f "$cdir/$cid.json.tmp.$$" "$cdir/$cid.json" && chmod 644 "$cdir/$cid.json" 2>/dev/null || true
-        # shellcheck disable=SC2012  # names are controlled 16-hex; ls -t orders by recency
-        ls -t "$cdir"/*.json 2>/dev/null | tail -n +21 | while IFS= read -r old; do [ -n "$old" ] && rm -f "$old"; done
-        # A terminal apply record supersedes the receiver's pending marker (#344); an upgrade id has none.
-        rm -f "$(dirname "$f")/pending/$cid.json" 2>/dev/null || true
-    fi
+_control_status_put() {
+    local t
+    t=$(mktemp -d .rigforge-status.XXXXXX)
+    (cd -P -- "$t" && [ "$(pwd -P)" = "$1/$t" ] && [ -O . ] && printf '%s' "$3" >r && { mv -fT -- r "../$2" || mv -fh -- r "../$2" || rm -f r; })
+    rmdir -- "$t"
+}
+_control_status() {
+    local f="$1" cid="$3" body
+    body=$(jq -n --arg s "$2" --arg c "$3" --arg k "$4" --arg r "$5" --arg b "$6" --arg v "${RIGFORGE_CONTROL_VERB:-}" --argjson u "${RIGFORGE_CONTROL_UPDATE:-null}" --arg src control --arg when "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{status: $s, change_id: $c, source: $src, applied_at: $when, changed_keys: ($k | split(",") | map(select(length > 0))), reason: (if $r == "" then null else $r end), backup: (if $b == "" then null else $b end), warnings: ($k | split(",") | map(select(. == "watchdog" or . == "max_temp_c")) | map("thermal protection changed: " + .))} + (if $v == "" then {} else {verb: $v} end) + (if $u == null then {} else {update: $u} end)')
+    (
+        umask 022
+        mkdir -p -- "$(dirname "$f")" && cd -P -- "$(dirname "$f")" || exit 0
+        base=$(pwd -P)
+        _control_status_put "$base" "${f##*/}" "$body"
+        [[ "$cid" =~ ^[0-9a-f]{16}$ ]] || exit 0
+        mkdir changes
+        cd -P changes && [ "$(pwd -P)" = "$base/changes" ] && _control_status_put "$base/changes" "$cid.json" "$body"
+        # shellcheck disable=SC2012
+        [ "$(pwd -P)" = "$base/changes" ] && ls -t -- *.json | tail -n +21 | while IFS= read -r old; do rm -f -- "$old"; done
+        cd -P -- "$base/pending" && [ "$(pwd -P)" = "$base/pending" ] && rm -f -- "$cid.json"
+    ) 2>/dev/null || true
+    [ "$2" = started ] || RIGFORGE_CONTROL_TERMINAL_WRITTEN=1
 }
 
-# #509/#535: control_apply and control_upgrade record an outcome on every branch, but the work between
-# them can still end the process (error()'s bare `exit 1`, systemd's SIGTERM): a claimed change with no
-# terminal record and nothing to re-drive it, a poller stuck on `pending`/`started`. Both verbs arm this
-# EXIT floor once they claim; RUN is <status-file> <cid> <keys-csv> <verb's reason>. Globals, since a
-# verb's locals are out of scope when the trap fires and `set -u` would fail it, making the rc 1.
-RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=()
+RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=() RIGFORGE_CONTROL_ACTIVE=""
 _control_run_incomplete() {
+    [ -z "$RIGFORGE_CONTROL_ACTIVE" ] || rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true
     [ -n "${RIGFORGE_CONTROL_TERMINAL_WRITTEN:-}" ] && return 0
     [ "${#RIGFORGE_CONTROL_RUN[@]}" -eq 4 ] || return 0
     _control_status "${RIGFORGE_CONTROL_RUN[0]}" failed "${RIGFORGE_CONTROL_RUN[1]}" "${RIGFORGE_CONTROL_RUN[2]}" "${RIGFORGE_CONTROL_RUN[3]}" ""
@@ -4571,7 +4294,37 @@ _with_control_lock() {
     flock -x 8 || error "Could not take the privileged control lock."
     "$@"
 }
-_control_claim_staged() { # <untrusted spool file> <change id>: echo frozen root-only path
+_control_spool_take() {
+    cd -P -- "$1" 2>/dev/null && [ "$(pwd -P)" = "$3/${1##*/}" ] || exit 4
+    local pat="$2-*.json" && [ "$2" != update ] || pat="update-????????????????.json"
+    listing=$(ls -dtq -- $pat 2>/dev/null) || true
+    newest=${listing%%$'\n'*}
+    [ -n "$newest" ] || exit 3
+    cid=${newest:${#2}+1:${#newest}-${#2}-6}
+    _control_drain_superseded "$2" "$cid" "$4" "$5" "${listing#"$newest"}"
+    staged=$(_control_claim_staged "$newest" "$cid") || { printf '%s\n' "$cid" && exit 1; }
+    printf '%s\n%s' "$cid" "$staged"
+}
+_control_spool_claim() {
+    local base claimed="" rc=0
+    cid="" staged="" RIGFORGE_CONTROL_ACTIVE=""
+    base=$(cd -P -- "$(dirname "$1")" 2>/dev/null && pwd -P) && { [ -e "$1" ] || [ -L "$1" ]; } || rc=3
+    if [ "$rc" -eq 0 ]; then
+        RIGFORGE_CONTROL_ACTIVE="$base/active-${2/pending/apply}"
+        (cd -P -- "$base" && _control_status_put "$base" "${RIGFORGE_CONTROL_ACTIVE##*/}" "$$") 2>/dev/null || true
+        claimed=$(_control_spool_take "$1" "$2" "$base" "$3" "$4") || { rc=$? && rm -f -- "$RIGFORGE_CONTROL_ACTIVE" 2>/dev/null || true; }
+    fi
+    cid=${claimed%%$'\n'*}
+    case "$rc" in
+    0) staged=${claimed#*$'\n'} ;;
+    3) log "control: nothing staged." ;;
+    *)
+        [ "$rc" -ne 1 ] || _control_status "$3" failed "$cid" "$4" "$5" ""
+        warn "control: the staged entry was not taken from the spool."
+        ;;
+    esac
+}
+_control_claim_staged() {
     local src="$1" cid="$2" proc="${RIGFORGE_CONTROL_PROCESSING:-/run/rigforge-control}" staged claim
     staged="$proc/$cid.json"
     claim="$proc/.claim-$cid"
@@ -4587,7 +4340,7 @@ _control_claim_staged() { # <untrusted spool file> <change id>: echo frozen root
         rm -rf -- "$claim"
         return 1
     fi
-    if ! (umask 077 && head -c 65537 "$claim" >"$staged") || [ "$(wc -c <"$staged" 2>/dev/null || echo 65537)" -gt 65536 ] || ! chmod 600 "$staged" || ! _fsync_paths "$staged" || ! rm -f "$claim" || ! _fsync_paths "$proc"; then
+    if ! (umask 077 && head -c 65537 "$claim" >"$staged") || ! touch -r "$claim" "$staged" || [ "$(wc -c <"$staged" 2>/dev/null || echo 65537)" -gt 65536 ] || ! chmod 600 "$staged" || ! _fsync_paths "$staged" || ! rm -f "$claim" || ! _fsync_paths "$proc"; then
         rm -rf -- "$claim" "$staged"
         return 1
     fi
@@ -4604,32 +4357,16 @@ control_apply() {
     local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" spool status backups
     spool="$state/spool"
     status="$state/status.json"
-    backups="$SCRIPT_DIR/config-backups"
-    local newest older cid change_keys result rc backup staged
-    newest=$(ls -t "$spool"/pending-*.json 2>/dev/null | head -1) || true
-    if [ -z "$newest" ]; then
-        log "control-apply: nothing staged."
-        return 0
-    fi
-    older=$(ls -t "$spool"/pending-*.json 2>/dev/null | tail -n +2) || true
-    if [ -n "$older" ]; then
-        printf '%s\n' "$older" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
-    fi
-    cid=$(basename "$newest" .json)
-    cid="${cid#pending-}"
-    if ! staged=$(_control_claim_staged "$newest" "$cid"); then
-        _control_status "$status" failed "$cid" "?" "could not secure the staged change" ""
-        warn "control-apply: could not freeze change $cid in the root-only processing directory."
-        return 0
-    fi
+    backups="$(_state_dir)/config-backups"
+    local cid change_keys result rc backup staged
+    _control_spool_claim "$spool" pending "$status" "?" "could not secure the staged change"
+    [ -n "$staged" ] || return 0
     change_keys=$(jq -r 'keys | join(",")' "$staged" 2>/dev/null || echo "?")
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" "$change_keys" "the apply run ended before recording an outcome (aborted or killed mid-apply); config.json may already hold the change — check config-backups/ and re-run apply")
-    trap _control_run_incomplete EXIT # #509: the spool entry is claimed; nothing else will retry it
-    # Tested inner/outer failures preserve the commit rc without firing errexit/ERR (#426/#364).
+    trap _control_run_incomplete EXIT
     rc=0
     result=$(_control_commit "$staged" "$backups" || exit $?) || rc=$?
     rm -f "$staged"
-    # A valid change whose install failed is `failed`, not an invalid-input `rejected` (#434/#438).
     if [ "$rc" -eq 2 ]; then
         _sweep_config_backups "$backups" || true # never abort before the terminal status (#434)
         _control_status "$status" failed "$cid" "$change_keys" "$result" ""
@@ -4649,15 +4386,8 @@ control_apply() {
     fi
     backup="${result#committed }"
     _sweep_config_backups "$backups" || true # same guard; pre-existing exposure on this path
-    # #254: attribute this (and the rollback re-apply) to the control path with its change_id, which the
-    # nested apply()'s _stamp_config_meta reads via dynamic scope.
     local RIGFORGE_CONFIG_SOURCE=control RIGFORGE_CONFIG_CHANGE_ID="$cid"
-    # #381: dispatch on the closed fast-path allowlist. Only the CLASSIFICATION differs — both write the
-    # same "applied", and EITHER failing falls through to the same full-pipeline rollback, so a wrong
-    # "eligible" verdict (or a fast path failing for an unrelated reason) stays restart-safe.
     local fast=0 apply_ok=0 fail_reason=""
-    # #395: cleared before the attempt (no stale cause from an earlier change) and snapshotted straight
-    # after (the ROLLBACK's own apply must not overwrite why this change failed).
     RIGFORGE_APPLY_FAIL_REASON=""
     if _control_fast_path_eligible "$change_keys"; then
         fast=1
@@ -4677,24 +4407,17 @@ control_apply() {
         fi
     else
         warn "control-apply: change $cid ${fail_reason:-did not come back live} — rolling back to $backup."
-        # #276: guard the cp explicitly (not just -e/ERR) — an unreadable backup must still write a
-        # terminal status, not ERR-trap the oneshot into serving the stale previous outcome forever.
-        if ! cp "$backup" "$CONFIG_JSON" 2>/dev/null; then
+        if ! _config_replace "$backup" 2>/dev/null; then
             _control_status "$status" failed "$cid" "$change_keys" "rollback backup unreadable: $backup" "$backup"
             return 0
         fi
         # #276: both restore config.json; only one leaves the miner hashing. The reason pins which.
         local why="${fail_reason:-miner did not return to a live hashrate}"
         if _control_do_apply; then
-            # #396: the re-apply leaves a deliberately stopped rig stopped (and succeeds by design), so
-            # unconditional "and live" would assert a liveness nobody checked — the #395 lie, again.
             local back="rolled back and live"
             _miner_deliberately_stopped && back="rolled back; the rig was already stopped and stays stopped"
             _control_status "$status" rolled_back "$cid" "$change_keys" "$why; $back" "$backup"
         elif [ -n "$fail_reason" ]; then
-            # #395: the re-apply failed for the SAME reason the change did (units that still will not
-            # write). A failed apply short-circuits before _wait_miner_live, so the miner may be hashing
-            # fine throughout: say what is known. The arm below keeps the liveness wording it earned.
             _control_status "$status" rolled_back "$cid" "$change_keys" "$why; config rolled back, but the re-apply hit the same failure" "$backup"
         else
             _control_status "$status" rolled_back "$cid" "$change_keys" "$why; rollback re-apply also failed to restore liveness" "$backup"
@@ -4703,61 +4426,22 @@ control_apply() {
     return 0
 }
 
-# Pre-dial throttle for the remote-upgrade path (#308, ADR 0002 D6): a persisted stamp under a flock
-# bounds how often a rig will fetch from GitHub / rebuild, so a looping or hostile trigger can't turn
-# the fleet into a beacon or thrash the miner with rebuilds. Returns 0 if allowed (and stamps the
-# attempt), 1 if still inside the window, 2 if the throttle state itself is unusable (fail-closed,
-# #321). Default 6h; override with CONTROL_UPGRADE_MIN_INTERVAL (s).
-_control_upgrade_throttle_ok() { # <state-dir>
-    local dir="$1" stamp="$1/upgrade-last" now min="${CONTROL_UPGRADE_MIN_INTERVAL:-21600}" last=0
-    now=$(date +%s)
-    mkdir -p "$dir" 2>/dev/null || true
-    # Can't open the lock (unwritable/full state dir)? Fail CLOSED (#321): this guard exists to bound
-    # how often a compromised trigger can make the rig dial out, and a degraded state dir is exactly
-    # what an attacker might arrange — fail-open would invert the posture right there. An operator
-    # with a broken state dir has bigger problems than a delayed upgrade. rc 2 (not 1) so the caller
-    # reports the real cause instead of "throttled — retry later".
-    exec 9>"$dir/.upgrade-throttle.lock" 2>/dev/null || {
-        warn "control-upgrade: couldn't take the throttle lock under $dir — refusing the upgrade (fail-closed; check the state dir)."
-        return 2
-    }
-    flock 9 2>/dev/null || true
-    [ -f "$stamp" ] && last=$(cat "$stamp" 2>/dev/null || echo 0)
-    case "$last" in '' | *[!0-9]*) last=0 ;; esac
-    if [ $((now - last)) -lt "$min" ] 2>/dev/null; then
-        exec 9>&-
-        return 1
-    fi
-    printf '%s\n' "$now" >"$stamp" 2>/dev/null || true
-    exec 9>&-
-    return 0
-}
-
-# The fetch + reachability + checkout + rebuild half of control-upgrade, split out so the orchestration
-# is unit-testable with this stubbed (like control-apply's _control_do_apply). Returns 0 on a successful
-# checkout+build of <ref>, nonzero otherwise. <ref> is a validated vX.Y.Z tag (forward) or a prior
-# tag/commit (rollback). D5: the git checkout IS the fetch and the commit hash pins the whole tree; no
-# signing, GitHub over TLS is the trust root. D10: a forward tag's commit must be reachable from
-# origin/main — the branch releases are cut from (kills a tag pointing at a dangling/side commit).
-# NOT origin/HEAD: a fresh clone resolves that to develop (the repo default), and release tags are
-# merge commits on main that develop doesn't contain, so every legit upgrade would be refused (#318).
-# A clone without origin/main (e.g. single-branch) refuses too — fail closed, deploy from a full clone.
-# Immutable releases lock the tag→commit binding at the platform layer. Every git call pins `-c safe.directory="$SCRIPT_DIR"`: the
-# oneshot runs as root with NO $HOME, so git can't read root's safe.directory config and would fatal on
-# "dubious ownership" of the operator-owned install — every git op silently failing the upgrade (a real
-# miner-0 e2e finding the stubbed unit suite couldn't reach, since it stubs git).
-_control_upgrade_do() { # <ref>
-    local ref="$1" cobj
-    git -C "$SCRIPT_DIR" -c safe.directory="$SCRIPT_DIR" fetch --quiet --tags origin 2>/dev/null || return 1
+_control_upgrade_steps() {
+    local ref="$1" cobj udir="${RIGFORGE_CONTROL_UPGRADE_STATE:-/var/lib/rigforge-control-upgrade}"
+    RIGFORGE_UPGRADE_UNMOVED="this install is package-owned"
+    ! _package_install || return 1
+    RIGFORGE_UPGRADE_UNMOVED="the root guard refused this tree"
+    _root_guard_check "" || return 1
+    RIGFORGE_UPGRADE_UNMOVED="could not fetch from origin"
+    _fetch_git -C "$(_lib_dir)" -c safe.directory="$(_lib_dir)" fetch --quiet --tags origin 2>/dev/null || return 1
+    RIGFORGE_UPGRADE_UNMOVED=""
     if printf '%s' "$ref" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-        cobj=$(git -C "$SCRIPT_DIR" -c safe.directory="$SCRIPT_DIR" rev-parse -q --verify "refs/tags/$ref^{commit}" 2>/dev/null) || return 1
-        git -C "$SCRIPT_DIR" -c safe.directory="$SCRIPT_DIR" merge-base --is-ancestor "$cobj" origin/main 2>/dev/null || return 1
+        cobj=$(git -C "$(_lib_dir)" -c safe.directory="$(_lib_dir)" rev-parse -q --verify "refs/tags/$ref^{commit}" 2>/dev/null) || return 1
+        git -C "$(_lib_dir)" -c safe.directory="$(_lib_dir)" merge-base --is-ancestor "$cobj" origin/main 2>/dev/null || return 1
     fi
-    git -C "$SCRIPT_DIR" -c safe.directory="$SCRIPT_DIR" checkout --quiet --force "$ref" 2>/dev/null || return 1
-    # Run the NEW code's upgrade: regenerate the config, reinstall the units, restart so both are in
-    # effect, and rebuild XMRig first if the pin changed. Every clause was aspirational until #413 —
-    # `upgrade` returned early on an unchanged pin, which is every published release pair.
-    "$SCRIPT_DIR/rigforge.sh" upgrade >/dev/null 2>&1
+    _control_upgrade_mark "$udir" || return 1
+    git -C "$(_lib_dir)" -c safe.directory="$(_lib_dir)" checkout --quiet --force "$ref" 2>/dev/null || return 1
+    "$(_lib_dir)/rigforge.sh" upgrade >/dev/null && rm -f "$udir/upgrade-pending"
 }
 
 # control-upgrade (#308, ADR 0002): the privileged half of the REMOTE-UPGRADE path, run by the
@@ -4774,43 +4458,29 @@ control_upgrade() {
     local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" spool status
     spool="$state/spool"
     status="$state/status.json"
-    local newest older cid target installed old_tag staged
-    newest=$(ls -t "$spool"/upgrade-*.json 2>/dev/null | head -1) || true
-    if [ -z "$newest" ]; then
-        log "control-upgrade: nothing staged."
-        return 0
-    fi
-    older=$(ls -t "$spool"/upgrade-*.json 2>/dev/null | tail -n +2) || true
-    [ -n "$older" ] && printf '%s\n' "$older" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
-    cid=$(basename "$newest" .json)
-    cid="${cid#upgrade-}"
-    if ! staged=$(_control_claim_staged "$newest" "$cid"); then
-        _control_status "$status" failed "$cid" version "could not secure staged upgrade (processing directory, move, or symlink)" ""
-        warn "control-upgrade: could not freeze $cid in the root-only processing directory."
-        return 0
-    fi
-    # #320: a NON-terminal record once the intent is claimed (D8 move done, nothing can swap it), so a
-    # poller can tell this run from the PREVIOUS change's outcome; the terminal record below overwrites
-    # it. A run that dies first gets the EXIT floor's `failed` (#535): only SIGKILL or power loss is left.
+    local cid target installed old_tag staged
+    _control_spool_claim "$spool" upgrade "$status" version "could not secure staged upgrade (processing directory, move, or symlink)"
+    [ -n "$staged" ] || return 0
     RIGFORGE_CONTROL_TERMINAL_WRITTEN="" RIGFORGE_CONTROL_RUN=("$status" "$cid" version "the upgrade run ended before recording an outcome (aborted or killed mid-fetch/build); the checkout may be half-updated and this upgrade will not be retried — check the installed version and re-request the upgrade")
-    trap _control_run_incomplete EXIT # #535: the spool entry is claimed; nothing else will retry it
+    trap _control_run_incomplete EXIT
     _control_status "$status" started "$cid" version "" ""
-    # Strict field whitelist (D4): exactly {"version":"vX.Y.Z"}. Never sourced/evaled; anything else refused.
     target=$(jq -r 'if (type == "object" and (keys | sort) == ["version"] and (.version | type == "string")) then .version else empty end' "$staged" 2>/dev/null)
     rm -f "$staged"
+    if _package_install; then
+        _control_status "$status" failed "$cid" version "package-owned install: upgrade with $(_package_upgrade_cmd)" ""
+        warn "control-upgrade: package-owned install — refused; run $(_package_upgrade_cmd)."
+        return 0
+    fi
     if ! [[ "$target" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         _control_status "$status" failed "$cid" version "staged upgrade target malformed (want vX.Y.Z)" ""
         warn "control-upgrade: malformed target for $cid — refused."
         return 0
     fi
-    installed=$(tr -d '[:space:]' <"$SCRIPT_DIR/VERSION" 2>/dev/null || true)
-    # D10 monotonic anti-rollback: never install a version <= the one running. A compromised trigger
-    # can't pin a rig to an older, known-vulnerable release (reachability + immutable releases cover
-    # tag-moving / dangling commits; this covers downgrade and no-op).
+    installed=$(tr -d '[:space:]' <"$(_lib_dir)/VERSION" 2>/dev/null || true)
+    local thr_rc=0 throttle="${RIGFORGE_CONTROL_UPGRADE_STATE:-/var/lib/rigforge-control-upgrade}"
     if [ -n "$installed" ]; then
         local want="${target#v}" highest
-        if [ "$want" = "$installed" ]; then
-            # #320: an idempotent no-op, not a failure — the rig is exactly where the operator wants it.
+        if [ "$want" = "$installed" ] && [ ! -e "$throttle/upgrade-pending" ] && [ ! -L "$throttle/upgrade-pending" ]; then
             _control_status "$status" noop "$cid" version "already on $target — nothing to upgrade" ""
             log "control-upgrade: already on $target."
             return 0
@@ -4822,12 +4492,14 @@ control_upgrade() {
             return 0
         fi
     fi
-    # D6 throttle: bound how often a rig fetches/rebuilds. rc 2 = throttle state unavailable — a
-    # fail-closed refusal (#321) that must read as a broken rig, not as "throttled — retry later".
-    local thr_rc=0
-    _control_upgrade_throttle_ok "$state" || thr_rc=$?
+    _fetch_preflight -C "$(_lib_dir)" -c safe.directory="$(_lib_dir)" || {
+        _control_status "$status" failed "$cid" version "$FETCH_PREFLIGHT_REASON" ""
+        warn "control-upgrade: $FETCH_PREFLIGHT_REASON"
+        return 0
+    }
+    _control_upgrade_throttle_ok "$throttle" || thr_rc=$?
     if [ "$thr_rc" -eq 2 ]; then
-        _control_status "$status" failed "$cid" version "throttle state unavailable under $state — refused (fail-closed)" ""
+        _control_status "$status" failed "$cid" version "throttle state unavailable under $throttle — refused (fail-closed)" ""
         warn "control-upgrade: throttle state unavailable — refused."
         return 0
     elif [ "$thr_rc" -ne 0 ]; then
@@ -4836,20 +4508,16 @@ control_upgrade() {
         warn "control-upgrade: throttled."
         return 0
     fi
-    old_tag=$(git -C "$SCRIPT_DIR" -c safe.directory="$SCRIPT_DIR" describe --tags --exact-match 2>/dev/null || git -C "$SCRIPT_DIR" -c safe.directory="$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || true)
+    old_tag=$(git -C "$(_lib_dir)" -c safe.directory="$(_lib_dir)" describe --tags --exact-match 2>/dev/null || git -C "$(_lib_dir)" -c safe.directory="$(_lib_dir)" rev-parse HEAD 2>/dev/null || true)
     log "control-upgrade: $cid -> $target (from ${old_tag:-unknown}); fetching + building..."
-    local RIGFORGE_CONFIG_SOURCE=control RIGFORGE_CONFIG_CHANGE_ID="$cid"
+    local RIGFORGE_CONFIG_SOURCE=control RIGFORGE_CONFIG_CHANGE_ID="$cid" RIGFORGE_UPGRADE_UNMOVED=""
     if _control_upgrade_do "$target" && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}"; then
-        # #320: echo the landed version — the poller shouldn't have to cross-read the miner API for it.
         _control_status "$status" applied "$cid" version "upgraded to $target" ""
         log "control-upgrade: $cid applied — now on $target."
+    elif [ -n "${RIGFORGE_UPGRADE_UNMOVED:-}" ]; then
+        _control_status "$status" failed "$cid" version "upgrade to $target failed before checkout: $RIGFORGE_UPGRADE_UNMOVED; nothing was changed" ""
+        warn "control-upgrade: $cid failed before checkout ($RIGFORGE_UPGRADE_UNMOVED); nothing to roll back."
     else
-        # ANY forward failure rolls back — a reachability/build error OR the miner not returning to a live
-        # hashrate. Rollback re-runs _control_upgrade_do, which checks out AND rebuilds the old ref, so a
-        # failed forward attempt never leaves the tree pinned to an unbuilt $target: that would make
-        # VERSION read $target, short-circuit every future retry ("already on"), and run unverified code
-        # on every later invocation. A build failure after checkout is a real on-disk change, not "no
-        # change applied" — this reverts it (#308 security review, the build-failed branch was the gap).
         warn "control-upgrade: $target did not come up cleanly — rolling back to ${old_tag:-previous}."
         if [ -n "$old_tag" ] && _control_upgrade_do "$old_tag" && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}"; then
             _control_status "$status" rolled_back "$cid" version "upgrade to $target failed; rolled back to $old_tag and live" ""
@@ -4862,34 +4530,50 @@ control_upgrade() {
     return 0
 }
 
-# Miner watchdog (#139): ONE health check per invocation — rigforge-watchdog.timer provides the
-# cadence. Two jobs systemd's Restart= can't do: restart a WEDGED miner (process alive, 0 H/s or
-# API dead — two consecutive strikes, so one restart-in-progress or dataset-init blip never
-# triggers it), and an opt-in thermal cutoff (stop above max_temp_c, start again 5°C below — the
-# hysteresis is fixed: big enough to outlast the post-restart heat-up on the rigs we run, small
-# enough not to strand the miner, and one less knob to typo). State lives in $WORKER_ROOT (which
-# _reown_worker already re-owns): a bare-integer strike counter and a thermal-hold marker file.
-# The health probe reuses _read_api_hashrate (ACCESS_TOKEN Bearer handled there, token never
-# logged) and _read_temp (THERMAL_ZONE/TUNE_TEMP_CMD overrides handled there).
+_watchdog_thermal_floor() {
+    local m t
+    m=$(jq -r '.max_temp_c // empty' "$CONFIG_JSON" 2>/dev/null || true) && _uint_in_range "$m" 40 110 && t=$(_read_temp) && [ -n "$t" ] || return 0
+    awk -v t="$t" -v m="$m" 'BEGIN { exit !(t > m) }' && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null || return 0
+    sudo systemctl stop "$SERVICE_NAME" 2>/dev/null || {
+        warn "watchdog: the config does not validate and temp ${t}°C is above max_temp_c=${m}°C, but stopping $SERVICE_NAME failed — will retry."
+        return 0
+    }
+    [ -n "${WORKER_ROOT:-}" ] && touch "$WORKER_ROOT/watchdog.thermal-hold" 2>/dev/null || warn "watchdog: no thermal-hold marker written; start $SERVICE_NAME by hand once the config is fixed."
+    warn "watchdog: the config does not validate, but temp ${t}°C is above max_temp_c=${m}°C — miner stopped."
+}
+
 watchdog() {
     if [ "$OS_TYPE" != "Linux" ]; then
         error "watchdog drives the live systemd service and is only supported on Linux."
     fi
-    parse_config
+    trap _watchdog_thermal_floor EXIT
+    RIGFORGE_TOLERATE_DONATION_TOR=1 parse_config
+    trap - EXIT
+    if [ "${DONATION_TOR_CONFLICT:-0}" = 1 ]; then
+        warn "watchdog: DONATION is $DONATION while Tor is in effect, so setup, upgrade and apply refuse this config until DONATION is 0; the thermal stop and wedge recovery still run."
+    fi
     local fails_f="$WORKER_ROOT/watchdog.fails" hold_f="$WORKER_ROOT/watchdog.thermal-hold" t hr f
     t=$(_read_temp)
-    # Thermal hold first: WE stopped the miner, so the not-active check below must not short-circuit
-    # the recovery. Start again only once we're 5°C under the cutoff (or the cutoff was removed).
     if [ -f "$hold_f" ]; then
+        local lift_reason=""
         if [ -z "$MAX_TEMP_C" ]; then
-            rm -f "$hold_f"
-            sudo systemctl start "$SERVICE_NAME" 2>/dev/null || true
-            log "watchdog: max_temp_c is no longer set — thermal hold lifted, miner started."
+            lift_reason="max_temp_c is no longer set"
         elif [ -n "$t" ] && awk -v t="$t" -v m="$MAX_TEMP_C" 'BEGIN { exit !(t < m - 5) }'; then
+            lift_reason="temp ${t}°C is below $((MAX_TEMP_C - 5))°C"
+        fi
+        if [ -n "$lift_reason" ]; then
+            _shared_host_start_guard
+            if ! sudo systemctl start "$SERVICE_NAME" 2>/dev/null; then
+                warn "watchdog: failed to start $SERVICE_NAME — thermal hold retained; will retry."
+                return 0
+            fi
             rm -f "$hold_f"
-            sudo systemctl start "$SERVICE_NAME" 2>/dev/null || true
-            log "watchdog: temp ${t}°C is below $((MAX_TEMP_C - 5))°C — thermal hold lifted, miner started."
+            log "watchdog: $lift_reason — thermal hold lifted, miner started."
         else
+            if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null && ! sudo systemctl stop "$SERVICE_NAME" 2>/dev/null; then
+                warn "watchdog: thermal hold active, but stopping $SERVICE_NAME failed — will retry."
+                return 0
+            fi
             log "watchdog: thermal hold active (temp ${t:-unreadable}°C, resumes below $((MAX_TEMP_C - 5))°C) — miner stays stopped."
         fi
         return 0
@@ -4899,28 +4583,23 @@ watchdog() {
         log "watchdog: $SERVICE_NAME is not active — dead-process recovery is systemd's (Restart=). Nothing to do."
         return 0
     fi
-    # Thermal cutoff (opt-in). An unreadable temp skips this — a missing sensor must not stop a
-    # healthy miner.
     if [ -n "$MAX_TEMP_C" ] && [ -n "$t" ] && awk -v t="$t" -v m="$MAX_TEMP_C" 'BEGIN { exit !(t > m) }'; then
-        sudo systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+        if ! sudo systemctl stop "$SERVICE_NAME" 2>/dev/null; then
+            warn "watchdog: failed to stop $SERVICE_NAME at ${t}°C — will retry while above max_temp_c=${MAX_TEMP_C}°C."
+            return 0
+        fi
         touch "$hold_f"
         warn "watchdog: temp ${t}°C is above max_temp_c=${MAX_TEMP_C}°C — miner stopped (starts again below $((MAX_TEMP_C - 5))°C)."
         return 0
     fi
-    # Wedge check: the API probe returns empty (unreachable) or the live hashrate (a float). An
-    # unreachable API is a STRIKE, not a crash — _read_api_hashrate swallows curl's refused/timeout
-    # exit itself (#364), so this unguarded assignment can't errexit the check (verified on a rig:
-    # the old reader aborted here with exit 7, the current one returns empty). #210 needed a
-    # `|| true` here for exactly that; the reader now owns the guarantee, so the guard is gone.
     hr=$(_read_api_hashrate)
     if [ -z "$hr" ] || awk -v h="$hr" 'BEGIN { exit !(h == 0) }'; then
-        # Guard INSIDE the $( ): on bash 3.2 a caller-side `|| true` does NOT stop the ERR trap
-        # firing in the child, because 3.2 doesn't carry suppressed errexit into it (#210/#364).
         f=$(cat "$fails_f" 2>/dev/null || true)
         [[ "$f" =~ ^[0-9]+$ ]] || f=0
         f=$((f + 1))
         if [ "$f" -ge 2 ]; then
             rm -f "$fails_f"
+            _shared_host_start_guard
             sudo systemctl restart "$SERVICE_NAME" 2>/dev/null || true
             warn "watchdog: miner wedged ($f consecutive checks with 0 H/s or an unreachable API) — restarted."
         else
@@ -4933,40 +4612,13 @@ watchdog() {
     log "watchdog: healthy ($hr H/s)."
 }
 
-# bench (#11): run a one-off xmrig --bench and report the hashrate. A quick perf/health check.
-bench() {
-    parse_config
-    local bin="$WORKER_ROOT/xmrig/build/xmrig" cfg="$WORKER_ROOT/xmrig/build/config.json"
-    [ -x "$bin" ] || error "No built worker at $bin. Run 'setup' first."
-    local b="${BENCH:-1M}" out hr
-    log "Running 'xmrig --bench=$b' (this can take a minute or two)..."
-    out=$(_xmrig_bench "$bin" "$b" "$cfg")             # strips the API/pool/log-file and stops xmrig once done (#75)
-    hr=$(printf '%s' "$out" | _parse_hashrate) || true # empty when nothing hashed; handled below
-    # A healthy bench must (a) report a hashrate — proving the build ran, the config parsed and the
-    # RandomX dataset initialised — and (b) not have hit a fatal allocation/config error (XMRig's
-    # "MEMORY ALLOC FAILED" covers a failed dataset / HugePages / memlock allocation). On failure, echo
-    # the raw XMRig output so a broken build/config is diagnosable — this is what the release smoke
-    # check (tests/smoke.sh, #61) gates on.
-    if printf '%s' "$out" | grep -qiE 'MEMORY ALLOC FAILED|unable to (open|parse) config|error parsing config'; then
-        printf '%s\n' "$out" >&2
-        error "Benchmark hit a fatal memory/config error — see the XMRig output above."
-    fi
-    if [ -z "$hr" ]; then
-        printf '%s\n' "$out" >&2
-        error "Could not read a hashrate from the benchmark output — see the XMRig output above."
-    fi
-    log "Benchmark hashrate: $hr H/s"
-}
-
-# doctor (#45): verify the optimizations actually took effect. Read-only and best-effort — it never
-# changes the system, just reports PASS/WARN with actionable hints. Linux-only checks.
-_ck_ok() { echo -e "  ${C_GREEN}✓${C_RESET} $1"; }
-_ck_warn() { echo -e "  ${C_YELLOW}!${C_RESET} $1"; }
-_ck_info() { echo -e "  ${C_BLUE}∙${C_RESET} $1"; } # neutral context line (#78), not a pass/fail check
-# Read a /sys/class/dmi/id field (board/BIOS identity; world-readable). Empty if missing. #78.
+# shellcheck source=util/doctor-report.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/doctor-report.sh"
 _dmi() {
+    local v=""
     [ -r "$DMI_DIR/$1" ] || return 0
-    tr -d '\n' <"$DMI_DIR/$1" 2>/dev/null
+    { v=$(<"$DMI_DIR/$1"); } 2>/dev/null || true
+    printf '%s' "${v//$'\n'/}"
     return 0
 }
 
@@ -4991,7 +4643,7 @@ _cpu_eff_khz() {
     local f v sum=0 n=0
     for f in "$CPU_SYSFS"/cpu[0-9]*/cpufreq/scaling_cur_freq; do
         [ -r "$f" ] || continue
-        v=$(cat "$f" 2>/dev/null)
+        { v=$(<"$f"); } 2>/dev/null
         case "$v" in '' | *[!0-9]*) continue ;; esac
         sum=$((sum + v))
         n=$((n + 1))
@@ -5081,7 +4733,8 @@ _msr_detect_preset() { # -> preset name, or "" for unknown
 msr_apply() {
     [ "$OS_TYPE" = Linux ] || error "msr-apply writes Linux MSRs and is only supported on Linux."
     [ "$(id -u)" -eq 0 ] || error "msr-apply needs root (it writes /dev/cpu/*/msr) — it is normally run by the systemd unit."
-    parse_config >/dev/null
+    RIGFORGE_TOLERATE_DONATION_TOR=1 parse_config >/dev/null
+    [ "${SHARED_HOST:-false}" != true ] || error "MSR tuning is disabled in shared_host."
     local preset regs reg val mask cpu old new
     preset=$(_msr_detect_preset)
     if [ -z "$preset" ]; then
@@ -5185,21 +4838,21 @@ _api_power_json() { # <hashrate|"">
     jq -n --arg w "$w" --arg hr "$hr" '{watts: (if $w == "" then null else ($w | tonumber) end), hs_per_watt: (if $w == "" or $hr == "" or ($w | tonumber) == 0 then null else (($hr | tonumber) / ($w | tonumber)) end)}'
 }
 
-# Tune/autotune state as JSON — the machine-readable sibling of _tune_history (same sources, same
-# systemctl reads). Every jq program here is single-line: kcov cannot attribute in-string lines.
 _api_tune_json() {
     local ovr="$WORKER_ROOT/tune-overrides.json" logf="$WORKER_ROOT/rigforge-tune.json"
-    local applied=null target=null best=null n=null aten=false atgt="" asched="" anext=""
-    if [ -s "$ovr" ] && jq -e . "$ovr" >/dev/null 2>&1; then applied=$(cat "$ovr"); fi
-    if [ -s "$logf" ] && jq -e . "$logf" >/dev/null 2>&1; then
-        target=$(jq -c '.target // null' "$logf" 2>/dev/null || echo null)
-        best=$(jq -c '.best.hashrate // null' "$logf" 2>/dev/null || echo null)
-        n=$(jq -c '.results | length' "$logf" 2>/dev/null || echo null)
+    local applied="" target=null best=null n=null aten=false atgt="" asched="" anext="" logc=""
+    [ -f "$ovr" ] && { [ ! -L "$ovr" ] && [ "$ovr" -ef /dev/fd/9 ] && IFS= read -r -d '' applied <&9; } 2>/dev/null 9<"$ovr" || true
+    [ -n "$applied" ] && applied=$(jq -ce . <<<"$applied" 2>/dev/null) || applied=null
+    [ -f "$logf" ] && { [ ! -L "$logf" ] && [ "$logf" -ef /dev/fd/9 ] && IFS= read -r -d '' logc <&9; } 2>/dev/null 9<"$logf" || true
+    if [ -n "$logc" ] && jq -e . <<<"$logc" >/dev/null 2>&1; then
+        target=$(jq -c '.target // null' <<<"$logc" 2>/dev/null || echo null)
+        best=$(jq -c '.best.hashrate // null' <<<"$logc" 2>/dev/null || echo null)
+        n=$(jq -c '.results | length' <<<"$logc" 2>/dev/null || echo null)
     fi
     if [ "$OS_TYPE" = Linux ] && command -v systemctl >/dev/null 2>&1 && systemctl cat rigforge-autotune.timer >/dev/null 2>&1; then
         aten=true
-        atgt=$(systemctl cat rigforge-autotune.service 2>/dev/null | sed -nE 's/^Environment=AUTOTUNE_TARGET=//p' | head -1)
-        asched=$(systemctl cat rigforge-autotune.timer 2>/dev/null | sed -nE 's/^OnCalendar=//p' | head -1)
+        atgt=$(_unit_value rigforge-autotune.service Environment=AUTOTUNE_TARGET=)
+        asched=$(_unit_value rigforge-autotune.timer OnCalendar=)
         anext=$(systemctl show rigforge-autotune.timer -p NextElapseUSecRealtime --value 2>/dev/null || true)
     fi
     jq -n --argjson applied "$applied" --argjson target "$target" --argjson best "$best" --argjson n "$n" --argjson aten "$aten" --arg atgt "$atgt" --arg asched "$asched" --arg anext "$anext" '{applied: $applied, target: $target, last_best_hs: $best, candidates_tried: $n, autotune: {enabled: $aten, target: (if $atgt == "" then null else $atgt end), schedule: (if $asched == "" then null else $asched end), next: (if $anext == "" then null else $anext end)}}'
@@ -5210,8 +4863,8 @@ _health_json() {
     local sa=false hp_total="" hp1g="" gov="" msr_st="" wr="" logf="" mem pop nch spd rated smt="" bv="" bn="" pct="" thr=null xmp=null effk maxk
     if [ "$OS_TYPE" = Linux ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then sa=true; fi
     hp_total=$(awk '/^HugePages_Total:/ {print $2}' "$MEMINFO" 2>/dev/null || true)
-    hp1g=$(cat "$HUGEPAGES_1G_NR" 2>/dev/null || true)
-    gov=$(cat "$GOVERNOR_FILE" 2>/dev/null || true)
+    { hp1g=$(<"$HUGEPAGES_1G_NR"); } 2>/dev/null || true
+    { gov=$(<"$GOVERNOR_FILE"); } 2>/dev/null || true
     wr=$(_worker_root_from_config)
     [ -n "$wr" ] && logf=$(jq -r '."log-file" // empty' "$wr/xmrig/build/config.json" 2>/dev/null || true)
     msr_st=$(_msr_log_status "${logf:-/nonexistent}" | cut -f1)
@@ -5220,11 +4873,11 @@ _health_json() {
     if [ "${rated:-0}" -gt 0 ] 2>/dev/null && [ "${spd:-0}" -gt 0 ] 2>/dev/null; then
         if [ "$spd" -lt "$rated" ]; then xmp=false; else xmp=true; fi
     fi
-    smt=$(cat "$SMT_CONTROL" 2>/dev/null || true)
+    { smt=$(<"$SMT_CONTROL"); } 2>/dev/null || true
     bv=$(_dmi board_vendor)
     bn=$(_dmi board_name)
     if [ "$sa" = true ]; then
-        maxk=$(cat "$CPUFREQ_MAX" 2>/dev/null || true)
+        { maxk=$(<"$CPUFREQ_MAX"); } 2>/dev/null || true
         effk=$(_cpu_eff_khz)
         if [ -n "$effk" ] && [ "${maxk:-0}" -gt 0 ] 2>/dev/null; then
             pct=$((effk * 100 / maxk))
@@ -5246,7 +4899,7 @@ _watchdog_json() {
     fi
     wr=$(_worker_root_from_config)
     [ -n "$wr" ] && [ -f "$wr/watchdog.thermal-hold" ] && hold=true
-    strikes=$(cat "$wr/watchdog.fails" 2>/dev/null || true)
+    { strikes=$(<"$wr/watchdog.fails"); } 2>/dev/null || true
     [[ "$strikes" =~ ^[0-9]+$ ]] || strikes=0
     t=$(_read_temp 2>/dev/null || true)
     jq -n --argjson hold "$hold" --arg mt "${MAX_TEMP_C:-}" --arg t "$t" --arg s "$strikes" '{mode: "enabled", thermal_hold: $hold, max_temp_c: (if $mt == "" then null else ($mt | tonumber) end), resumes_below_c: (if $mt == "" then null else (($mt | tonumber) - 5) end), temp_c: (if $t == "" then null else ($t | tonumber) end), strikes: ($s | tonumber)}'
@@ -5263,12 +4916,10 @@ _writable_config_canonical() {
     local pools
     pools=$(jq -c '.pools // []' "$CONFIG_JSON" 2>/dev/null || echo '[]')
     [ -n "$pools" ] || pools='[]'
-    jq -Sn --argjson pools "$pools" --argjson don "${DONATION:-1}" --arg at "${AUTOTUNE_MODE:-disabled}" --arg wd "${WATCHDOG_MODE:-disabled}" --argjson wi "${WATCHDOG_INTERVAL_MIN:-5}" --arg mt "${MAX_TEMP_C:-}" '{pools: $pools, DONATION: $don, autotune: $at, watchdog: $wd, watchdog_interval_min: $wi, max_temp_c: (if $mt == "" then null else ($mt | tonumber) end)}'
+    jq -Sn --slurpfile pools /dev/fd/3 --argjson don "${DONATION:-0}" --arg at "${AUTOTUNE_MODE:-disabled}" --arg wd "${WATCHDOG_MODE:-disabled}" --argjson wi "${WATCHDOG_INTERVAL_MIN:-5}" --arg mt "${MAX_TEMP_C:-}" '{pools: $pools[0], DONATION: $don, autotune: $at, watchdog: $wd, watchdog_interval_min: $wi, max_temp_c: (if $mt == "" then null else ($mt | tonumber) end)}' 3<<<"$pools"
 }
 
-# #254: a short content hash of the canonical writable config — the load-bearing "did it change"
-# signal a polling consumer compares against. Changes iff the effective writable config changes.
-_writable_config_hash() { _sha256 <(_writable_config_canonical) | cut -c1-16; }
+_writable_config_hash() { _writable_config_canonical | RIGFORGE_KEY_OWNER="$REAL_USER" "${RIGFORGE_LIB:-$(_script_dir)}/util/revision-key.sh" "${RIGFORGE_REVISION_KEY:-$(_state_dir)/.rigforge-revision-key}" || :; }
 
 # #253: the MASKED view for the open feed — no pool credential is ever served on the token-optional
 # read. #415: a SET secret is masked to the {"__secret__": true} sentinel rather than deleted
@@ -5280,7 +4931,7 @@ _writable_config_hash() { _sha256 <(_writable_config_canonical) | cut -c1-16; }
 # back to the stored value. A key that is unset — or holds anything but a non-empty string — stays
 # ABSENT, so "no marker" means "there is nothing here to keep", and the value itself never leaves.
 _api_config_json() {
-    _writable_config_canonical | jq -c 'def mask($k): if (.[$k] | type) == "string" and .[$k] != "" then .[$k] = {"__secret__": true} else del(.[$k]) end; .pools = [.pools[]? | if type == "object" then mask("pass") | mask("tls-fingerprint") else . end]'
+    _writable_config_canonical | jq -c --argjson overlay "$XMRIG_OVERLAY" '(if $overlay == {} then . else .xmrig = $overlay end) | def mask($k): if (.[$k] | type) == "string" and .[$k] != "" then .[$k] = {"__secret__": true} else del(.[$k]) end; .pools = [.pools[]? | if type == "object" then mask("pass") | mask("tls-fingerprint") else . end]'
 }
 
 # #254: config-change provenance marker. Stamped by every path that rewrites the writable config
@@ -5292,7 +4943,7 @@ _stamp_config_meta() { # <source> [change_id] — record provenance IFF the writ
     # Self-sufficient + error-isolated: parse the current config.json in a subshell, so this is safe to
     # call from restore/apply/control regardless of whether the caller has parsed (and a bad config
     # can't abort the caller).
-    newrev=$( (parse_config >/dev/null 2>&1 && _writable_config_hash) 2>/dev/null) || newrev=""
+    newrev=$( (RIGFORGE_TOLERATE_DONATION_TOR=1 parse_config >/dev/null 2>&1 && _writable_config_hash) 2>/dev/null) || newrev=""
     [ -n "$newrev" ] || return 0
     oldrev=$(jq -r '.revision // ""' "$CONFIG_META_FILE" 2>/dev/null || echo "")
     [ "$newrev" = "$oldrev" ] && return 0
@@ -5315,26 +4966,37 @@ _api_config_meta_json() {
 _api_control_json() {
     jq -c '{change_id, status, reason}' "${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}/status.json" 2>/dev/null || echo null
 }
-_api_control_history_json() { for f in "${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}/changes"/*.json; do [ -f "$f" ] && jq -c '{change_id, status, reason}' "$f" 2>/dev/null; done | jq -cs '.' || true; } # #519: per-file so one malformed entry drops only itself; || true as the loop's rc leaks through pipefail
-_api_rigforge_block() {                                                                                                                                                                                            # <hashrate|"">
-    jq -n --arg v "$(cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo unknown)" --arg xv "$XMRIG_VERSION" --arg xc "$XMRIG_COMMIT" --argjson tune "$(_api_tune_json)" --argjson power "$(_api_power_json "$1")" --argjson health "$(_health_json)" --argjson watchdog "$(_watchdog_json)" --argjson config "$(_api_config_json)" --argjson config_meta "$(_api_config_meta_json)" --argjson control "$(_api_control_json)" --argjson control_history "$(_api_control_history_json)" '{version: $v, xmrig_version: $xv, xmrig_commit: $xc, tune: $tune, power: $power, health: $health, watchdog: $watchdog, config: $config, config_meta: $config_meta, control: $control, control_history: $control_history}'
+_api_control_history_json() {
+    local f fs=(/dev/null)
+    for f in "${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}/changes"/*.json; do [ -f "$f" ] && fs+=("$f"); done
+    jq -cn '[inputs | {change_id, status, reason}]' "${fs[@]}" 2>/dev/null || for f in "${fs[@]}"; do jq -c '{change_id, status, reason}' "$f" 2>/dev/null; done | jq -cs '.' || true
 }
-# Produce response bodies atomically; the idle timer keeps probes off the request path (#164).
+_api_rigforge_block() {
+    local ver stamp
+    { ver=$(<"$(_lib_dir)/VERSION"); } 2>/dev/null || ver=unknown
+    { stamp=$(<"$(_lib_dir)/RIGFORGE_REF"); } 2>/dev/null || stamp=""
+    jq -n --arg v "$ver" --arg appliance "$RIGFORGE_APPLIANCE" --arg stamp "$stamp" --arg os "$(_feed_os_version)" --arg rid "${RIG_ID:-}" --arg xv "$XMRIG_VERSION" --arg xc "$XMRIG_COMMIT" --argjson tune "$(_api_tune_json)" --argjson power "$(_api_power_json "$1")" --argjson health "$(_health_json)" --argjson watchdog "$(_watchdog_json)" --argjson config "$(_api_config_json)" --argjson config_meta "$(_api_config_meta_json)" --argjson control "$(_api_control_json)" --argjson control_history "$(_api_control_history_json)" '{version: $v, appliance: ($appliance == "1"), stamp: (if $stamp == "" then null else $stamp end), os_version: (if $os == "" then null else $os end), rig_id: (if $rid == "" then null else $rid end), xmrig_version: $xv, xmrig_commit: $xc, tune: $tune, power: $power, health: $health, watchdog: $watchdog, config: $config, config_meta: $config_meta, control: $control, control_history: $control_history}'
+}
 api_refresh() {
     [ "$OS_TYPE" = Linux ] || error "api-refresh is driven by the rigforge-api-refresh systemd timer and is Linux-only."
-    parse_config >/dev/null
-    local dir="${RIGFORGE_API_DATA:-/run/rigforge-api}" sum hr rf body generated_at
+    RIGFORGE_TOLERATE_DONATION_TOR=1 parse_config >/dev/null
+    local dir="${RIGFORGE_API_DATA:-/run/rigforge-api}" sum hr rf body generated_at rc=0
     mkdir -p "$dir"
     generated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     sum=$(_read_api_summary || true)
     printf '%s' "$sum" | jq -e . >/dev/null 2>&1 || sum=""
     hr=$(printf '%s' "$sum" | jq -r '.hashrate.total[0] // empty' 2>/dev/null || true)
     rf=$(_api_rigforge_block "$hr")
-    # Preserve every XMRig field and add one namespaced key; health still serves if XMRig is down.
+    if [ "${DONATION_TOR_CONFLICT:-0}" = 1 ]; then
+        rf=$(jq -c '.health.config_conflict = "DONATION above 0 while Tor is in effect; setup, upgrade and apply refuse this config until DONATION is 0"' <<<"$rf")
+    fi
     if [ -n "$sum" ]; then body=$(jq -n --arg g "$generated_at" --argjson x "$sum" --argjson r "$rf" '$x + {generated_at: $g, rigforge: $r}'); else body=$(jq -n --arg g "$generated_at" --argjson r "$rf" '{generated_at: $g, rigforge: ($r + {xmrig_api: "unreachable"})}'); fi
-    printf '%s' "$body" >"$dir/summary.json.tmp.$$" && mv -f "$dir/summary.json.tmp.$$" "$dir/summary.json"
-    printf '%s' "$rf" | jq -c --arg g "$generated_at" '.health + {watchdog: .watchdog, generated_at: $g}' >"$dir/health.json.tmp.$$" && mv -f "$dir/health.json.tmp.$$" "$dir/health.json"
-    printf '%s' "$rf" | jq -c '.tune' >"$dir/tune.json.tmp.$$" && mv -f "$dir/tune.json.tmp.$$" "$dir/tune.json"
+    if _active_daemon_pool "${sum:-null}" >/dev/null; then body=$(jq '.connection.mode = "daemon"' <<<"$body"); fi
+    printf '%s' "$body" >"$dir/summary.json.tmp.$$" && jq -c --argjson identity "$(_api_identity_json)" '.rigforge.identity = $identity' "$dir/summary.json.tmp.$$" >"$dir/summary-authed.json.tmp.$$" && mv -f "$dir/summary.json.tmp.$$" "$dir/summary.json" && mv -f "$dir/summary-authed.json.tmp.$$" "$dir/summary-authed.json" || rc=1
+    printf '%s' "$rf" | jq -c --arg g "$generated_at" '.health + {watchdog: .watchdog, generated_at: $g}' >"$dir/health.json.tmp.$$" && mv -f "$dir/health.json.tmp.$$" "$dir/health.json" || rc=1
+    printf '%s' "$rf" | jq -c '.tune' >"$dir/tune.json.tmp.$$" && mv -f "$dir/tune.json.tmp.$$" "$dir/tune.json" || rc=1
+    rm -f "$dir"/*.tmp."$$"
+    return "$rc"
 }
 _api_refresh_status() {
     local file="${RIGFORGE_API_DATA:-/run/rigforge-api}/summary.json" next last refresh_state stamp mtime now age i
@@ -5376,18 +5038,13 @@ _api_refresh_status() {
     printf 'sister feed refresh scheduled (next: %s; last: %s; payload age: %ss)' "$next" "${last:-never}" "$age"
 }
 # --- Doctor: one-stop health check ---
-# Pool-connection probe (#343), shared by doctor and apply.
-# The miner's own pool verdict from local /2/summary (API_CMD hook + _read_api_summary auth). One TSV line:
-#   connected <pool> <conn_uptime_s> <accepted>   — a stratum connection is live
-#   disconnected <pool> <failures>                — miner answers, but no live connection
-#   api-down                                      — no parseable summary (API unreachable)
-# connection.uptime is XMRig's seconds-since-connect: positive exactly while a pool connection is
-# live, 0 while it retries (DNS failure, refused, pool down) — the signal #343 found missing. We
-# read the miner's view rather than dialing the pool ourselves: a second dial from this script can
-# disagree with the miner's (proxied, TLS) one, and the miner is the party that has to be connected.
 _pool_conn_status() {
-    local body pool cup fails acc
+    local body pool cup fails acc daemon_pool
     body=$(_read_api_summary)
+    if daemon_pool=$(_active_daemon_pool "${body:-null}"); then
+        _daemon_node_status "$daemon_pool"
+        return 0
+    fi
     if ! printf '%s' "$body" | jq -e '.connection' >/dev/null 2>&1; then
         echo api-down
         return 0
@@ -5418,119 +5075,148 @@ _tcp_probe() { # <host> <port>
     fi
 }
 
+_check_donation() {
+    local want got
+    want=$(jq -r '.DONATION // 0' "$CONFIG_JSON" 2>/dev/null) || return 0
+    _uint_in_range "$want" 0 100 || return 0
+    got=$(_read_api_summary | jq -er '.donate_level | select(type == "number" and . >= 0 and . <= 100 and floor == .)' 2>/dev/null) || got=""
+    if [ -z "$got" ]; then
+        _ck_info "XMRig donation level unavailable — cannot verify DONATION" donation
+    elif [ "$got" != "$want" ]; then
+        _ck_warn "XMRig donate_level $got differs from DONATION $want — upgrade an older build, then apply and restart" donation
+        return 1
+    else
+        _ck_ok "XMRig donate_level matches DONATION ($want%)" donation
+    fi
+}
+
 doctor() {
     cmd_version
+    local issues=0
+    if [ -f "$CONFIG_JSON" ]; then
+        _shared_host_parse
+        if [ "$SHARED_HOST" = true ]; then _shared_host_report || issues=$((issues + 1)); fi
+    fi
     if [ "$OS_TYPE" != "Linux" ]; then
         warn "doctor's health checks are Linux-only (this host is $OS_TYPE)."
-        return 0
+        return "$issues"
     fi
     log "Checking the worker (read-only)..."
-    local issues=0
+    log "XMRig overlay keys: $(_xmrig_overlay_pins "$(jq -c 'if (.xmrig | type) == "object" then .xmrig else {} end' "$CONFIG_JSON" 2>/dev/null || echo '{}')")"
 
+    _config_apply_check
     case "$(jq -r 'if (.control | tostring) | test("^(enabled|true|on)$") then "enabled" else (.api // "disabled") end' "$CONFIG_JSON" 2>/dev/null || true)" in # #507: doctor has no parse_config, so it re-derives control's api implication here
     enabled | true | on)
         local refresh_state
-        if refresh_state=$(_api_refresh_status); then _ck_ok "$refresh_state"; else
-            _ck_warn "$refresh_state"
+        if refresh_state=$(_api_refresh_status); then _ck_ok "$refresh_state" api-refresh; else
+            _ck_warn "$refresh_state" api-refresh
             issues=$((issues + 1))
         fi
         ;;
     esac
 
-    # Service active?
+    _pkg_upgrade_doctor || issues=$((issues + 1))
     local svc_up=n
     if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
         svc_up=y
-        _ck_ok "service '$SERVICE_NAME' is active"
+        _ck_ok "service '$SERVICE_NAME' is active" service
     else
-        _ck_warn "service '$SERVICE_NAME' is not active — start it with: sudo $0 start"
+        _ck_warn "service '$SERVICE_NAME' is not active — start it with: sudo $0 start" service
         issues=$((issues + 1))
     fi
 
-    # Use the live miner verdict when running; a stopped miner can only support a TCP probe.
     if [ -f "$CONFIG_JSON" ]; then
-        local pc_st="" pc_pool="" pc_n1="" pc_n2="" pool0 ph pp proxy
+        local pc_st="" pc_pool="" pc_n1="" pc_n2="" pool0 ph pp proxy daemon_pool pa
         pool0=$(jq -r '.pools[0].url // empty' "$CONFIG_JSON" 2>/dev/null || true)
-        # Advisory only: a listening TCP socket does not prove SOCKS/Tor or mining works.
+        _doctor_tor_socks5
         while IFS= read -r proxy; do
             (_validate_host_port "$proxy" "Pool socks5" 9050) >/dev/null 2>&1 || {
-                _ck_warn "configured SOCKS proxy has an invalid host:port — check pools[].socks5"
+                _ck_warn "configured SOCKS proxy has an invalid host:port — check pools[].socks5" socks-proxy
                 continue
             }
             ph=${proxy%:*}
             pp=${proxy##*:}
             ph=${ph#\[}
             ph=${ph%\]}
-            _tcp_probe "$ph" "$pp" || _ck_warn "configured SOCKS proxy is unreachable (TCP connect failed) — check pools[].socks5 and install/start Tor if needed"
-            # Reject control characters before line framing can split one invalid value into valid ones.
+            _tcp_probe "$ph" "$pp" || _ck_warn "configured SOCKS proxy is unreachable (TCP connect failed) — check pools[].socks5 and install/start Tor if needed" socks-proxy
         done < <(jq -r '[.pools[]? | select(.enabled != false) | .socks5 | select(. != null and . != "")] | unique[] | if type == "string" and (test("[[:cntrl:]]") | not) then . else "invalid proxy" end' "$CONFIG_JSON" 2>/dev/null)
         if [ "$svc_up" = y ]; then
+            pa=$(ACCESS_TOKEN="$(jq -r '.ACCESS_TOKEN // empty' "$CONFIG_JSON" 2>/dev/null || true)" _read_api_summary | _pool_algorithm)
+            [ -n "$pa" ] && _ck_info "Algorithm: $pa" pool-algorithm
+            if ! ACCESS_TOKEN="$(jq -r '.ACCESS_TOKEN // empty' "$CONFIG_JSON" 2>/dev/null || true)" _check_donation; then
+                issues=$((issues + 1))
+            fi
             IFS="$(printf '\t')" read -r pc_st pc_pool pc_n1 pc_n2 <<EOF
 $(ACCESS_TOKEN="$(jq -r '.ACCESS_TOKEN // empty' "$CONFIG_JSON" 2>/dev/null || true)" _pool_conn_status)
 EOF
             case "$pc_st" in
+            daemon | daemon-down)
+                _doctor_daemon_status "$(printf '%s\t%s\t%s\t%s' "$pc_st" "$pc_pool" "$pc_n1" "$pc_n2")" || issues=$((issues + 1))
+                ;;
             connected)
-                _ck_ok "pool connection live: $pc_pool (up $(_render_duration "${pc_n1:-0}"), ${pc_n2:-0} share(s) accepted)"
+                _ck_ok "pool connection live: $pc_pool (up $(_render_duration "${pc_n1:-0}"), ${pc_n2:-0} share(s) accepted)" pool-connection
                 ;;
             disconnected)
                 { [ -n "$pc_pool" ] && [ "$pc_pool" != "?" ]; } || pc_pool="${pool0:-?}"
-                _ck_warn "miner is running but has NO live pool connection (pool: $pc_pool, ${pc_n1:-0} failed attempt(s)) — the rig is not mining; check pools[0].url in config.json and '$0 logs'"
+                _ck_warn "miner is running but has NO live pool connection (pool: $pc_pool, ${pc_n1:-0} failed attempt(s)) — the rig is not mining; check pools[0].url in config.json and '$0 logs'" pool-connection
                 issues=$((issues + 1))
                 ;;
             *)
-                _ck_info "worker API not reachable at 127.0.0.1:8080 — can't verify the pool connection (the miner may still be starting; re-run doctor shortly)"
+                _ck_info "worker API not reachable at 127.0.0.1:8080 — can't verify the pool connection (the miner may still be starting; re-run doctor shortly)" pool-connection
                 ;;
             esac
+        elif daemon_pool=$(_active_daemon_pool); then
+            _doctor_daemon_status "$(_daemon_node_status "$daemon_pool")" || issues=$((issues + 1))
         elif [ -n "$(jq -r '.pools[0].socks5 // empty' "$CONFIG_JSON" 2>/dev/null)" ]; then
-            _ck_info "miner stopped — can't verify the pool connection through SOCKS until it starts"
+            _ck_info "miner stopped — can't verify the pool connection through SOCKS until it starts" pool-connection
         elif [ -n "$pool0" ]; then
             ph=${pool0#*://}
             pp=${ph##*:}
             ph=${ph%:*}
             if [[ "$pp" =~ ^[0-9]+$ ]]; then
                 if _tcp_probe "$ph" "$pp"; then
-                    _ck_info "pool $ph:$pp accepts TCP connections (miner stopped — the live check runs once it's started)"
+                    _ck_info "pool $ph:$pp accepts TCP connections (miner stopped — the live check runs once it's started)" pool-connection
                 else
-                    _ck_warn "pool $ph:$pp is unreachable (TCP connect failed) — the rig cannot mine until pools[0].url points at a reachable pool"
+                    _ck_warn "pool $ph:$pp is unreachable (TCP connect failed) — the rig cannot mine until pools[0].url points at a reachable pool" pool-connection
                     issues=$((issues + 1))
                 fi
             fi
         fi
     fi
 
-    # HugePages reserved? (the single biggest lever; needs a reboot after setup)
-    local hp
-    hp=$(awk '/^HugePages_Total:/ {print $2; exit}' "$MEMINFO" 2>/dev/null)
-    if [ -n "$hp" ] && [ "$hp" -gt 0 ] 2>/dev/null; then
-        _ck_ok "HugePages reserved (HugePages_Total=$hp)"
-    else
-        _ck_warn "HugePages not reserved — reboot after setup (the GRUB change needs a reboot)"
-        issues=$((issues + 1))
-    fi
+    _doctor_placement "$svc_up"
+    _check_randomx_memory "$svc_up" || issues=$((issues + 1))
+    if [ "${SHARED_HOST:-false}" != true ]; then
+        local hp
+        hp=$(awk '/^HugePages_Total:/ {print $2; exit}' "$MEMINFO" 2>/dev/null)
+        if [ -n "$hp" ] && [ "$hp" -gt 0 ] 2>/dev/null; then
+            _ck_ok "HugePages reserved (HugePages_Total=$hp)" hugepages
+        else
+            _ck_warn "HugePages not reserved — reboot after setup (the GRUB change needs a reboot)" hugepages
+            issues=$((issues + 1))
+        fi
 
-    # 1GB HugePages (optional bonus)
-    local g=0
-    [ -f "$HUGEPAGES_1G_NR" ] && g=$(cat "$HUGEPAGES_1G_NR" 2>/dev/null || echo 0)
-    if [ "${g:-0}" -gt 0 ] 2>/dev/null; then
-        _ck_ok "1GB HugePages reserved ($g)"
-    else
-        _ck_warn "1GB HugePages not reserved (optional; needs a pdpe1gb CPU + reboot)"
-    fi
+        local g=0
+        [ -f "$HUGEPAGES_1G_NR" ] && g=$(cat "$HUGEPAGES_1G_NR" 2>/dev/null || echo 0)
+        if [ "${RX_MODE:-}" = light ]; then
+            _ck_info "1GB HugePages disabled in RandomX light mode" hugepages-1gb
+        elif [ "${g:-0}" -gt 0 ] 2>/dev/null; then
+            _ck_ok "1GB HugePages reserved ($g)" hugepages-1gb
+        else
+            _ck_warn "1GB HugePages not reserved (optional; needs a pdpe1gb CPU + reboot)" hugepages-1gb
+        fi
 
-    # CPU ISA support (#338): a rig without AES-NI mines at soft-AES speed (~4x slower) with no
-    # error anywhere — exactly the "silently failing" #1's acceptance criterion forbids, so it's a
-    # counted issue. Missing AVX2 only slows dataset init: advisory. Quiet when there's no x86
-    # flags line to judge (unknown, not unsupported).
+    fi
     local miss_isa
     miss_isa=$(_cpu_missing_isa)
     if [[ " $miss_isa " == *" aes "* ]]; then
-        _ck_warn "CPU has no AES-NI — RandomX runs soft AES, roughly 4x slower; this hardware cannot mine at a competitive rate"
+        _ck_warn "CPU has no AES-NI — RandomX runs soft AES, roughly 4x slower; this hardware cannot mine at a competitive rate" cpu-aes
         issues=$((issues + 1))
     else
         # The ok line only when there IS a flags line to have judged; no flags line = unknown, say nothing.
-        grep -q '^flags' "$CPUINFO" 2>/dev/null && _ck_ok "CPU supports AES-NI (hardware RandomX path)" || true
+        grep -q '^flags' "$CPUINFO" 2>/dev/null && _ck_ok "CPU supports AES-NI (hardware RandomX path)" cpu-aes || true
     fi
-    [[ " $miss_isa " == *" avx2 "* ]] && _ck_info "CPU has no AVX2 — dataset init is slower (steady-state hashrate unaffected)"
+    [[ " $miss_isa " == *" avx2 "* ]] && _ck_info "CPU has no AVX2 — dataset init is slower (steady-state hashrate unaffected)" cpu-avx2
     # Resolve the configured log once — appliance mode intentionally has no persistent file log (#477).
     local wr="" log_file="" live_log_cfg=""
     if [ -f "$CONFIG_JSON" ]; then
@@ -5548,21 +5234,21 @@ EOF
         local svc_user
         svc_user=$(systemctl show -p User --value "$SERVICE_NAME" 2>/dev/null || true)
         if [ "$svc_user" = "$cfg_mu" ]; then
-            _ck_ok "miner runs unprivileged as '$cfg_mu' (miner_user)"
+            _ck_ok "miner runs unprivileged as '$cfg_mu' (miner_user)" miner-user
         elif [ -n "$svc_user" ]; then
-            _ck_warn "config sets miner_user='$cfg_mu' but the unit runs as '$svc_user' — re-run 'sudo $0 apply'"
+            _ck_warn "config sets miner_user='$cfg_mu' but the unit runs as '$svc_user' — re-run 'sudo $0 apply'" miner-user
             issues=$((issues + 1))
         fi
-        if [ -n "$wr" ] && [ -f "$wr/.rigforge-msr-preset" ]; then
+        if [ "${SHARED_HOST:-false}" != true ] && [ -n "$wr" ] && [ -f "$wr/.rigforge-msr-preset" ]; then
             local _mp
             _mp=$(cat "$wr/.rigforge-msr-preset" 2>/dev/null || true)
             _msr_rdmsr_verify "$_mp"
             if [ "$_MSR_TOTAL" -gt 0 ] && [ "$_MSR_OK" = "$_MSR_TOTAL" ]; then
-                _ck_ok "root-side MSR preset '$_mp' verified by register read-back ($_MSR_OK/$_MSR_TOTAL)"
+                _ck_ok "root-side MSR preset '$_mp' verified by register read-back ($_MSR_OK/$_MSR_TOTAL)" msr-root-preset
             elif [ "$_MSR_UNREAD" = "$_MSR_TOTAL" ]; then
-                _ck_info "root-side MSR preset '$_mp' recorded — run doctor as root for the register read-back"
+                _ck_info "root-side MSR preset '$_mp' recorded — run doctor as root for the register read-back" msr-root-preset
             else
-                _ck_warn "root-side MSR preset '$_mp': only $_MSR_OK/$_MSR_TOTAL registers match (bad:$_MSR_BAD)"
+                _ck_warn "root-side MSR preset '$_mp': only $_MSR_OK/$_MSR_TOTAL registers match (bad:$_MSR_BAD)" msr-root-preset
                 issues=$((issues + 1))
             fi
         fi
@@ -5573,11 +5259,11 @@ EOF
     local bin="$wr/xmrig/build/xmrig" sums="$wr/xmrig/.rigforge-sha256"
     if [ -n "$wr" ] && [ -f "$bin" ]; then
         if [ ! -f "$sums" ]; then
-            _ck_info "no build-time checksum recorded (older build) — the next setup/upgrade rebuild records one"
+            _ck_info "no build-time checksum recorded (older build) — the next setup/upgrade rebuild records one" binary-checksum
         elif [ "$(cat "$sums" 2>/dev/null)" = "$(_sha256 "$bin")" ]; then
-            _ck_ok "xmrig binary matches its build-time SHA-256 (unchanged since compile)"
+            _ck_ok "xmrig binary matches its build-time SHA-256 (unchanged since compile)" binary-checksum
         else
-            _ck_warn "xmrig binary CHANGED since it was built — re-run 'sudo $0 setup' to rebuild, or investigate how it changed"
+            _ck_warn "xmrig binary CHANGED since it was built — re-run 'sudo $0 setup' to rebuild, or investigate how it changed" binary-checksum
             issues=$((issues + 1))
         fi
     fi
@@ -5590,32 +5276,33 @@ EOF
     if [ -n "$live_cfg" ] && [ -f "$live_cfg" ]; then
         restricted=$(jq -r '.http.restricted' "$live_cfg" 2>/dev/null || true)
         if [ "$restricted" = "true" ]; then
-            _ck_ok "HTTP API is read-only (http.restricted=true in the live config)"
+            _ck_ok "HTTP API is read-only (http.restricted=true in the live config)" api-read-only
         else
-            _ck_warn "HTTP API is NOT read-only (http.restricted=${restricted:-unreadable}) — regenerate it with: sudo $0 apply"
+            _ck_warn "HTTP API is NOT read-only (http.restricted=${restricted:-unreadable}) — regenerate it with: sudo $0 apply" api-read-only
             issues=$((issues + 1))
         fi
     fi
 
-    # Combined exposure posture: open (tokenless) AND unscoped is the designed LAN default, but it
-    # deserves one loud advisory line. Advisory, not a counted issue.
     if [ -f "$CONFIG_JSON" ]; then
-        local cfg_tok cfg_scope cfg_extra_n
+        local cfg_tok cfg_scope cfg_extra_n cfg_mode
         cfg_tok=$(jq -r '.ACCESS_TOKEN // empty' "$CONFIG_JSON" 2>/dev/null || true)
         cfg_scope=$(jq -r '.api_allow_from // empty' "$CONFIG_JSON" 2>/dev/null || true)
         cfg_extra_n=$(jq -r '(.ACCESS_TOKENS // {}) | length' "$CONFIG_JSON" 2>/dev/null || echo 0)
         if [ -z "$cfg_tok" ] && [ -z "$cfg_scope" ]; then
-            _ck_info "API is open (no ACCESS_TOKEN) and unscoped (no api_allow_from) — fine on a trusted LAN; set one of them before this rig faces anything else"
+            _ck_info "API is open (no ACCESS_TOKEN) and unscoped (no api_allow_from) — fine on a trusted LAN; set one of them before this rig faces anything else" api-exposure
         else
-            _ck_ok "API exposure is limited (${cfg_tok:+token}${cfg_tok:+${cfg_scope:+ + }}${cfg_scope:+firewall scope})"
+            _ck_ok "API exposure is limited (${cfg_tok:+token}${cfg_tok:+${cfg_scope:+ + }}${cfg_scope:+firewall scope})" api-exposure
         fi
-        # #516: xmrig's :8080 is master-only; :8081/:8082 take any configured token. Never interpolate
-        # cfg_tok itself here — this line is a NAME/COUNT report, not a value one.
-        _ck_info "$(($([ -n "$cfg_tok" ] && echo 1 || echo 0) + cfg_extra_n)) access token(s) configured ($([ -n "$cfg_tok" ] && echo 1 || echo 0) master + $cfg_extra_n named in ACCESS_TOKENS); xmrig's own :8080 API carries $([ -n "$cfg_tok" ] && echo "ACCESS_TOKEN (the master)" || echo "no token (open)")"
+        _ck_info "$(($([ -n "$cfg_tok" ] && echo 1 || echo 0) + cfg_extra_n)) access token(s) configured ($([ -n "$cfg_tok" ] && echo 1 || echo 0) master + $cfg_extra_n named in ACCESS_TOKENS); xmrig's own :8080 API carries $([ -n "$cfg_tok" ] && echo "ACCESS_TOKEN (the master)" || echo "no token (open)")" access-tokens
+        cfg_mode=$(stat -c '%a' "$CONFIG_JSON" 2>/dev/null || stat -f '%Lp' "$CONFIG_JSON" 2>/dev/null || echo 600)
+        if [ $((8#$cfg_mode & 077)) -ne 0 ]; then
+            _ck_warn "config.json is readable by group or others (mode $cfg_mode) — it holds the access token and pool passwords; fix with: sudo chmod 600 $CONFIG_JSON" config-mode
+            issues=$((issues + 1))
+        else
+            _ck_ok "config.json is owner-only (mode $cfg_mode)" config-mode
+        fi
     fi
 
-    # Control receiver health (#278): probe the writable service when enabled; retry briefly because
-    # systemd marks the Python service active before it binds its socket on a busy miner.
     if [ -f "$CONFIG_JSON" ]; then
         local cfg_control
         cfg_control=$(jq -r '.control // "disabled"' "$CONFIG_JSON" 2>/dev/null || true)
@@ -5632,140 +5319,113 @@ EOF
                     [ "$i" = 5 ] || sleep 1
                 done
                 case "$ctl_code" in
-                200 | 503) _ck_ok "control receiver is active and responding (rigforge-control, :${ctl_port:-8082})" ;;
+                200 | 503) _ck_ok "control receiver is active and responding (rigforge-control, :${ctl_port:-8082})" control ;;
                 *)
-                    _ck_warn "control: enabled and rigforge-control is active, but :${ctl_port:-8082}/status isn't responding — check journalctl -u rigforge-control"
+                    _ck_warn "control: enabled and rigforge-control is active, but :${ctl_port:-8082}/status isn't responding — check journalctl -u rigforge-control" control
                     issues=$((issues + 1))
                     ;;
                 esac
             else
-                _ck_warn "control: enabled but rigforge-control is inactive — run 'sudo $0 apply' or check journalctl -u rigforge-control"
+                _ck_warn "control: enabled but rigforge-control is inactive — run 'sudo $0 apply' or check journalctl -u rigforge-control" control
                 issues=$((issues + 1))
             fi
             ;;
         esac
     fi
 
-    # MSR mod applied? (#66) The ~10-15% RandomX gain needs three things, checked in order: the msr
-    # module loadable, XMRig's own log line confirming it WROTE the prefetcher preset, and — when rdmsr
-    # (msr-tools) is present — a register read-back that catches a write a hypervisor/lockdown dropped.
-    # Kernel lockdown (#333) — checked BEFORE the MSR probes below, because it is the CAUSE and they are
-    # the symptom. Under lockdown, msr_write()/msr_ioctl() call security_locked_down(LOCKDOWN_MSR) and
-    # return -EPERM *before* consulting the allow_writes filter (arch/x86/kernel/msr.c), so the
-    # msr.allow_writes=on we put on the cmdline cannot override it. Reading the state beats inferring it
-    # from Secure Boot: whether Secure Boot implies lockdown is a distro patch, not upstream behaviour.
-    local ld
-    ld=$(_lockdown_state)
-    if [ -z "$ld" ]; then
-        _ck_info "kernel lockdown state unknown ($LOCKDOWN_FILE unreadable) — run 'doctor' as root, or the lockdown LSM isn't built in"
-    elif _lockdown_blocks_msr "$ld"; then
-        _ck_warn "kernel lockdown is ACTIVE ('$ld') — it denies every /dev/cpu/*/msr write, so the MSR mod cannot apply (worth ~5-15% RandomX). msr.allow_writes=on does NOT override it: disable Secure Boot in BIOS ($(_bios_menu "$(_dmi board_vendor)" secure_boot "${TUNE_TARGET:-perf}")), then re-run 'sudo $0 doctor'."
-        issues=$((issues + 1))
-    else
-        _ck_ok "kernel lockdown: none — MSR writes are permitted"
-    fi
+    if [ "${SHARED_HOST:-false}" != true ]; then
+        local ld
+        ld=$(_lockdown_state)
+        if [ -z "$ld" ]; then
+            _ck_info "kernel lockdown state unknown ($LOCKDOWN_FILE unreadable) — run 'doctor' as root, or the lockdown LSM isn't built in" kernel-lockdown
+        elif _lockdown_blocks_msr "$ld"; then
+            _ck_warn "kernel lockdown is ACTIVE ('$ld') — it denies every /dev/cpu/*/msr write, so the MSR mod cannot apply (worth ~5-15% RandomX). msr.allow_writes=on does NOT override it: disable Secure Boot in BIOS ($(_bios_menu "$(_dmi board_vendor)" secure_boot "${TUNE_TARGET:-perf}")), then re-run 'sudo $0 doctor'." kernel-lockdown
+            issues=$((issues + 1))
+        else
+            _ck_ok "kernel lockdown: none — MSR writes are permitted" kernel-lockdown
+        fi
 
-    if [ -d "$MSR_MODULE_DIR" ]; then
-        _ck_ok "msr kernel module loaded"
-    else
-        # Secure Boot does NOT stop the in-tree, distro-signed `msr` module from loading, so the old
-        # "disable Secure Boot" hint pointed the wrong way here (#333). A missing module is a modprobe /
-        # packaging problem; lockdown is reported separately above.
-        _ck_warn "msr module not loaded — the MSR mod won't apply; check 'sudo modprobe msr' and $MODULES_LOAD_DIR/msr.conf"
-        issues=$((issues + 1))
-    fi
-    if [ -n "$wr" ]; then
-        local msrstat="" preset=""
-        IFS="$(printf '\t')" read -r msrstat preset <<EOF
+        if [ -d "$MSR_MODULE_DIR" ]; then
+            _ck_ok "msr kernel module loaded" msr-module
+        else
+            _ck_warn "msr module not loaded — the MSR mod won't apply; check 'sudo modprobe msr' and $MODULES_LOAD_DIR/msr.conf" msr-module
+            issues=$((issues + 1))
+        fi
+        if [ -n "$wr" ]; then
+            local msrstat="" preset=""
+            IFS="$(printf '\t')" read -r msrstat preset <<EOF
 $(_msr_log_status "$log_file")
 EOF
-        case "$msrstat" in
-        ok)
-            _ck_ok "MSR mod applied — XMRig set the '${preset:-?}' preset (per its log)"
-            # Register-level read-back (rdmsr) needs root + the msr device; it's the strong check that
-            # catches a write a hypervisor/lockdown silently dropped. Degrade gracefully otherwise — the
-            # log line above already confirms XMRig wrote the preset, so missing rdmsr is advisory, never
-            # an issue. Mirrors the #67 RAM check, which also asks for root rather than crying wolf.
-            if [ "$(id -u)" -ne 0 ]; then
-                _ck_warn "run 'doctor' as root (sudo) to verify the MSRs at the register level (advisory; XMRig's log already confirms the write)"
-            elif ! command -v "$RDMSR_BIN" >/dev/null 2>&1; then
-                _ck_warn "rdmsr not found — install msr-tools to verify the MSRs at the register level (advisory; XMRig's log already confirms the write)"
-            elif [ -n "$(_msr_preset_regs "$preset")" ]; then
-                _msr_rdmsr_verify "$preset"
-                if [ "${_MSR_OK:-0}" -gt 0 ] && [ "${_MSR_OK:-0}" -eq "${_MSR_TOTAL:-0}" ]; then
-                    _ck_ok "MSR registers verified via rdmsr ($_MSR_OK/$_MSR_TOTAL match the $preset preset)"
-                elif [ -n "$_MSR_BAD" ]; then
-                    # A genuine value mismatch — the write didn't take. This is the real failure (#66).
-                    # #333: when lockdown is active we already know which of the three causes it was —
-                    # say so instead of listing all of them.
-                    if _lockdown_blocks_msr "$ld"; then
-                        _ck_warn "MSR registers don't match the $preset preset ($_MSR_OK/$_MSR_TOTAL ok;${_MSR_BAD}) — kernel lockdown ('$ld') dropped the write; see the lockdown item above"
+            case "$msrstat" in
+            ok)
+                _ck_ok "MSR mod applied — XMRig set the '${preset:-?}' preset (per its log)" msr-log
+                if [ "$(id -u)" -ne 0 ]; then
+                    _ck_warn "run 'doctor' as root (sudo) to verify the MSRs at the register level (advisory; XMRig's log already confirms the write)" msr-registers
+                elif ! command -v "$RDMSR_BIN" >/dev/null 2>&1; then
+                    _ck_warn "rdmsr not found — install msr-tools to verify the MSRs at the register level (advisory; XMRig's log already confirms the write)" msr-registers
+                elif [ -n "$(_msr_preset_regs "$preset")" ]; then
+                    _msr_rdmsr_verify "$preset"
+                    if [ "${_MSR_OK:-0}" -gt 0 ] && [ "${_MSR_OK:-0}" -eq "${_MSR_TOTAL:-0}" ]; then
+                        _ck_ok "MSR registers verified via rdmsr ($_MSR_OK/$_MSR_TOTAL match the $preset preset)" msr-registers
+                    elif [ -n "$_MSR_BAD" ]; then
+                        if _lockdown_blocks_msr "$ld"; then
+                            _ck_warn "MSR registers don't match the $preset preset ($_MSR_OK/$_MSR_TOTAL ok;${_MSR_BAD}) — kernel lockdown ('$ld') dropped the write; see the lockdown item above" msr-registers
+                        else
+                            _ck_warn "MSR registers don't match the $preset preset ($_MSR_OK/$_MSR_TOTAL ok;${_MSR_BAD}) — a hypervisor may have dropped the write, or XMRig changed its preset" msr-registers
+                        fi
+                        issues=$((issues + 1))
                     else
-                        _ck_warn "MSR registers don't match the $preset preset ($_MSR_OK/$_MSR_TOTAL ok;${_MSR_BAD}) — a hypervisor may have dropped the write, or XMRig changed its preset"
+                        _ck_warn "couldn't read $_MSR_UNREAD/$_MSR_TOTAL MSR(s) via rdmsr (is the 'msr' module loaded?) — relying on XMRig's log confirmation" msr-registers
                     fi
-                    issues=$((issues + 1))
-                else
-                    # No mismatch, but some/all registers were unreadable (e.g. msr module not loaded). Advisory.
-                    _ck_warn "couldn't read $_MSR_UNREAD/$_MSR_TOTAL MSR(s) via rdmsr (is the 'msr' module loaded?) — relying on XMRig's log confirmation"
                 fi
+                ;;
+            fail)
+                if _lockdown_blocks_msr "$ld"; then
+                    _ck_warn "XMRig reports the MSR preset FAILED to set — kernel lockdown ('$ld') is denying the write; see the lockdown item above" msr-log
+                else
+                    _ck_warn "XMRig reports the MSR preset FAILED to set — check msr.allow_writes=on and that no hypervisor is masking MSR access" msr-log
+                fi
+                issues=$((issues + 1))
+                ;;
+            *) : ;;
+            esac
+            if [ "$msrstat" = none ]; then
+                [ -z "$log_file" ] && _ck_info "MSR file-log confirmation is disabled; the bounded systemd journal has no confirmation yet" msr-log
+                [ -n "$log_file" ] && [ ! -f "$log_file" ] && _ck_info "MSR unverifiable — no xmrig.log at $log_file and no journal confirmation" msr-log
             fi
-            ;;
-        fail)
-            # #333: msr.allow_writes=on is only the answer when lockdown is NOT the blocker — under
-            # lockdown the kernel rejects the write before the filter ever runs.
-            if _lockdown_blocks_msr "$ld"; then
-                _ck_warn "XMRig reports the MSR preset FAILED to set — kernel lockdown ('$ld') is denying the write; see the lockdown item above"
-            else
-                _ck_warn "XMRig reports the MSR preset FAILED to set — check msr.allow_writes=on and that no hypervisor is masking MSR access"
-            fi
-            issues=$((issues + 1))
-            ;;
-            # not-found is not proof of not-applied (miner hasn't started a RandomX job yet, or a
-        # copytruncate rotation just cleared the live log) — stay quiet.
-        *) : ;;
-        esac
-        if [ "$msrstat" = none ]; then
-            [ -z "$log_file" ] && _ck_info "MSR file-log confirmation is disabled; the bounded systemd journal has no confirmation yet"
-            [ -n "$log_file" ] && [ ! -f "$log_file" ] && _ck_info "MSR unverifiable — no xmrig.log at $log_file and no journal confirmation"
+        elif [ -z "$wr" ]; then
+            _ck_info "MSR unverifiable — no config.json, so the worker root couldn't be resolved" msr-log
         fi
-    elif [ -z "$wr" ]; then
-        # #367: no config.json, so the worker root above never resolved. Distinct wording from the
-        # "resolved but no log" case below — an absent block must not read as a failed check.
-        _ck_info "MSR unverifiable — no config.json, so the worker root couldn't be resolved"
-    fi
 
-    # CPU governor
-    local gov
-    gov=$(cat "$GOVERNOR_FILE" 2>/dev/null || echo "")
-    if [ "$gov" = "performance" ]; then
-        _ck_ok "CPU governor = performance"
-    else
-        _ck_warn "CPU governor is '${gov:-unknown}' (expected 'performance')"
-    fi
+        local gov
+        gov=$(cat "$GOVERNOR_FILE" 2>/dev/null || echo "")
+        if [ "$gov" = "performance" ]; then
+            _ck_ok "CPU governor = performance" cpu-governor
+        else
+            _ck_warn "CPU governor is '${gov:-unknown}' (expected 'performance')" cpu-governor
+        fi
 
-    # Hashrate-capping HARDWARE (advisory; #67). RandomX fast-mode is dataset-latency bound, so a
-    # single memory channel, slow RAM, or a power/boost cap silently leaves performance on the table.
-    # doctor can't change these — it only flags them. Best-effort, gated on tool/data availability.
+    fi
     if command -v "$DMIDECODE" >/dev/null 2>&1; then
         local mem pop nch spd rated
         mem=$(_mem_summary)
         read -r pop nch spd rated <<<"${mem:-0 0 0 0}" # rated (4th field) feeds the #78 XMP/EXPO check
         if [ "${pop:-0}" -eq 0 ] 2>/dev/null; then
-            _ck_warn "RAM layout not readable — run 'doctor' as root so dmidecode can check channels/speed"
+            _ck_warn "RAM layout not readable — run 'doctor' as root so dmidecode can check channels/speed" ram-layout
         else
             if [ "${nch:-0}" -le 1 ]; then
-                _ck_warn "RAM is single-channel ($pop module(s), 1 channel) — RandomX wants ≥2 channels; move a stick to the other channel for a large gain"
+                _ck_warn "RAM is single-channel ($pop module(s), 1 channel) — RandomX wants ≥2 channels; move a stick to the other channel for a large gain" ram-channels
             else
-                _ck_ok "RAM: $pop modules across $nch channels (dual+ channel)"
+                _ck_ok "RAM: $pop modules across $nch channels (dual+ channel)" ram-channels
             fi
             if [ "${spd:-0}" -gt 0 ] 2>/dev/null && [ "$spd" -lt "$MIN_RAM_MTS" ]; then
-                _ck_warn "RAM speed ${spd} MT/s is low — enable XMP/EXPO or fit faster RAM (RandomX is memory-latency bound)"
+                _ck_warn "RAM speed ${spd} MT/s is low — enable XMP/EXPO or fit faster RAM (RandomX is memory-latency bound)" ram-speed
             elif [ "${spd:-0}" -gt 0 ] 2>/dev/null; then
-                _ck_ok "RAM speed: ${spd} MT/s"
+                _ck_ok "RAM speed: ${spd} MT/s" ram-speed
             fi
         fi
     else
-        _ck_warn "dmidecode not found — install it for the RAM channels/speed check (advisory only)"
+        _ck_warn "dmidecode not found — install it for the RAM channels/speed check (advisory only)" ram-layout
     fi
 
     # Effective CPU clock under load — only meaningful while the miner is running (else the cores idle).
@@ -5776,9 +5436,9 @@ EOF
         if [ -n "$effk" ] && [ "${maxk:-0}" -gt 0 ] 2>/dev/null; then
             pct=$((effk * 100 / maxk))
             if [ "$pct" -lt "$MIN_CLOCK_PCT" ]; then
-                _ck_warn "CPU at $((effk / 1000)) MHz — only ${pct}% of the $((maxk / 1000)) MHz max boost; check PBO/cTDP power limits + cooling (likely throttling)"
+                _ck_warn "CPU at $((effk / 1000)) MHz — only ${pct}% of the $((maxk / 1000)) MHz max boost; check PBO/cTDP power limits + cooling (likely throttling)" cpu-clock
             else
-                _ck_ok "CPU clock under load: $((effk / 1000)) MHz (${pct}% of max boost)"
+                _ck_ok "CPU clock under load: $((effk / 1000)) MHz (${pct}% of max boost)" cpu-clock
             fi
         fi
     fi
@@ -5812,22 +5472,22 @@ EOF
     fi
     if [ -n "$bvendor$board$bios" ]; then
         if [ -n "$xmp_rec$smt_rec$nps_rec" ]; then
-            _ck_info "Firmware: ${bvendor:-?} ${board:-?}, BIOS ${bios:-?} (${bdate:-?})${cpu:+, $cpu} — apply the BIOS/UEFI item(s) below (RigForge can't change them from the OS)."
+            _ck_info "Firmware: ${bvendor:-?} ${board:-?}, BIOS ${bios:-?} (${bdate:-?})${cpu:+, $cpu} — apply the BIOS/UEFI item(s) below (RigForge can't change them from the OS)." firmware
         else
-            _ck_info "Firmware: ${bvendor:-?} ${board:-?}, BIOS ${bios:-?} (${bdate:-?})${cpu:+, $cpu} — no BIOS changes recommended."
+            _ck_info "Firmware: ${bvendor:-?} ${board:-?}, BIOS ${bios:-?} (${bdate:-?})${cpu:+, $cpu} — no BIOS changes recommended." firmware
         fi
     fi
-    if [ -n "$xmp_rec" ]; then _ck_warn "$xmp_rec"; fi
-    if [ -n "$smt_rec" ]; then _ck_warn "$smt_rec"; fi
-    if [ -n "$nps_rec" ]; then _ck_warn "$nps_rec"; fi
+    if [ -n "$xmp_rec" ]; then _ck_warn "$xmp_rec" memory-profile; fi
+    if [ -n "$smt_rec" ]; then _ck_warn "$smt_rec" smt; fi
+    if [ -n "$nps_rec" ]; then _ck_warn "$nps_rec" numa-nps; fi
 
     # XMRig's own startup report (HUGE PAGES 100% means the dataset is fully backed). Reuses the
     # log_file resolved above for the MSR-applied check.
-    if [ -n "$log_file" ] && [ -f "$log_file" ]; then
+    if [ "${SHARED_HOST:-false}" != true ] && [ -n "$log_file" ] && [ -f "$log_file" ]; then
         if grep -qiE 'huge pages.*100%' "$log_file"; then
-            _ck_ok "XMRig log reports HUGE PAGES 100%"
+            _ck_ok "XMRig log reports HUGE PAGES 100%" hugepages-backing
         elif grep -qi 'huge pages' "$log_file"; then
-            _ck_warn "XMRig log shows HUGE PAGES below 100% — not all threads are backed"
+            _ck_warn "XMRig log shows HUGE PAGES below 100% — not all threads are backed" hugepages-backing
         fi
     fi
 
@@ -6103,7 +5763,7 @@ _bios_verify() { # <state_file>
     if [ -z "$kept" ]; then
         rm -f "$state"
         log "All BIOS items applied. Firmware is tuned for: $(_autotune_desc "$target")."
-        log "Next: 'sudo $0 tune --live' — the hardware envelope changed, so re-tune XMRig against it."
+        log "Next: 'sudo $0 stress' to confirm stability, then 'sudo $0 tune --live' to re-tune XMRig."
     else
         # Rewrite the state with only the still-pending items: re-detect filled the B_* globals, so
         # neutralize the ones that took and let the writer keep the rest.
@@ -6130,7 +5790,7 @@ bios() {
     # dmidecode (the memory-profile probe) needs root — auto-elevate exactly like tune.
     if _tune_should_elevate; then
         log "bios needs root for the firmware probes — re-running with sudo..."
-        exec sudo "$0" bios "$@"
+        _exec_sudo_self bios "$@"
     fi
     local target_set=0
     if [ -n "${TUNE_TARGET:-}" ]; then target_set=1; fi
@@ -6169,8 +5829,8 @@ Most days you only need the first group; the rest are grouped below. Full guide:
 
 Day to day:
   apply      re-read config.json, regenerate the XMRig config, and restart (no rebuild; --dry-run: preview)
-  upgrade    redeploy after checking out a new release: rebuild + restart if the pinned XMRig changed ('--check' just reports whether a newer RigForge release exists)
-  doctor     check that HugePages, the MSR mod, the governor and the service are all healthy
+  upgrade    redeploy after checking out a new release: rebuild + restart if the pinned XMRig changed ('--check' just reports whether a newer RigForge release exists; --no-root-guard: accept a code tree a non-root user can write, and record that for remote upgrades)
+  doctor     check worker health (doctor --json: machine report on stdout, human report on stderr)
   logs       follow the live miner logs
   status     live summary (hashrate, pool, uptime, shares) + whether the miner is running
   start      start the miner (systemd on Linux, a background process on macOS) [alias: up]
@@ -6184,7 +5844,8 @@ Tuning:
              the whole machine — fastest/cleanest, but rx/0 only. '--confirm' A/B-checks the winner live
              before keeping it. '--efficiency' optimizes hashrate-per-watt (default '--perf' = raw H/s),
              '--history' shows the current tuning + recent runs, '--clear' resets
-  bench      run a one-off 'xmrig --bench' and report the hashrate
+  bench      verify a one-off XMRig benchmark; '--submit' publishes and verifies an ID, '--verify ID' checks one
+  stress     Linux stability check after BIOS changes; '--minutes N' (default 30), reports peak temperature
   autotune   alias of 'tune --now' (and the verb the scheduled timer runs); turn on the schedule with
              autotune:"performance"|"efficiency" in config.json
   watchdog   one health check: restart a wedged miner (alive but 0 H/s, two strikes), enforce
@@ -6196,7 +5857,7 @@ Tuning:
              writes BIOS itself
 
 Provision & lifecycle:
-  setup      (default) provision the worker: dependencies, build, kernel tuning, service (--dry-run: preview the plan, no sudo)
+  setup      (default) provision the worker: dependencies, build, kernel tuning, service (--dry-run: preview the plan, no sudo; --no-root-guard: accept a code tree a non-root user can write, and record that for remote upgrades)
   uninstall  remove the service and revert all system changes (add -y|--yes to skip the prompt)
   enable     start the miner automatically (boot on Linux, login on macOS)
   disable    don't start the miner automatically
@@ -6212,6 +5873,9 @@ Info:
              rigforge-api-refresh systemd timer ("api": "enabled" in config.json)
   control-apply (internal) persist + apply a config change staged by the control server — run by
              the rigforge-control-apply.path unit ("control": "enabled" in config.json)
+  control-restart (internal) restart the miner for a restart staged by the control server — run by
+             the rigforge-control-restart.path unit ("control": "enabled" in config.json)
+  control-update (internal) hand a staged update to the appliance image updater (rigforge-control-update.path unit)
   control-upgrade (internal) fetch + redeploy a newer RigForge release staged by the control server —
              run by the rigforge-control-upgrade.path unit ("control_upgrade": "enabled" in config.json)
   support-bundle  collect doctor/version/configs/log-tail into a redacted tarball for bug reports
@@ -6224,29 +5888,23 @@ USAGE
 }
 
 if [ "$_RIGFORGE_SOURCED" = "0" ]; then
-    # Honesty check: these verbs take no arguments, so reject extras (Pithead's `setup --skip-deps`
-    # muscle memory, a typo'd `apply --now`) instead of silently running as if nothing was passed.
-    # Verbs with their own flags (setup/upgrade/tune/apply/backup/restore/...) validate in their loops.
+    _impl_handover "$@"
     case "${1:-setup}" in
-    autotune | watchdog | doctor | api-refresh | msr-apply | control-apply | control-upgrade | status | logs | start | up | stop | down | restart | enable | disable | bench | version | --version | -v | help | -h | --help)
+    autotune | watchdog | api-refresh | msr-apply | control-apply | control-upgrade | control-restart | control-update | status | logs | start | up | stop | down | restart | enable | disable | version | --version | -v | help | -h | --help)
         [ -z "${2:-}" ] || error "Unexpected argument for $1: '$2'. Run '$0 help'."
         ;;
     esac
-    # #353 (1): name the verb before dispatch so an UNEXPECTED failure in any of them reports where it
-    # actually happened, not the stale "starting up" default — setup's own main() overwrites this a
-    # moment later with its fine-grained per-phase steps, so this is a no-op there.
     CURRENT_STEP="running '${1:-setup}'"
     case "${1:-setup}" in
     setup)
-        # if-form, not `[ $# -gt 0 ] && shift`: a false && list at top level trips set -e on the
-        # zero-arg default path (bare ./rigforge.sh dispatches here with $# = 0).
         if [ $# -gt 0 ]; then shift; fi
-        main "$@"
+        RIGFORGE_CONFIG_WRITE=1 main "$@"
         ;;
     upgrade)
         shift
         upgrade "$@"
         ;;
+    package-upgrade) package_upgrade ;;
     uninstall)
         shift
         uninstall "$@"
@@ -6257,15 +5915,25 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
         ;;
     autotune) autotune ;;
     watchdog) watchdog ;;
-    doctor) doctor || exit 1 ;; # `||`: a mere unhealthy report must not fire the ERR trap's "aborted while" line
+    doctor)
+        shift
+        doctor_command "$@" || exit 1
+        ;;
     bios)
         shift
         bios "$@"
         ;;
     api-refresh) api_refresh ;;
+    shared-host-check) _shared_host_check ;;
+    shared-host-run)
+        shift
+        _shared_host_exec "$@"
+        ;;
     msr-apply) msr_apply ;;
-    control-apply) _with_control_lock control_apply ;;
+    control-apply) _with_control_lock control_release_then_apply ;;
     control-upgrade) _with_control_lock control_upgrade ;;
+    control-restart) control_restart ;;
+    control-update) _with_control_lock control_update ;;
     status) svc_status ;;
     logs) svc_logs ;;
     start | up) svc_start ;;
@@ -6275,9 +5943,16 @@ if [ "$_RIGFORGE_SOURCED" = "0" ]; then
     disable) svc_disable ;;
     apply)
         shift
-        apply "$@"
+        RIGFORGE_CONFIG_WRITE=1 apply "$@"
         ;;
-    bench) bench ;;
+    bench)
+        shift
+        bench "$@"
+        ;;
+    stress)
+        shift
+        stress "$@"
+        ;;
     backup)
         shift
         backup "$@"

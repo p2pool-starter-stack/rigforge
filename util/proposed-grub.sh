@@ -27,14 +27,10 @@ HUGEPAGES_1G_NR="${HUGEPAGES_1G_NR:-/sys/kernel/mm/hugepages/hugepages-1048576kB
 # --- 1. Hardware Topology Discovery ---
 
 # Extract L3 Cache size and normalize to Megabytes
-# Output format varies (e.g., "32M", "32768K"), so we strip non-numeric characters.
-L3_RAW=$(lscpu | awk '/L3 cache/{print $3$4; exit}')
-L3_MB="${L3_RAW//[!0-9]/}"
-
-# Convert Kilobytes to Megabytes if necessary
-if [[ "$L3_RAW" == *K* ]]; then
-    L3_MB=$((L3_MB / 1024))
-fi
+L3_AWK='/L3 cache/{ s=$3$4; v=s+0; u=""; if (match(s, /[KMGkmg]/)) u=toupper(substr(s, RSTART, 1));'
+L3_AWK+=' if (u == "K") v=v/1024; else if (u == "G") v=v*1024; else if (u == "" && v > 100000) v=v/1024/1024;'
+L3_AWK+=' if (s ~ /[0-9]/) printf "%d", v; exit }'
+L3_MB=$(lscpu | awk "$L3_AWK")
 if [[ -z "$L3_MB" ]]; then
     L3_MB=4
 fi
@@ -58,6 +54,15 @@ fi
 if ! { [ -n "$NUMA_NODES" ] && [ "$NUMA_NODES" -gt 0 ]; } 2>/dev/null; then
     NUMA_NODES="$SOCKETS"
 fi
+
+RX_MODE="${RX_MODE:-fast}"
+case "$RX_MODE" in
+fast | auto | light) ;;
+*)
+    echo "Invalid RandomX mode: expected auto, fast or light" >&2
+    exit 1
+    ;;
+esac
 
 # --- 2. Resource Calculation ---
 
@@ -87,6 +92,13 @@ if [ -n "${RESERVE_EXTRA_MB:-}" ] && [ "$RESERVE_EXTRA_MB" -gt 0 ] 2>/dev/null; 
     EXTRA_2MB_PAGES=$(((RESERVE_EXTRA_MB + 1) / 2))
 fi
 
+MEMINFO="${MEMINFO:-/proc/meminfo}"
+MEM_TOTAL_KB=$(awk '/^MemTotal:/{print $2; exit}' "$MEMINFO" 2>/dev/null)
+if [ "$EXTRA_2MB_PAGES" -gt 0 ] && [ "${MEM_TOTAL_KB:-0}" -gt 0 ] 2>/dev/null &&
+    [ $((EXTRA_2MB_PAGES * 2048)) -gt $((MEM_TOTAL_KB * 3 / 4)) ]; then
+    echo "WARNING: hugepages_reserve_extra_mb (${RESERVE_EXTRA_MB}MB) exceeds three quarters of installed memory (${MEM_TOTAL_KB}kB); lower it." >&2
+fi
+
 # 1GB HugePages: 3 per NUMA node — each node holds its own ~2080MB RandomX dataset copy (rounds up to 3GB).
 TOTAL_GB_PAGES=$((3 * NUMA_NODES))
 
@@ -99,6 +111,11 @@ TOTAL_2MB_PAGES=$((128 + THREADS + 10 + EXTRA_2MB_PAGES))
 # because, like the 1GB path, each NUMA node holds its own dataset copy.
 BASE_2MB_PAGES=1168
 TOTAL_2MB_FALLBACK=$(((BASE_2MB_PAGES * NUMA_NODES) + THREADS + 50 + EXTRA_2MB_PAGES))
+
+if [ "$RX_MODE" = light ]; then
+    TOTAL_GB_PAGES=0
+    TOTAL_2MB_FALLBACK=$TOTAL_2MB_PAGES
+fi
 
 if [ "$RUNTIME" -eq 1 ]; then
     # Check if 1GB pages are already allocated
@@ -154,7 +171,7 @@ _cap_2mb() { # <2MB pages> -> pages, clamped to CEILING_2MB_PAGES
 # --- 3. Configuration Generation ---
 
 # Check for 1GB HugePage support (pdpe1gb flag)
-if grep -q "pdpe1gb" "$CPUINFO" 2>/dev/null; then
+if [ "$RX_MODE" != light ] && grep -q "pdpe1gb" "$CPUINFO" 2>/dev/null; then
     # Strategy: Use 1GB pages for dataset, 2MB for JIT
     # SCOPE of the #410 clamp, deliberately the 2MB entry only: hugepages_pool_ceiling_mb has always
     # described the pool `vm.nr_hugepages` names — the 2MB pool — and that is the quantity
@@ -178,7 +195,8 @@ else
     echo "--- Hardware Analysis ---"
     echo "L3 Cache:      ${L3_MB} MB"
     echo "CPU Sockets:   $SOCKETS"
-    echo "NUMA Nodes:    $NUMA_NODES (1GB dataset reservation scales with this)"
+    echo "NUMA Nodes:    $NUMA_NODES"
+    echo "RandomX mode: $RX_MODE"
     echo "Max Threads:   $THREADS (Based on 2MB L3/thread)"
     echo "-------------------------"
     echo "Proposed GRUB Configuration:"

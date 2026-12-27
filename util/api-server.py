@@ -17,6 +17,7 @@ import json
 import os
 import socket
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROUTES = {
@@ -25,12 +26,16 @@ ROUTES = {
     "/health": "health.json",
     "/tune": "tune.json",
 }
+AUTHED_ROUTES = {
+    "/1/summary": "summary-authed.json",
+    "/2/summary": "summary-authed.json",
+}
 READ_SCOPE = b"rigforge:api-read:v1"
 
 
 def load_tokens(cfg_path):
     """The master ACCESS_TOKEN plus every named ACCESS_TOKENS entry (#516): one token per consuming
-    Pithead stack, so a bench borrow never needs prod's credential. All of them authenticate here
+    Pithead stack, so no stack needs another stack's credential. All of them authenticate here
     identically — only xmrig's own :8080 API is master-only."""
     if not os.path.exists(cfg_path):
         return set()
@@ -56,6 +61,22 @@ def derive_read_token(token):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def handle(self):
+        self._reaper = threading.Timer(self.timeout, self._drop)
+        self._reaper.daemon = True
+        self._reaper.start()
+        try:
+            super().handle()
+        except ConnectionError:
+            pass
+        self._reaper.cancel()
+
+    def _drop(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     def log_message(self, *_):  # never log requests: quiet by design, and headers stay out of the journal
         pass
 
@@ -79,13 +100,19 @@ class Handler(BaseHTTPRequestHandler):
             read_ok = any(hmac.compare_digest(auth.encode(), ("Bearer " + t).encode()) for t in READ_TOKENS)
             if not (raw_ok or read_ok):
                 return self._send(401, "Unauthorized", b'{"error":"unauthorized"}')
-        name = ROUTES.get(self.path.split("?", 1)[0])
+        path = self.path.split("?", 1)[0]
+        name = ROUTES.get(path)
         if name is None:
             return self._send(404, "Not Found", b'{"error":"not found"}')
-        try:
-            with open(os.path.join(DATA_DIR, name), "rb") as f:
-                body = f.read()
-        except OSError:
+        authed = AUTHED_ROUTES.get(path) if TOKENS else None
+        for cand in (authed, name) if authed else (name,):
+            try:
+                with open(os.path.join(DATA_DIR, cand), "rb") as f:
+                    body = f.read()
+                break
+            except OSError:
+                continue
+        else:
             return self._send(503, "Service Unavailable", b'{"error":"warming up - first refresh pending"}')
         self._send(200, "OK", body)
 
@@ -117,6 +144,6 @@ if __name__ == "__main__":
                     pass
                 HTTPServer.server_bind(self)
 
-        _V6((bind, port), Handler).serve_forever()
+        _V6((bind, port), Handler).serve_forever(poll_interval=30)
     else:
-        HTTPServer((bind, port), Handler).serve_forever()
+        HTTPServer((bind, port), Handler).serve_forever(poll_interval=30)

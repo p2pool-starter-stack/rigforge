@@ -1,34 +1,8 @@
 name: CI tool pin watch
 
-# Self-healing pin hygiene, part 2 (#228, #373): the CI tools installed by curl-with-checksum, pipx
-# or a docker digest are the pins Dependabot can't see. Weekly, compare each against its latest
-# upstream release. An issue exists only while something needs attention (#378): stale/dead/
-# unchecked rows open (or refresh) the one tracking issue; an all-current week closes it with the
-# final report as the closing comment, and raises nothing when nothing is wrong.
-#
-# It REPORTS and never bumps (#376). It used to open a bot PR per stale pin, with the dispatched
-# checks on the branch as the verification — a genuinely better design, and it had never once
-# worked: seven of the nine pins live in `.github/workflows/**`, and GITHUB_TOKEN may not push
-# changes to a workflow file. There is no `permissions:` key that grants it; the `workflow` scope
-# exists only for a PAT or GitHub App. Every run went green on having found nothing to do, which
-# from the outside is indistinguishable from a watcher that works. Buying the PR flow back would
-# mean a long-lived token that can rewrite this repo's CI, which is a poor trade for a repo whose
-# whole posture is SHA-pinned actions and least-privilege tokens.
-#
-# XMRig keeps its PR flow in xmrig-bump.yml: it lives in rigforge.sh, so that push is not blocked,
-# and a build-verified bump is worth having for the one pin that ships to a rig.
-#
-# Watched here: shellcheck, shfmt, gitleaks, actionlint, lychee, jq, zizmor, diff-cover, kcov.
-# Elsewhere: XMRig by xmrig-bump.yml, GitHub Actions and .pre-commit-config.yaml by Dependabot.
-# That is every pin in the repo. If you add one, add it to one of those three places in the same
-# change.
-#
-# It also proves the sibling scheduled watchers (xmrig-bump.yml, links.yml) are still firing (#372):
-# a workflow whose cron silently stopped looks, from the tracking issue, exactly like one with
-# nothing to report. The run history is the only place that tells the two apart.
 on:
   schedule:
-    - cron: "30 6 * * 1" # Mondays 06:30 UTC, between the xmrig bump and the zizmor re-audit
+    - cron: "30 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -65,25 +39,15 @@ jobs:
             _sink="${_sink}| $2 | \`$3\` | $4 | $5 |"$'\n'
           }
 
-          # <name> <upstream-repo> <current> [tag-prefix]
-          #
-          # Not every project tags `vX.Y.Z`: lychee tags `lychee-v0.24.2` and jq tags `jq-1.8.2`.
-          # Stripping only a leading "v" leaves those failing the shape check, which would report
-          # two healthy pins as broken every week — and a watcher that cries wolf weekly gets muted,
-          # which is exactly as useful as one that never runs. The prefix is a per-tool fact, so it
-          # is a per-tool argument. The strict validation still runs AFTER the strip: normalising
-          # the spelling must not mean trusting the value.
-          #
-          # UNREACHABLE IS NOT CURRENT. A failed lookup or an unparseable tag is counted, named in
-          # the report, and fails the run — it never quietly reads as "pin is current".
           check() {
-            local name="$1" repo="$2" current="$3" prefix="${4:-v}" raw latest up="—" verdict
-            if ! raw=$(gh api "repos/${repo}/releases/latest" --jq .tag_name 2>/dev/null); then
+            local name="$1" repo="$2" current="$3" prefix="${4-v}" raw latest up="—" verdict
+            raw=$(gh api "repos/${repo}/releases/latest" --jq .tag_name 2>/dev/null) || raw=""
+            if [ -z "$raw" ]; then
               verdict="**upstream lookup FAILED — not checked**"
               failed=$((failed + 1))
             else
               latest="${raw#"$prefix"}"
-              if ! printf '%s' "$latest" | grep -qE '^[0-9]+(\.[0-9]+)*$'; then
+              if ! [[ "$latest" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
                 verdict="**upstream tag unparseable — not checked**"
                 failed=$((failed + 1))
               else
@@ -101,34 +65,18 @@ jobs:
             "$(grep -oE 'SHFMT_VERSION: "[0-9.]+"' .github/workflows/ci.yml | grep -oE '[0-9.]+')"
           check actionlint rhysd/actionlint \
             "$(grep -oE 'ACTIONLINT_VERSION: "[0-9.]+"' .github/workflows/ci.yml | grep -oE '[0-9.]+')"
-          check diff-cover Bachmann1234/diff_cover \
-            "$(grep -oE 'DIFF_COVER_VERSION: "[0-9.]+"' .github/workflows/ci.yml | grep -oE '[0-9.]+')"
           check gitleaks gitleaks/gitleaks \
             "$(grep -oE 'GITLEAKS_VERSION: "[0-9.]+"' .github/workflows/security.yml | grep -oE '[0-9.]+')"
-          check zizmor zizmorcore/zizmor \
-            "$(grep -oE 'ZIZMOR_VERSION: "[0-9.]+"' .github/workflows/security.yml | grep -oE '[0-9.]+')"
           check lychee lycheeverse/lychee \
             "$(grep -oE 'LYCHEE_VERSION: "[0-9.]+"' .github/workflows/links.yml | grep -oE '[0-9.]+')" "lychee-v"
           check jq jqlang/jq \
             "$(grep -oE 'download/jq-[0-9.]+' tests/coverage.sh | grep -oE '[0-9]+(\.[0-9]+)*')" "jq-"
-
-          # kcov is a Docker Hub image, not a GitHub release — the one second source type, and so the
-          # one place a failure looks different. An unreachable Docker Hub must not read as current.
-          kcur=$(grep -oE '# kcov v[0-9]+' tests/coverage.sh | grep -oE '[0-9]+')
-          if klatest=$(curl -fsS --max-time 30 "https://hub.docker.com/v2/repositories/kcov/kcov/tags?page_size=100" 2>/dev/null |
-            jq -r '.results[].name' | grep -E '^v[0-9]+$' | sort -V | tail -1) && [ -n "$klatest" ]; then
-            if [ "v${kcur}" = "$klatest" ]; then kverdict="current"; else kverdict="**stale**"; fi
-            row rows "kcov (image)" "v${kcur}" "\`${klatest}\`" "$kverdict"
-          else
-            row rows "kcov (image)" "v${kcur}" "—" "**Docker Hub lookup FAILED — not checked**"
-            failed=$((failed + 1))
-          fi
+          check rust-toolchain rust-lang/rust \
+            "$(grep -oE 'channel = "[0-9.]+"' rust-toolchain.toml | grep -oE '[0-9.]+')"
+          check cargo-deny EmbarkStudios/cargo-deny \
+            "$(grep -oE 'CARGO_DENY_VERSION: "[0-9.]+"' .github/workflows/rust.yml | grep -oE '[0-9.]+')"
 
           # <workflow file>
-          #
-          # Only event=schedule counts: a workflow_dispatch run proves someone can trigger it by
-          # hand, not that cron still fires. Same UNREACHABLE IS NOT CURRENT doctrine as check()
-          # above — a lookup that found nothing is UNCHECKED, never a silent pass.
           watcher() {
             local file="$1" line started conclusion age verdict
             if ! line=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${file}/runs" \
@@ -157,7 +105,7 @@ jobs:
           {
             printf '%s\n\n' "Weekly currency check of the CI tool pins Dependabot cannot see (\`.github/workflows/tool-bump.yml\`). This never bumps anything — bump a stale pin by hand and let its own check verify it."
             printf '| tool | pinned | upstream latest | |\n|---|---|---|---|\n%s\n' "$rows"
-            printf '%s\n' "Watched elsewhere: **XMRig** by \`xmrig-bump.yml\` (it still opens a build-verified PR), **GitHub Actions** and **.pre-commit-config.yaml** by Dependabot."
+            printf '%s\n' "Watched elsewhere: **XMRig** by \`xmrig-bump.yml\` (it still opens a build-verified PR), and **GitHub Actions**, **.pre-commit-config.yaml**, \`tools/requirements-ci.txt\`, \`package.json\` and the test-image Dockerfiles by Dependabot."
             printf '\n%s\n\n' "### Watcher liveness"
             printf '%s\n\n' "A watcher that silently stops firing looks identical from outside to one with nothing to report. This confirms the sibling scheduled workflows actually ran on their last Monday, not just that they exist in the tree."
             printf '| watcher | last scheduled run | conclusion | status |\n|---|---|---|---|\n%s\n' "$wrows"

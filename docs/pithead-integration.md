@@ -49,9 +49,10 @@ On a fresh rig you don't need to edit anything: the interactive first run (`setu
 `config.json` yet) prompts for the stratum password and writes it for you — press Enter to skip it
 if your stack doesn't use one.
 
-- It's the same secret on every rig. The operator finds it on the stack side: it's printed after
-  `pithead apply`/`setup`, stored in the stack's `.env` as `PROXY_STRATUM_PASSWORD`, and shown by
-  `pithead status`.
+- It's the same secret on every rig. The operator finds it on the stack side: the dashboard's
+  **Connect a miner** block reveals it, the one-time setup hand-off shows it, and the stack's `.env`
+  stores it as `PROXY_STRATUM_PASSWORD`. `pithead setup`, `up`, `apply` and `status` say whether
+  authentication is on but never print the password.
 - The password travels cleartext over your LAN's plain Stratum, so this is access control (who may mine),
   not encryption. Keep `:3333` on a trusted LAN (the stack's `p2pool.stratum_bind` / a firewall do the
   rest) — or add [stratum over TLS](#stratum-over-tls-optional) below for confidentiality.
@@ -61,7 +62,7 @@ if your stack doesn't use one.
 #### Rotating the password
 
 1. On the stack: change or regenerate `p2pool.stratum_password`, run `pithead apply`, and read the
-   new secret from `pithead status`.
+   new secret from the dashboard's **Connect a miner** block.
 2. On each rig: set `pools[].pass` in `config.json` to the new secret and run `sudo ./rigforge.sh apply`.
 3. Until step 2 lands on a rig, it logs `Permission denied` and drops off the dashboard — that's the
    expected signal that it still has the old secret, not a fault (see
@@ -76,16 +77,26 @@ pithead#235):
 - `GET /1/summary` and `GET /2/summary` — XMRig's own body passed through **verbatim** (a strict
   superset: everything the `:8080` probe returns is here unchanged), a top-level UTC
   `generated_at` timestamp for freshness checks, plus one namespaced
-  `rigforge` object: `version`/`xmrig_version`/`xmrig_commit` (provenance), `tune` (applied
+  `rigforge` object: `version`/`xmrig_version`/`xmrig_commit` (provenance),
+  `appliance` (boolean, true when the running setup uses appliance mode, re-read from the persisted
+  setup marker unless `RIGFORGE_APPLIANCE` overrides it), `stamp` (the `RIGFORGE_REF` contents beside
+  the running script, `ref=<sha> version=<x.y.z>`; `null` when absent, unreadable or empty),
+  `os_version` (the appliance image's version marker — the Pithead OS version the rig boots;
+  `null` on standalone rigs and when the marker is absent or unreadable), `rig_id` (the `rig_id`
+  config key echoed verbatim; `null` when unset — RigForge never invents one), `tune` (applied
   overrides, last run's target/best/candidates, the autotune schedule), `power` (RAPL watts and
   hashrate-per-watt over a 1s window; `null` when unmeasurable), `health` (the doctor probes
   as JSON: HugePages, MSR state, governor, RAM channels/speeds, XMP and SMT state, throttling),
-  `watchdog` (armed state, thermal-hold, `max_temp_c`), `config` (the effective **writable**
-  config — exactly the control-path allowlist, pool secrets masked to `{"__secret__": true}`; see
-  the prefill note in §3), and
-  `config_meta` (`{revision, changed_at, source, last_change_id}` — `revision` is a content hash of the
-  writable config that changes iff that config changes, so a poller can detect a change made directly
-  on the rig; `source` is `control`/`local`/`restore`; see §3), `control` (the last control-path
+  `watchdog` (armed state, thermal-hold, `max_temp_c`), `config` (the effective config: the
+  control-path allowlist plus an optional `xmrig` object when that local overlay is non-empty, with
+  pool secrets masked to `{"__secret__": true}`; see the prefill note in §3), and
+  `config_meta` (`{revision, changed_at, source, last_change_id}` — `revision` is a keyed digest of the
+  writable config (a persistent 0600 secret in `.rigforge-revision-key`, created on first use and never
+  served by the API), so a poller can detect a change made directly on the rig without being able to
+  test password guesses offline. While the key persists the revision changes iff that config
+  changes. It also moves once, with no new `last_change_id`, when the key is first created (the first
+  refresh after upgrading from an unkeyed release) and when the key is deleted; a poller that flags
+  an unrecorded revision move reports that re-base as drift; `source` is `control`/`local`/`restore`; see §3), `control` (the last control-path
   outcome, `{change_id, status, reason}` mirrored from the control status file, so a poller that
   missed a slow rollback catches the terminal outcome here without dialing the control port; `null`
   when the rig has never taken a control change or the status file is unreadable), and
@@ -98,6 +109,19 @@ pithead#235):
 - When XMRig's own API is unreachable the response is still `200` with
   `"rigforge": {..., "xmrig_api": "unreachable"}` — a down miner is exactly when the health data
   matters.
+- Solo daemon connections carry `connection.mode: "daemon"`, inferred from the active configured
+  pool when absent from XMRig's summary. Missing Stratum shares do not indicate a node outage.
+  RigForge adds no mode field for Stratum connections.
+- The summary routes served **authenticated** (a bearer accepted while a token is set) carry one
+  extra key, `rigforge.identity`: display hints for telling cloned installs and moved hardware
+  apart — `mac` (first three octets of the NIC the default route uses), `board_uuid` (first 13
+  characters of the lowercased board UUID) and `cpu_model`. Each is `null` when its probe finds
+  nothing. Truncation is deliberate, and the object is **never served on an unauthenticated
+  route**: with no token set `:8081` is open, and the open feed never carries `identity`. None of
+  these values — nor `rig_id` — ever authenticates anything.
+
+Coordinators can use `rigforge.appliance` to hide git-based upgrade controls on appliance rigs and
+show `rigforge.stamp` as the baked release provenance instead.
 
 When a token is set, `:8081` accepts either the exact bearer for existing clients or the
 lowercase hex HMAC-SHA256 derived with that token as the key and `rigforge:api-read:v1` as the
@@ -216,6 +240,8 @@ Which token a stack must hold depends only on what it reads:
 | XMRig's own `:8080/1/summary` (the stock Pithead probe) | **`ACCESS_TOKEN`, the master.** XMRig takes exactly one `http.access-token`, so a named entry is not accepted there. |
 | The enriched sister feed on `:8081` | `ACCESS_TOKEN` **or** any named `ACCESS_TOKENS` entry — raw, or that same token's derived read bearer. |
 | The writable control path on `:8082` | `ACCESS_TOKEN` **or** any named `ACCESS_TOKENS` entry, raw (derived read bearers are rejected here, as always). |
+| `GET :8082/update/status` | `ACCESS_TOKEN` **or** a named entry listed in `ACCESS_TOKENS_UPDATE`; a named entry without that grant gets `403`, a wrong or derived read token `401`, and over 20 requests a minute from one source, 40 across the rig, or 30 across all named tokens, `429` ([operations](operations.md)). |
+| `POST :8082/update` | Same update-scope grant as `GET /update/status`; a second request while one is staged or running gets `409`. The body is strict JSON with only the optional `tag` and `coordinator_version` fields; see [Operations › control path](operations.md). On an appliance rig the root applier hands the staged intent to `pithead rig-update install`, `GET :8082/update/status` carries the verdict (`update.state`) and it is settled again after the reboot; a DIY rig refuses it. |
 
 Stack-side this needs no new Pithead setting: `workers.list[].token` is already per worker per stack,
 so each stack simply carries the value you gave it. A stack whose probe still hits `:8080` directly
@@ -235,6 +261,15 @@ Tokens are read once when the services start, so adding or revoking an entry tak
 `sudo rigforge.sh apply`. `sudo rigforge.sh doctor` reports how many tokens are configured and which
 one XMRig carries.
 
+Setup, upgrade, and apply report control reconciliation failures after reconciling the firewall.
+The receiver signals readiness only after loading its credentials and binding its listener. If
+replacement fails, the receiver is stopped so a revoked bearer cannot keep submitting changes.
+Fix the reported service error and re-run apply to restore control access.
+If stopping also fails, revocation is reported as unconfirmed; stop the service before retrying.
+Revocation takes effect at the control step of that run: a change the receiver accepted earlier is
+still applied, and a run that aborts before the control step (an invalid `config.json`, for example)
+leaves the old receiver serving its old tokens until a later run succeeds.
+
 Likewise, don't bind the API to localhost only and don't change the port without matching it on the stack
 side (`workers.api_port`): a non-`8080` port, or a worker reachable at a different host than the one it
 connects from, also need matching configuration on both sides
@@ -250,7 +285,11 @@ Off by default. When you set `"control": "enabled"` (plus the required `ACCESS_T
 apply config changes through RigForge — the RigForge-side producer for pithead's Worker Inspect
 (pithead #185). It is deliberately independent of the read API: a `POST :8082/apply` of an
 allowlisted change (`pools`, `DONATION`, `autotune`, `watchdog`, `watchdog_interval_min`,
-`max_temp_c`) returns `202 Accepted`; RigForge validates, snapshots the old config, applies it, and
+`max_temp_c`) returns `202 Accepted` for staging; poll the change ID for the terminal outcome.
+In appliance mode, a request containing `pools` is rejected with `appliance-pools-read-only`
+before any config write, including any tuning keys sent with it. Change the pool in Pithead
+configuration (`rig.json` for the rig role) instead; standalone rigs still accept pool edits.
+For other requests, RigForge validates, snapshots the old config, applies it, and
 rolls back anything that doesn't come back live. Changing only `watchdog_interval_min` and/or
 `max_temp_c` never restarts XMRig (#381) — those two are proven not to reach XMRig's config or unit,
 so RigForge reconciles just the watchdog timer instead of running the full apply pipeline, landing in
@@ -265,7 +304,7 @@ and [ADR 0001](adr/0001-writable-worker-config-control-path.md).
 recent* change's outcome, which a concurrent change (another dashboard edit, a local `apply`, an
 autotune restart) can step on between your `POST` and your poll. To avoid that race, poll
 `GET :8082/status?change_id=<the 16-hex id from the 202>` — it returns *that* change's recorded
-outcome (for a config change: `applied`/`rejected`/`rolled_back`/`failed` +
+outcome (for a config change: `applied`/`rejected`/`rolled_back`/`failed`/`superseded` +
 `reason`/`backup`/`changed_keys`/`warnings`), or `404` if it isn't among the last ~20 recorded. Same
 bearer auth as `/status`. The same endpoint serves remote-*upgrade* change ids with a richer
 vocabulary (non-terminal `started`, terminal `noop`/`throttled` alongside the above — #320); see
@@ -275,8 +314,8 @@ Between your `POST` and a terminal outcome, `?change_id` reads `status: "pending
 `accepted_at` stamp — recorded the instant `/apply` accepted the change, not once the (possibly
 tens-of-seconds) apply pipeline gets around to it — so a poll during that window resolves to
 `pending` instead of the same `404` an id that was never issued gets (#344). A change superseded by a
-newer one before ever being picked up stays `pending` forever rather than being guessed into a fake
-outcome; a claimed run that dies mid-apply instead records a terminal `failed` naming the loss (#509)
+newer one before ever being picked up is recorded as terminal `superseded`, with a `reason` naming the
+change that replaced it (#817); a claimed run that dies mid-apply instead records a terminal `failed` naming the loss (#509)
 — an EXIT floor armed the moment the oneshot claims the change, since nothing else will re-drive it.
 A remote upgrade that dies mid-fetch or mid-build gets the same floor instead of stopping at `started`
 (#535).
@@ -289,15 +328,18 @@ request — this is what closed a real rig's first no-arg `/status` after enabli
 `config_meta.revision` on the read feed to confirm the effective config actually moved.
 
 **Prefill from a live read (`rigforge.config`).** The enriched feed exposes the rig's current
-writable config as `rigforge.config` on `:8081/1/summary` (= `/2/summary`) — exactly the keys
-`/apply` accepts (`pools`, `DONATION`, `autotune`, `watchdog`, `watchdog_interval_min`,
-`max_temp_c`), read the same way RigForge parses them (canonical strings, e.g. `perf` →
-`performance`). Worker Inspect can prefill its editor from this live read instead of its own
+config as `rigforge.config` on the sister API summary endpoints. It includes the keys `/apply`
+accepts (`pools`, `DONATION`, `autotune`, `watchdog`, `watchdog_interval_min`, `max_temp_c`), read the
+same way RigForge parses them (canonical strings, e.g. `perf` → `performance`), plus `xmrig` when
+the local overlay is non-empty. That `xmrig` value is read-only context: the control path still
+refuses writes to it. Worker Inspect can prefill its editor from this live read instead of its own
 last-applied record, and it's served even when the miner is down (it comes from `config.json`, not
 XMRig). Pool secrets are masked: `pools[].pass` and any `tls-fingerprint` are served as
 `{"__secret__": true}` when set and omitted when not — the value itself never leaves the rig. Send
 the marker back unchanged (or leave the key out) and the rig keeps the secret it already holds,
-matching the pool by `url` + `user`; send a real string to replace it. A marker for a pool the rig
+matching the pool by `url` + `user`; send a real string to replace it. A pool whose `socks5` is
+changed, added or removed must send its `pass` again: a marker or an omitted `pass` there is refused
+with `unresolvable-secret-marker:pass`, while `tls-fingerprint` still resolves. A marker for a pool the rig
 has no matching secret for is refused with `unresolvable-secret-marker`, so a re-sent `pools` array
 can never silently blank a credential — which is what it used to do, quietly re-keying the rig to
 XMRig's throwaway `x` and reporting success (#415).

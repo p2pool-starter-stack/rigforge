@@ -19,6 +19,18 @@ if [ "$#" = 0 ]; then
     fi
     grep -q 'could not allocate the thermal response file' "$TEST_WINDOW_DIR/allocation-failed.log"
     [ ! -e "$TEST_WINDOW_DIR/allocation-failed-posts" ]
+    if ! bash "$0" listener-delayed >"$TEST_WINDOW_DIR/listener-delayed.log" 2>&1; then
+        printf 'delayed control listener was not awaited before POST\n' >&2
+        tail -n 5 "$TEST_WINDOW_DIR/listener-delayed.log" >&2
+        exit 1
+    fi
+    [ "$(cat "$TEST_WINDOW_DIR/listener-delayed-ready")" = 5 ]
+    grep -q 'service=control stage=setup elapsed_s=4' "$TEST_WINDOW_DIR/listener-delayed.log"
+    [ ! -e "$TEST_WINDOW_DIR/listener-delayed-early-post" ]
+    if bash "$0" listener-down >"$TEST_WINDOW_DIR/listener-down.log" 2>&1; then exit 1; fi
+    grep -q 'listener did not become ready after setup within 30s' "$TEST_WINDOW_DIR/listener-down.log"
+    [ ! -e "$TEST_WINDOW_DIR/listener-down-write-attempt" ]
+    cmp "$TEST_WINDOW_DIR/listener-down.json" "$TEST_WINDOW_DIR/listener-down.json.original"
     for mode in setup-edit-failed setup-apply-failed; do
         if bash "$0" "$mode" >"$TEST_WINDOW_DIR/$mode.log" 2>&1; then exit 1; fi
         grep -q 'could not enable the control path' "$TEST_WINDOW_DIR/$mode.log"
@@ -64,6 +76,11 @@ if [ "$#" = 0 ]; then
     exit 0
 fi
 mode="$1"
+case "$mode" in listener-delayed | listener-down)
+    unset SECONDS
+    SECONDS=0
+    ;;
+esac
 CFG="$TEST_WINDOW_DIR/$mode.json"
 # shellcheck disable=SC2034 # consumed by the sourced phase
 RIGFORGE=control_test_apply
@@ -71,6 +88,9 @@ started=0 # the sourced phase shadows this clock origin in its dynamic scope
 printf '{"DONATION":1,"max_temp_c":100,"control_port":8082,"api_port":8081}' >"$CFG"
 source "$ROOT/tests/e2e-pithead-control.sh"
 phase() { :; }
+appliance_pool_refusal() { :; }
+control_restart_leg() { :; }
+control_release_leg() { :; }
 ok() { printf '%s\n' "$1"; }
 bad() {
     printf '%s\n' "$1" >&2
@@ -91,8 +111,10 @@ control_test_apply() {
     cmp -s "$SAVED_CFG" "$CFG" && return 0 # restoration applies the saved config
     [ "$mode" != setup-apply-failed ] || return 1
     jq -e '
+        (if has("tor_socks5") then .DONATION == 0 and .tor_socks5 == "127.0.0.1:9050"
+         else .DONATION == 1 end) and
         .ACCESS_TOKEN == ("0" * 64) and .api == "enabled" and .control == "enabled" and
-        .watchdog == "enabled" and .max_temp_c == 100 and .DONATION == 1 and
+        .watchdog == "enabled" and .max_temp_c == 100 and
         .api_allow_from == "127.0.0.1/32"' "$CFG" >/dev/null
 }
 xxd() {
@@ -105,6 +127,18 @@ refresh_profile_start() { printf 'profile started\n'; }
 refresh_profile_state() { :; }
 refresh_profile_finish() { printf 'finish-window elapsed=%s\n' "$((SECONDS - started))"; }
 curl() {
+    if [ "$1 $2 $3 $4" = '-q --noproxy * -s' ]; then
+        [[ "${*: -1}" == */status ]] || return 99
+        local probes=0
+        if [ -f "$TEST_WINDOW_DIR/$mode-ready" ]; then probes=$(cat "$TEST_WINDOW_DIR/$mode-ready"); fi
+        printf '%s' "$((probes + 1))" >"$TEST_WINDOW_DIR/$mode-ready"
+        if [ "$mode" = listener-down ] || { [ "$mode" = listener-delayed ] && [ "$probes" -lt 4 ]; }; then
+            printf 000
+            return 7
+        fi
+        printf 401
+        return 0
+    fi
     [[ "$*" != *Bearer* ]] || return 1
     [ "$1 $2 $3 $4 $5" = "-q --noproxy * --config -" ] || return 1
     grep -Eq '^header = "Authorization: Bearer [0-9a-f]{64}"$' || return 1
@@ -124,9 +158,25 @@ curl() {
         http://*) url="$arg" ;;
         esac
     done
+    if [ -n "$data" ]; then
+        : >"$TEST_WINDOW_DIR/$mode-write-attempt"
+        if [ "$mode" = listener-down ] || { [ "$mode" = listener-delayed ] && { [ ! -e "$TEST_WINDOW_DIR/$mode-ready" ] || [ "$(cat "$TEST_WINDOW_DIR/$mode-ready")" -lt 5 ]; }; }; then
+            : >"$TEST_WINDOW_DIR/$mode-early-post"
+            printf 000
+            return 7
+        fi
+    fi
     if [ -n "$output" ]; then
         if [[ "$data" == *DONATION* ]]; then
-            jq '.DONATION=2' "$CFG" >"$CFG.tmp"
+            local dval tor
+            dval=$(printf '%s' "$data" | jq -r '.DONATION')
+            tor=$(jq -r '.tor_socks5 // ""' "$CFG")
+            if [ -n "$tor" ] && [ "$dval" != 0 ]; then
+                printf '{"error":"refused via the remote control path: DONATION above 0 is refused while Tor is in effect (tor_socks5 is set, or unset on an appliance rig; a donation pool would dial direct; set DONATION to 0 or set tor_socks5 to null); change it locally on the rig with rigforge.sh if intended"}' >"$output"
+                printf 400
+                return
+            fi
+            jq --argjson d "$dval" '.DONATION = $d' "$CFG" >"$CFG.tmp"
             mv "$CFG.tmp" "$CFG"
         else
             printf 'POST thermal=%s\n' "$(printf '%s' "$data" | jq -r '.max_temp_c')" >>"$TEST_WINDOW_DIR/$mode-posts"
@@ -136,7 +186,7 @@ curl() {
                 return 0
             fi
         fi
-        printf '{"change_id":"fixture"}' >"$output"
+        printf '{"change_id":"0123456789abcdef"}' >"$output"
         if [ "$mode" = substituted ] && [[ "$data" != *DONATION* ]]; then
             LC_ALL=C ls -ld "$output" | cut -c1-10 >"$TEST_WINDOW_DIR/$mode-response-mode"
         fi
@@ -168,11 +218,13 @@ curl() {
     fi
 }
 # Install the real EXIT snapshot/cleanup trap before running any failure case.
+source "$ROOT/tests/e2e-hammer.sh"
 eval "$(sed -n '/^_cleanup()/,/^}/p; /^snapshot_config()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
 # shellcheck disable=SC2034 # consumed by the extracted cleanup function
 HAMMER_PIDS='' RIG_LOCK_HOLDER="$TEST_WINDOW_DIR/holder"
 _restore_xmrig() { :; }
 systemctl() { [ "$1" = is-active ]; }
+journalctl() { :; }
 cp "$CFG" "$CFG.original"
 snapshot_config
 PLANTED_RESPONSE=""
@@ -188,15 +240,12 @@ if [ "$mode" = substituted ]; then
     }
 elif [ "$mode" = allocation-failed ]; then
     mktemp() {
-        # The first allocation belongs to set_cfg; fail the later thermal response.
-        if [ ! -e "$TEST_WINDOW_DIR/$mode-setup" ]; then
-            : >"$TEST_WINDOW_DIR/$mode-setup"
-            command mktemp "$@"
-            return
-        fi
-        [ ! -e "$TEST_WINDOW_DIR/$mode-allocated" ] || return 1
-        : >"$TEST_WINDOW_DIR/$mode-allocated"
-        command mktemp "$@"
+        local n=0
+        [ ! -e "$TEST_WINDOW_DIR/$mode-n" ] || n=$(cat "$TEST_WINDOW_DIR/$mode-n")
+        n=$((n + 1))
+        printf '%s' "$n" >"$TEST_WINDOW_DIR/$mode-n"
+        [ "$n" -lt 5 ] && command mktemp "$@"
+        [ "$n" -lt 5 ]
     }
 fi
 phase_control

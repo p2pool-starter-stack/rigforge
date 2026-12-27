@@ -3,7 +3,6 @@
 #   E2E_DASH_URL                 opt-in: dashboard /api/state URL (self-signed HTTPS accepted)
 #   E2E_DASH_AUTH                user:pass for the dashboard's basic auth
 #   E2E_SHARE_TIMEOUT            seconds to wait for an accepted share (default 180)
-#   E2E_DROPOFF_TIMEOUT          seconds for the dashboard to drop a stopped worker (default 300)
 #   E2E_API_IMPACT_TOLERANCE_PCT max hashrate loss under sister-API load (default 3)
 #   E2E_API_LATENCY_S            responsiveness budget for /health under full load (default 15)
 
@@ -12,31 +11,29 @@ set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RIGFORGE="$HERE/rigforge.sh"
 CFG="$HERE/config.json"
-source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-control.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-tokens.sh" # phase_control (#509), phase_access_tokens (#516)
-
-source "$(dirname "${BASH_SOURCE[0]}")/e2e-control-replay.sh" && source "$HERE/tests/e2e-summary-diagnostics.sh"
+source "$HERE/tests/e2e-wait.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-control.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-tokens.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-allowlist.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-xmrig.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-dashboard.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-control-replay.sh" && source "$HERE/tests/e2e-summary-diagnostics.sh" && source "$HERE/tests/e2e-doctor-json.sh" && source "$HERE/tests/e2e-worker-proof.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-hammer.sh" && source "$HERE/tests/e2e-thread-profile.sh"
 # bench-ci-fixture: pithead-control control-replay-thermal control-replay-pools
 PASS=0 FAIL=0 E2E_EXIT_RC=0
 ok() {
+    [ "${E2E_PROOF_ACTIVE:-0}" != 1 ] || proof_assert pass
     PASS=$((PASS + 1))
     printf '  \033[1;32m✓\033[0m %s\n' "$1"
 }
 bad() {
+    [ "${E2E_PROOF_ACTIVE:-0}" != 1 ] || proof_assert fail
     FAIL=$((FAIL + 1))
     printf '  \033[1;31m✗\033[0m %s\n' "$1" >&2
     return 1
 }
-skip() { printf '  \033[1;33m∙\033[0m SKIP: %s\n' "$1"; }
-phase() { printf '\n\033[1m== e2e-pithead: %s ==\033[0m\n' "$1"; }
+skip() { proof_skip "$1" && printf '  \033[1;33m∙\033[0m SKIP: %s\n' "$1"; }
+phase() { proof_phase "${FUNCNAME[1]}" && printf '\n\033[1m== e2e-pithead: %s ==\033[0m\n' "$1"; }
 die() {
     printf '\033[31me2e-pithead: %s\033[0m\n' "$1" >&2
     exit 2
 }
 
-# #183: the shared-rig lock, duplicated verbatim in tests/e2e-real.sh — same helper, same path, the
-# cross-project contract (tests/run.sh guards the two copies against drift). FD 9 is inherited by
-# children; do not close it. Its own EXIT trap is later REPLACED by snapshot_config's (traps replace,
-# not stack), so _cleanup also removes the holder sidecar.
 rig_lock() { # rig_lock <project> <suite> [shared]
     local mode=-x
     [ "${3:-}" = shared ] && mode=-s
@@ -64,15 +61,10 @@ rig_lock() { # rig_lock <project> <suite> [shared]
             echo "rig busy ($(cat "$hf" 2>/dev/null || echo unknown)) — waiting..." >&2
             flock $mode 9
         else
-            echo "miner-0 busy: $(cat "$hf" 2>/dev/null || echo unknown). Retry with RIG_LOCK_WAIT=1 to queue." >&2
+            echo "rig busy ($(cat "$hf" 2>/dev/null || echo unknown)). Retry with RIG_LOCK_WAIT=1 to queue." >&2
             exit 75 # EX_TEMPFAIL — callers can tell "busy, retry later" from a real failure
         fi
     fi
-    # DISPLAY-ONLY and strictly best-effort. The flock is already HELD on FD 9 above; a holder
-    # marker we can't write (a root-owned RIG_LOCK_HOLDER + a non-root runner) must NEVER abort
-    # under set -e and drop the lock — that would leave the box UNRESERVED, the exact bug (#249).
-    # Plain write, then passwordless sudo, then swallow. Portable UTC stamp — the GNU-only
-    # `date -Iseconds` errors on BSD/macOS. (#244)
     local _line
     _line="$(printf '%s %s pid=%s started=%s' "$1" "$2" "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
     { printf '%s\n' "$_line" >"$hf" || printf '%s\n' "$_line" | sudo -n tee "$hf" >/dev/null; } 2>/dev/null || true
@@ -92,6 +84,7 @@ require_preflight() {
     [ -n "$GEN_CFG" ] || die "no generated worker config found — run setup first."
 }
 
+# shellcheck disable=SC2034
 SAVED_CFG="" SAVED_XMRIG_ACTIVE=0 HAMMER_PIDS=""
 _restore_xmrig() {
     local active=0
@@ -104,11 +97,13 @@ _restore_xmrig() {
     [ "$active" = "$SAVED_XMRIG_ACTIVE" ]
 }
 _cleanup() {
-    local cleanup_ok=1 p
+    local cleanup_ok=1 threads_ok=1
     refresh_profile_finish || cleanup_ok=0
-    for p in $HAMMER_PIDS; do kill "$p" 2>/dev/null || true; done
+    if [ -n "${THREAD_PROFILE_SAVED:-}" ]; then thread_profile_restore || threads_ok=0; fi
+    hammer_stop
+    rm -f "${DASH_META_FILE:-}" "${DASH_BODY_FILE:-}"
     if [ -n "$SAVED_CFG" ] && [ -f "$SAVED_CFG" ] && cp "$SAVED_CFG" "$CFG" &&
-        "$RIGFORGE" apply >/dev/null 2>&1 && cmp -s "$SAVED_CFG" "$CFG"; then
+        [ "$threads_ok" = 1 ] && "$RIGFORGE" apply >/dev/null 2>&1 && cmp -s "$SAVED_CFG" "$CFG"; then
         :
     else
         echo "e2e-pithead: WARNING: config restoration failed; snapshot retained at ${SAVED_CFG:-<missing>}" >&2
@@ -119,14 +114,15 @@ _cleanup() {
         cleanup_ok=0
     }
     [ "$cleanup_ok" != 1 ] || rm -f "$SAVED_CFG" || cleanup_ok=0
-    [ "${REPLAY_RUNNER_LOCK:-0}" = 1 ] || rm -f "${RIG_LOCK_HOLDER:-${RIG_LOCK_FILE:-/var/lock/rig-e2e.lock}.holder}" || true
+    [ "${REPLAY_LOCK:-0}" = 1 ] || rm -f "${RIG_LOCK_HOLDER:-${RIG_LOCK_FILE:-/var/lock/rig-e2e.lock}.holder}" || true
+    [ "${E2E_PROOF_ACTIVE:-0}" != 1 ] || proof_cleanup "$cleanup_ok"
     [ "$cleanup_ok" = 1 ]
 }
 snapshot_config() {
     SAVED_CFG="$(mktemp)"
     cp "$CFG" "$SAVED_CFG"
     systemctl is-active --quiet xmrig 2>/dev/null && SAVED_XMRIG_ACTIVE=1 || SAVED_XMRIG_ACTIVE=0
-    trap 'E2E_EXIT_RC=$?; trap - EXIT; _cleanup || [ "$E2E_EXIT_RC" -ne 0 ] || E2E_EXIT_RC=1; exit "$E2E_EXIT_RC"' EXIT
+    trap 'E2E_EXIT_RC=$?; trap - EXIT; _cleanup || [ "$E2E_EXIT_RC" -ne 0 ] || E2E_EXIT_RC=1; if [ "${E2E_PROOF_ACTIVE:-0}" = 1 ]; then proof_finish "$E2E_EXIT_RC" || [ "$E2E_EXIT_RC" -ne 0 ] || E2E_EXIT_RC=1; fi; exit "$E2E_EXIT_RC"' EXIT
 }
 
 set_cfg() { # <jq program> [soft] [jq options...] -- soft: return 1 instead of dying when the edit or the apply fails (#514)
@@ -194,6 +190,13 @@ phase_connect() {
     else
         _connect_bad "no accepted share within ${share_to}s"
     fi
+    e2e_doctor_json
+    if [ -n "$GEN_CFG" ] && jq -e '.colors == false and .["print-time"] == 60 and .["health-print-time"] == 60' "$GEN_CFG" >/dev/null 2>&1; then
+        ok "generated config carries colors false and the 60 s report cadence (#530)"
+    else
+        bad "generated config lacks colors false / print-time 60 / health-print-time 60 (#530)"
+    fi
+    if [ -s "$WLOG" ] && ! grep -q $'\033' "$WLOG"; then ok "xmrig.log written by the live miner carries no ANSI escapes (#530)"; else bad "xmrig.log is empty or carries ANSI escapes after XMRig ran the rendered config (#530)"; fi
     # Discovery contract: the dashboard identifies workers by the stratum `user` label.
     local user
     user=$(jq -r '.pools[0].user' "$GEN_CFG" 2>/dev/null || true)
@@ -208,8 +211,8 @@ phase_connect() {
 
 phase_worker_api() {
     phase "worker-api — the :8080 contract (open read-only by default; Bearer when ACCESS_TOKEN set)"
-    set_cfg '.control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = ""' # #514: the rig may arrive with control (+ control_upgrade) and its token already on from pithead's own tests; leaving control_upgrade enabled while control clears trips control_upgrade's OWN fail-closed guard
-    sleep 3                                                                              # give the restarted miner a beat to bind
+    set_cfg '.control_upgrade = "disabled" | .control = "disabled" | .ACCESS_TOKEN = ""'
+    wait_for 30 1 _http_answers http://127.0.0.1:8080/2/summary || true
     local body code
     body=$(curl -fsS --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
     if [ -n "$body" ] && printf '%s' "$body" | jq -e '.hashrate' >/dev/null 2>&1; then
@@ -229,9 +232,8 @@ phase_worker_api() {
     else
         bad "restricted NOT enforced: PUT /1/config answered $code"
     fi
-    # Custom-token pairing (worker half of pithead#171): unauthed read fails, matching Bearer works.
     set_cfg '.ACCESS_TOKEN = "tok-114"'
-    sleep 3 # give the restarted miner a beat to bind
+    wait_for 30 1 _http_answers http://127.0.0.1:8080/2/summary || true
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/2/summary 2>/dev/null || true)
     if [ "$code" = 401 ]; then
         ok "custom token: unauthed read -> 401"
@@ -244,7 +246,7 @@ phase_worker_api() {
     else
         bad "custom token: matching Bearer failed"
     fi
-    set_cfg '.ACCESS_TOKEN = ""' # back to the open default before the next phase
+    set_cfg '.ACCESS_TOKEN = ""' && _xmrig_overlay_rows # back to the open default before the next phase
 }
 
 phase_api_impact() {
@@ -273,46 +275,41 @@ phase_api_impact() {
         bad "no live hashrate to baseline against"
         return 0
     fi
-    sample_mean() { # <n> <interval_s> -> mean of n live-hashrate samples
-        local n=$1 iv=$2 v vals=""
+    sample_mean() {
+        local label=$1 n=$2 iv=$3 v vals=""
         for _ in $(seq 1 "$n"); do
             v=$(live_hashrate)
             [ -n "$v" ] && vals="$vals $v"
             sleep "$iv"
         done
-        # shellcheck disable=SC2086 # word-splitting the sample list is the point
+        printf '    samples %s:%s\n' "$label" "$vals" >&2
+        # shellcheck disable=SC2086
         printf '%s\n' $vals | awk '{s += $1; n++} END {if (n > 0) printf "%.1f", s / n}'
     }
-    local base loaded p tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}"
-    base=$(sample_mean 6 5)
-    # Worst-case polling, measured HONESTLY: a real dashboard polls from the STACK HOST, so the
-    # load generator must not itself churn processes on the rig — per-iteration jq/curl spawns
-    # pollute the same L3 the assertion measures (the v1.3 gate spent three iterations discovering
-    # that). One token read, then ONE long-lived curl per client issuing sequential requests via a
-    # URL range: zero client-side spawns between requests, full pressure on the server path.
+    local base loaded tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}" pairs="${E2E_API_IMPACT_PAIRS:-3}" i pair_list=() median
     local htok hauth=()
     htok=$(jq -r '.ACCESS_TOKEN // empty' "$CFG" 2>/dev/null || true)
     [ -n "$htok" ] && hauth=(-H "Authorization: Bearer $htok")
-    for _ in 1 2 3 4; do
-        (
-            while :; do
-                curl -fsS --max-time 300 "${hauth[@]}" "http://127.0.0.1:8081/2/summary?[1-10000]" >/dev/null 2>&1 || true
-            done
-        ) &
-        HAMMER_PIDS="$HAMMER_PIDS $!"
+    for i in $(seq 1 "$pairs"); do
+        base=$(sample_mean "pair $i base" 3 5)
+        for _ in 1 2 3 4; do
+            hammer_start curl -fsS --max-time 300 "${hauth[@]}" "http://127.0.0.1:8081/2/summary?[1-10000]"
+        done
+        sleep 10
+        loaded=$(sample_mean "pair $i loaded" 3 5)
+        hammer_stop
+        if [ -z "$base" ] || [ -z "$loaded" ]; then
+            bad "could not sample hashrate around load window $i (base='$base' loaded='$loaded')"
+            return 0
+        fi
+        printf '    pair %s: %s -> %s H/s\n' "$i" "$base" "$loaded"
+        pair_list+=("$base:$loaded")
+        sleep 10
     done
-    sleep 5 # let the load establish before sampling
-    loaded=$(sample_mean 6 5)
-    for p in $HAMMER_PIDS; do kill "$p" 2>/dev/null || true; done
-    HAMMER_PIDS=""
-    if [ -z "$base" ] || [ -z "$loaded" ]; then
-        bad "could not sample hashrate around the load window (base='$base' loaded='$loaded')"
-        return 0
-    fi
-    if awk -v b="$base" -v l="$loaded" -v t="$tol" 'BEGIN{exit !(l >= b * (1 - t / 100))}'; then
-        ok "hashrate under API hammering within ${tol}% of baseline (${base} -> ${loaded} H/s)"
+    if median=$(api_impact_median_pct "$tol" "${pair_list[@]}"); then
+        ok "hashrate under API hammering within ${tol}% of baseline (median of ${pairs} interleaved pairs: ${median}% of baseline; ${pair_list[*]})"
     else
-        bad "sister API load shaved hashrate beyond ${tol}%: ${base} -> ${loaded} H/s"
+        bad "sister API load shaved hashrate beyond ${tol}%: median of ${pairs} interleaved pairs is ${median}% of baseline (${pair_list[*]})"
     fi
     # Responsiveness is the OTHER half of the perf contract: the guard that stops the API shaving
     # hashrate must not starve it either (a v1.2.0 handler took ~51s on a loaded 96-core EPYC).
@@ -332,7 +329,7 @@ phase_api_impact() {
 
 phase_network() {
     phase "network — nothing listens or leaks beyond what the config defines"
-    local port="${PITHEAD_URL##*:}" remotes bad_remote=0 r xl k1 k2 sweep waited=0
+    local port="${PITHEAD_URL##*:}" remotes bad_remote=0 r xl k1 k2 sweep waited=0 settle polls=0
     # Wait up to 45s, then require the pool to be XMRig's only established TCP peer.
     remotes=$(ss -Htnp 2>/dev/null | awk '$1 == "ESTAB" && /xmrig/ {print $5}' | sort -u)
     while [ -z "$remotes" ] && [ "$waited" -lt 45 ]; do
@@ -355,10 +352,11 @@ phase_network() {
         bad "no established xmrig connections found to inspect"
     fi
     set_cfg '.control = "enabled" | .ACCESS_TOKEN = "tok-507" | .api_allow_from = "127.0.0.1/32"'
-    sleep 3
+    wait_for 30 1 _port_listening 8081 || true
     ss -Htln 2>/dev/null | grep -q ':8081 ' && ok ":8081 listening from control alone, api never set (#507)" || bad ":8081 not listening though control implies api (#507)"
     set_cfg '.api = "enabled"'
     sleep 3
+    phase_api_allowlist_row
     if ss -Htln 2>/dev/null | grep -q ':8081 '; then
         ok ":8081 listening while api enabled"
     else
@@ -370,14 +368,28 @@ phase_network() {
     else
         bad "miner has unexpected listeners: $xl"
     fi
+    settle=$SECONDS
+    while :; do
+        k2=$(api8081 --max-time 5 http://127.0.0.1:8081/2/summary)
+        polls=$((polls + 1))
+        printf '%s' "$k2" | jq -e '.rigforge.xmrig_api != "unreachable"' >/dev/null 2>&1 && break
+        [ $((SECONDS - settle)) -ge 30 ] && break
+        sleep 2
+    done
+    printf 'summary-settle: polls=%s elapsed_s=%s\n' "$polls" "$((SECONDS - settle))"
     k1=$(api8080 http://127.0.0.1:8080/2/summary | jq -cS 'keys' 2>/dev/null || true)
-    k2=$(api8081 http://127.0.0.1:8081/2/summary)
     printf '%s\n' "${k1:-null}" "${k2:-null}" | summary_contract_diagnostics
     if [ -n "$k1" ] && printf '%s' "$k2" | jq -e '(.rigforge | type) == "object" and (.generated_at | type) == "string" and (.generated_at as $g | [try ($g | fromdateiso8601 | strftime("%Y-%m-%dT%H:%M:%SZ")) catch empty] == [$g])' >/dev/null 2>&1 &&
         [ "$k1" = "$(printf '%s' "$k2" | jq -cS 'del(.rigforge, .generated_at) | keys' 2>/dev/null || true)" ]; then
         ok "wire superset: sister /2/summary = xmrig's keys + rigforge + generated_at"
     else
         bad "sister summary lacks valid metadata or its XMRig key superset differs"
+    fi
+    if printf '%s' "$k2" | jq -e '.rigforge.config_meta.revision | test("^[0-9a-f]{16}$")' >/dev/null 2>&1 &&
+        [ "$(stat -c %a "$HERE/.rigforge-revision-key" 2>/dev/null)" = 600 ] && ! printf '%s' "$k2" | grep -qF "$(cat "$HERE/.rigforge-revision-key" 2>/dev/null)"; then
+        ok "feed revision is keyed: 16-hex, key file 0600 and never served (#629)"
+    else
+        bad "feed revision is not a keyed 16-hex digest, or the key is missing, readable or served (#629)"
     fi
     set_cfg '.ACCESS_TOKEN = "tok-net1" | .pools[0].pass = "pass-net1"'
     sleep 3
@@ -453,74 +465,7 @@ phase_stratum_auth() {
     fi
 }
 
-dash_curl() { # Follow Caddy redirects, accept the stack cert, and present optional basic auth (#390).
-    curl -kLfsS --max-time 10 ${E2E_DASH_AUTH:+-u "$E2E_DASH_AUTH"} "$E2E_DASH_URL" 2>/dev/null || true
-}
-
-phase_dashboard() {
-    phase "dashboard — workers-alive shows this rig; a stopped rig becomes offline"
-    if [ -z "${E2E_DASH_URL:-}" ]; then
-        skip "E2E_DASH_URL not set — dashboard phases skipped (agree fixtures with pithead#209)"
-        return 0
-    fi
-    local me payload offline=0
-    me=$(hostname)
-    payload=$(dash_curl)
-    if ! printf '%s' "$payload" | jq -e 'type == "object" and (.workers | type) == "array" and all(.workers[]; type == "object" and (.name | type) == "string" and ((.status == "online") or (.status == "offline")))' >/dev/null 2>&1; then
-        bad "dashboard returned no valid workers array"
-        return 0
-    elif printf '%s' "$payload" | jq -e --arg me "$me" 'any(.workers[]; .name == $me and .status == "online")' >/dev/null 2>&1; then
-        ok "worker '$me' online in the dashboard payload"
-    else
-        bad "worker '$me' not in the dashboard payload"
-        # Never let initial absence become a vacuous offline pass (#390).
-        skip "offline check skipped: the worker was never online, so its later state proves nothing"
-        return 0
-    fi
-    "$RIGFORGE" stop >/dev/null 2>&1
-    local to="${E2E_DROPOFF_TIMEOUT:-300}" waited=0
-    while [ "$waited" -lt "$to" ]; do
-        payload=$(dash_curl)
-        if printf '%s' "$payload" | jq -e 'type == "object" and (.workers | type) == "array" and all(.workers[]; type == "object" and (.name | type) == "string" and ((.status == "online") or (.status == "offline")))' >/dev/null 2>&1; then
-            if printf '%s' "$payload" | jq -e --arg me "$me" 'any(.workers[]; .name == $me and .status == "offline")' >/dev/null 2>&1; then
-                offline=1
-                break
-            fi
-        fi
-        sleep 15
-        waited=$((waited + 15))
-    done
-    if [ "$offline" = 1 ]; then
-        ok "stopped worker became offline within ${waited}s"
-    else
-        bad "worker did not become offline in a valid workers array during the ${to}s window"
-    fi
-    "$RIGFORGE" start >/dev/null 2>&1
-}
-
-phase_dev_fee() {
-    phase "dev-fee — the effective donation follows config and the compiled floor"
-    # XMRig clamps donate-level to the kMinimumDonateLevel compiled into donate.h and AUTOSAVES the
-    # clamped value back into the generated config — so a DONATION lowered after the build only takes
-    # effect on a rebuild. The effective contract is max(config, compiled floor). Caught live on
-    # miner-0 (config 0, floor 1) the first time this gate ran, 2026-07-10.
-    local want got minlvl src eff
-    want=$(jq -r '.DONATION // 1' "$CFG")
-    src=$(find "$HERE" -path '*worker*/xmrig/src/donate.h' 2>/dev/null | head -1)
-    [ -n "$src" ] && minlvl=$(sed -nE 's/.*kMinimumDonateLevel *= *([0-9]+).*/\1/p' "$src" | head -1)
-    minlvl="${minlvl:-1}"
-    eff="$want"
-    if [ "$want" -lt "$minlvl" ] 2>/dev/null; then eff="$minlvl"; fi
-    got=$(jq -r '."donate-level"' "$GEN_CFG" 2>/dev/null || true)
-    if [ "$got" = "$eff" ]; then
-        ok "effective donate-level $got (config $want, compiled floor $minlvl)"
-        if [ "$eff" != "$want" ]; then
-            printf '  \033[1;33m∙\033[0m NOTE: config wants %s but this build was compiled with floor %s — rebuild to lower it (docs/configuration.md)\n' "$want" "$minlvl"
-        fi
-    else
-        bad "donate-level is '$got'; expected $eff (config $want, compiled floor $minlvl)"
-    fi
-}
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-donation.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-config-ownership.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-selftest.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-shared-host.sh"
 
 summary() {
     printf '\ne2e-pithead: \033[1;32m%d ok\033[0m, ' "$PASS"
@@ -531,13 +476,13 @@ summary() {
     printf '0 failed\n'
 }
 
+proof_preflight "${1:-all}"
 require_preflight "$@"
-# Validate the phase against its own `phase_<name>` function: a typo dies with the rig untouched.
-# #183: the lock follows, before snapshot_config (whose _cleanup runs `apply`) and the first API touch.
-[ "${1:-all}" = all ] || declare -F "phase_${1//-/_}" >/dev/null || die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|control|control-replay-thermal|control-replay-pools|access-tokens|all)"
+[ "${1:-all}" = all ] || declare -F "phase_${1//-/_}" >/dev/null || die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|selftest|all)"
 replay_lock "${1:-all}"
 
 snapshot_config
+proof_begin
 case "${1:-all}" in
 connect) phase_connect ;;
 worker-api) phase_worker_api ;;
@@ -546,18 +491,22 @@ network) phase_network ;;
 network-sequence) phase_network_sequence ;;
 stratum-auth) phase_stratum_auth required ;;
 dashboard) phase_dashboard ;;
-dev-fee) phase_dev_fee ;;
+dev-fee | selftest) "phase_${1//-/_}" ;;
+config-ownership) phase_config_ownership ;;
 control) phase_control ;;
 control-replay-thermal | control-replay-pools) phase_control_replay "${1##*-}" ;;
 access-tokens) phase_access_tokens ;;
+shared-host) phase_shared_host ;;
+thread-profile) phase_thread_profile ;;
 all)
     for run_phase in phase_connect phase_worker_api phase_api_impact phase_network phase_stratum_auth phase_dashboard phase_dev_fee phase_control phase_access_tokens; do
         "$run_phase"
         [ "$FAIL" -eq 0 ] || break
     done
     ;;
-*) die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|control|control-replay-thermal|control-replay-pools|access-tokens|all)" ;;
+*) die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|selftest|all)" ;;
 esac
 _cleanup || bad "pre-test config/runtime restoration failed; snapshot retained at $SAVED_CFG"
 trap - EXIT
+[ "${E2E_PROOF_ACTIVE:-0}" != 1 ] || proof_finish "$FAIL" || bad "worker proof incomplete or invalid"
 summary

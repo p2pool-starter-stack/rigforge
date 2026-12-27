@@ -4,6 +4,7 @@
 echo "== unit: release e2e gates fail closed (#491) =="
 source "$ROOT/tests/test-summary-diagnostics.sh"
 source "$ROOT/tests/e2e-refresh-window.sh"
+source "$ROOT/tests/e2e-hammer.sh"
 T491="$(mktemp -d "$SANDBOX/gate491.XXXXXX")"
 
 PIT_SET="$(sed -n '/^set_cfg()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
@@ -65,7 +66,7 @@ pit_dispatch_case() { # <phase arg> -> what-ran:rc
     out="$(
         eval "$PIT_DIE"
         FAIL=0
-        for p in connect worker_api api_impact network network_sequence stratum_auth dashboard dev_fee control access_tokens; do
+        for p in connect worker_api api_impact network network_sequence stratum_auth dashboard dev_fee control access_tokens shared_host; do
             eval "phase_$p() { printf '%s ' $p; }"
         done
         set -- "$1"
@@ -77,6 +78,7 @@ pit_dispatch_case() { # <phase arg> -> what-ran:rc
 source "$ROOT/tests/test-stratum-auth-gate.sh"
 assert_eq "dispatch selects the network sequence" "$(pit_dispatch_case network-sequence)" "network_sequence :0"
 assert_eq "dispatch runs the named phase" "$(pit_dispatch_case worker-api)" "worker_api :0"
+assert_eq "dispatch runs the opt-in shared-host phase alone (#577)" "$(pit_dispatch_case shared-host)" "shared_host :0"
 assert_eq "dispatch runs every phase for 'all'" "$(pit_dispatch_case all)" "connect worker_api api_impact network stratum_auth dashboard dev_fee control access_tokens :0"
 assert_eq "an underscored typo dies instead of silently passing with nothing run" "$(pit_dispatch_case worker_api)" "nothing:2"
 assert_eq "an unknown phase dies instead of silently passing" "$(pit_dispatch_case bogus)" "nothing:2"
@@ -99,6 +101,22 @@ pit_cleanup_case() { # apply failure -> rc:config:snapshot
     printf '%s:%s:%s\n' "$rc" "$(cat "$d/config")" "$([ -f "$d/saved" ] && echo kept || echo removed)"
 }
 assert_eq "pithead cleanup restores bytes and removes a successful snapshot" "$(pit_cleanup_case 0)" "0:original:removed"
+pit_cleanup_dash_case() {
+    local d="$T491/cleanup-dash"
+    mkdir -p "$d"
+    printf original >"$d/saved"
+    printf meta >"$d/dash-meta"
+    printf body >"$d/dash-body"
+    (
+        eval "$PIT_CLEAN"
+        eval "$PIT_RESTORE"
+        systemctl() { return 1; }
+        SAVED_XMRIG_ACTIVE=0 SAVED_CFG="$d/saved" CFG="$d/config" RIGFORGE="$T491/rigforge" HAMMER_PIDS=""
+        RIG_LOCK_HOLDER="$d/holder" FAIL_APPLY=0 DASH_META_FILE="$d/dash-meta" DASH_BODY_FILE="$d/dash-body" _cleanup
+    ) >/dev/null 2>&1 || true
+    printf '%s:%s\n' "$([ -e "$d/dash-meta" ] && echo kept || echo removed)" "$([ -e "$d/dash-body" ] && echo kept || echo removed)"
+}
+assert_eq "pithead cleanup removes the dashboard diagnostics files left by a die (F769-4)" "$(pit_cleanup_dash_case)" "removed:removed"
 pit_cleanup_status_case() {
     local d="$T491/cleanup-status"
     mkdir -p "$d"
@@ -120,7 +138,6 @@ assert_rc "successful cleanup preserves the triggering failure status" "$?" "1"
 assert_eq "pithead cleanup fails and retains recovery snapshot when apply fails" "$(pit_cleanup_case 1)" "1:original:kept"
 
 PIT_BAD="$(sed -n '/^bad()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
-PIT_DASH="$(sed -n '/^phase_dashboard()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
 printf '#!/usr/bin/env bash\ncase "$1" in apply) : ;; start) printf active >"$SERVICE_STATE" ;; stop) printf stopped >"$SERVICE_STATE" ;; *) exit 1 ;; esac\n' >"$T491/dash-rigforge"
 chmod +x "$T491/dash-rigforge"
 pit_dashboard_failure_case() { # <active|stopped> -> rc:final-state:snapshot
@@ -133,13 +150,14 @@ pit_dashboard_failure_case() { # <active|stopped> -> rc:final-state:snapshot
         set -Eeuo pipefail
         eval "$PIT_CLEAN"
         eval "$PIT_RESTORE"
-        eval "$PIT_DASH"
+        source "$ROOT/tests/e2e-pithead-dashboard.sh"
+        set_cfg() { :; }
         eval "$PIT_BAD"
         CFG="$d/config" SAVED_CFG="$d/saved" SAVED_XMRIG_ACTIVE=0 HAMMER_PIDS=""
         [ "$1" = active ] && SAVED_XMRIG_ACTIVE=1
         RIGFORGE="$T491/dash-rigforge" SERVICE_STATE="$d/service"
         export SERVICE_STATE
-        RIG_LOCK_HOLDER="$d/holder" E2E_DASH_URL=http://stack E2E_DROPOFF_TIMEOUT=1 E2E_EXIT_RC=0 FAIL=0
+        RIG_LOCK_HOLDER="$d/holder" PITHEAD_URL=stack:3333 E2E_DASH_URL=http://stack E2E_DROPOFF_TIMEOUT=1 E2E_EXIT_RC=0 FAIL=0
         systemctl() { [ "$1" = is-active ] && [ "$(cat "$SERVICE_STATE")" = active ]; }
         sleep() { :; }
         phase() { :; }
@@ -220,10 +238,12 @@ control_retry_case() {
 assert_eq "failed control cleanup retries instead of false-passing" "$(control_retry_case)" "1:1:0:0"
 
 REAL_UPG="$(sed -n '/^_upgrade_cleanup()/,/^}/p' "$ROOT/tests/e2e-real.sh")"
+REAL_UPG_CLEAR="$(sed -n '/^_upgrade_clear_throttles()/,/^}/p' "$ROOT/tests/e2e-real.sh")"
 upgrade_cleanup_case() { # checkout succeeds, rebuild fails twice
     (
+        eval "$REAL_UPG_CLEAR"
         eval "$REAL_UPG"
-        UPG_ORIG_REF=original UPG_RESTORE_BUILD=0 UPG_STAMP="$T491/retry-stamp" HERE="$T491" RIGFORGE=false
+        UPG_ORIG_REF=original UPG_RESTORE_BUILD=0 UPG_STAMP="$T491/retry-stamp" UPG_LEGACY_STAMP="$T491/retry-legacy-stamp" UPG_LEGACY_LOCK="$T491/retry-legacy-lock" HERE="$T491" RIGFORGE=false
         _hgit() { case "$1" in rev-parse) printf '%s\n' "${head:-old}" ;; checkout) head=original ;; esac }
         _control_cleanup() { :; }
         _upgrade_cleanup >/dev/null 2>&1
@@ -236,8 +256,9 @@ assert_eq "upgrade cleanup retries rebuild and retains source ref until it succe
 UPG_ARM_BLOCK="$(sed -n '/^            UPG_ORIG_REF=.*rev-parse HEAD/,/^            if _hgit checkout/p' "$ROOT/tests/e2e-real.sh" | sed '$d')"
 upgrade_same_head_case491() {
     (
+        eval "$REAL_UPG_CLEAR"
         eval "$REAL_UPG"
-        UPG_ORIG_REF="" UPG_RESTORE_BUILD=0 UPG_STAMP="$T491/same-head-stamp" calls=0
+        UPG_ORIG_REF="" UPG_RESTORE_BUILD=0 UPG_STAMP="$T491/same-head-stamp" UPG_LEGACY_STAMP="$T491/same-head-legacy-stamp" UPG_LEGACY_LOCK="$T491/same-head-legacy-lock" calls=0
         RIGFORGE=rebuild491
         _hgit() { [ "$1" != rev-parse ] || printf original; }
         _control_cleanup() { :; }
@@ -253,7 +274,7 @@ upgrade_same_head_case491() {
     )
 }
 assert_eq "upgrade cleanup rebuilds stale artifacts even when HEAD is already restored" "$(upgrade_same_head_case491)" "1:original:1:0:2:cleared:0"
-assert_eq "upgrade checkpoints guard setup, VERSION, noop, probe, and rollback" "$(grep -c 'continue_or_cleanup _upgrade_cleanup upgrade' "$ROOT/tests/e2e-real.sh")" "6"
+assert_eq "upgrade checkpoints guard setup, VERSION, noop, probe, rollback, and old-release throttle cleanup" "$(grep -c 'continue_or_cleanup _upgrade_cleanup upgrade' "$ROOT/tests/e2e-real.sh")" "7"
 
 UPG_VERSION_BLOCK="$(sed -n '/^    installed=$(tr /,/^    phase "upgrade — rollback/p' "$ROOT/tests/e2e-real.sh")"
 out="$( (
@@ -279,8 +300,9 @@ assert_eq "missing VERSION fires no later upgrade mutation" "$out" "posts=0"
 
 upgrade_artifact_case() {
     (
+        eval "$REAL_UPG_CLEAR"
         eval "$REAL_UPG"
-        UPG_ORIG_REF="" UPG_RESTORE_BUILD=0 UPG_STAMP="$T491/retained-stamp"
+        UPG_ORIG_REF="" UPG_RESTORE_BUILD=0 UPG_STAMP="$T491/retained-stamp" UPG_LEGACY_STAMP="$T491/retained-legacy-stamp" UPG_LEGACY_LOCK="$T491/retained-legacy-lock"
         : >"$UPG_STAMP"
         _hgit() { case "$1 $2" in 'tag -d') return 1 ;; 'show-ref --verify') return 0 ;; esac }
         rm() { return 1; }

@@ -9,7 +9,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPT="$ROOT/rigforge.sh"
 PASS=0
 FAIL=0
-
 ok() {
     PASS=$((PASS + 1))
     printf '  \033[1;32m✓\033[0m %s\n' "$1"
@@ -32,12 +31,29 @@ _poll_up() {
 } # <curl args...>: retry a just-started server for up to 3s
 
 SANDBOX="$(mktemp -d)"
-trap 'rm -rf "$SANDBOX"' EXIT
-export RIGFORGE_CONTROL_LOCK="$SANDBOX/control.lock"
-
+SUITE_COMPLETE=0
+trap 'rc=$?
+    rm -rf "$SANDBOX"
+    if [ "$SUITE_COMPLETE" != 1 ]; then
+        echo "rigforge tests: aborted before final summary" >&2
+        [ "$rc" -ne 0 ] || rc=1
+    fi
+    exit "$rc"' EXIT
+export RIGFORGE_CONTROL_LOCK="$SANDBOX/control.lock" RIGFORGE_REVISION_KEY="$SANDBOX/revision-key"
+command -v python3 >/dev/null 2>&1 && { python3 "$ROOT/tests/test-thread-profile.py" && python3 "$ROOT/tests/test-thread-profile-e2e.py" && assert_rc "XMRig thread profile regression (#588)" 0 0 || bad "XMRig thread profile regression (#588)" "python suite failed"; } || echo "  SKIP: python3 not present (kcov container); the thread-profile suite runs in the other CI jobs"
+bash "$ROOT/tests/test-suite-liveness.sh"
+assert_rc "aggregate suite liveness regression (#549)" "$?" 0
+for _t in xmrig-overlay thread-placement xmrig-logging config-ownership feed-identity grub-edit token-error-text worker-root-owned; do bash "$ROOT/tests/test-$_t.sh" "$SCRIPT" || FAIL=$((FAIL + 1)); done
+bash "$ROOT/tests/test-config-apply-state.sh" "$SCRIPT"
+assert_rc "config apply state detects source drift (#445)" "$?" 0
+bash "$ROOT/tests/test-hugepages-ceiling.sh"
+assert_rc "persisted HugePages ceiling regression (#633)" "$?" 0
+for selftest in benchmark-verification benchmark-support stress perf-submission e2e-selftest root-guard; do
+    bash "$ROOT/tests/test-$selftest.sh"
+    assert_rc "XMRig $selftest regression (#533)" "$?" 0
+done
 # Keep py_compile output in the disposable sandbox (#418).
 export PYTHONPYCACHEPREFIX="$SANDBOX/pycache"
-
 # Snapshot this before the suite for the final tree-hygiene check.
 PYCACHE_PRE=absent
 [ -e "$ROOT/util/__pycache__" ] && PYCACHE_PRE=present
@@ -84,16 +100,7 @@ make_stubs() {
 #!/usr/bin/env bash
 exec "$@"
 EOF
-    # The `{ } 2>/dev/null` is load-bearing (#419), not tidiness: every real consumer of lscpu here
-    # closes the pipe at its FIRST match (`lscpu | awk '/L3 cache/{print $3$4; exit}'` in
-    # util/proposed-grub.sh, `lscpu | sed -n ... | head -1` in rigforge.sh), so this stub is mid-write
-    # when the reader goes away. At SIGPIPE's default disposition it dies silently — which is why the
-    # problem never reproduces locally — but a harness that passes SIGPIPE down as IGNORED, as CI's
-    # does, turns the same write into an EPIPE that bash reports as `echo: write error: Broken pipe`
-    # on stderr, one line per failed write. That lands on the stderr of the script under test, and
-    # three #410 controls assert that stderr is EMPTY: a fixture's noise read as the subject's output,
-    # timing-dependent, and a red control invalidates the block that reads against it. Any stub that
-    # writes more than one line to stdout needs the same guard. Pinned by the #419 test below.
+    # Suppress fixture EPIPE noise when an early-closing reader inherits ignored SIGPIPE.
     cat >"$bin/lscpu" <<'EOF'
 #!/usr/bin/env bash
 {
@@ -121,7 +128,7 @@ echo "${STUB_NPROC:-4}"
 EOF
     cat >"$bin/stat" <<'EOF'
 #!/usr/bin/env bash
-case "$*" in *"%u:%g:%a"*) echo 0:0:700 ;; *) /usr/bin/stat "$@" ;; esac
+case "$*" in *"%u:%g:%a:%h"*) echo 0:0:600:1 ;; *"%u:%g:%a"*) echo 0:0:700 ;; *) /usr/bin/stat "$@" ;; esac
 EOF
     cat >"$bin/hostname" <<'EOF'
 #!/usr/bin/env bash
@@ -144,7 +151,7 @@ EOF
 echo "[git] $*" >> "${CALL_LOG:-/dev/null}"
 case "$*" in
   *rev-parse*) echo "${STUB_GIT_HEAD:-${XMRIG_COMMIT:-}}" ;;
-  *clone*)     mkdir -p xmrig/src; printf 'static int DonateLevel = 1;\n' > xmrig/src/donate.h ;;
+  *clone*)     mkdir -p xmrig.new/src; printf 'constexpr const int kDefaultDonateLevel = 1;\nconstexpr const int kMinimumDonateLevel = 1;\n' > xmrig.new/src/donate.h ;;
 esac
 exit 0
 EOF
@@ -154,9 +161,9 @@ EOF
     cat >"$bin/envsubst" <<'EOF'
 #!/usr/bin/env bash
 sed -e "s|\$BUILD_DIR|${BUILD_DIR:-}|g" -e "s|\$CPUPOWER_PATH|${CPUPOWER_PATH:-}|g" -e "s|\$WORKER_ROOT|${WORKER_ROOT:-}|g" \
-    -e "s|\$NFT_PATH|${NFT_PATH:-}|g" \
+    -e "s|\$NFT_PATH|${NFT_PATH:-}|g" -e "s|\$SYSTEMD_DIR|${SYSTEMD_DIR:-}|g" \
     -e "s|\$SERVICE_NAME|${SERVICE_NAME:-}|g" -e "s|\$RIGFORGE_OPERATOR|${RIGFORGE_OPERATOR:-}|g" -e "s|\$RIGFORGE_APPLIANCE|${RIGFORGE_APPLIANCE:-}|g" \
-    -e "s|\$SCRIPT_DIR|${SCRIPT_DIR:-}|g" -e "s|\$AUTOTUNE_ONCALENDAR|${AUTOTUNE_ONCALENDAR:-}|g" \
+    -e "s|\$SCRIPT_DIR|${SCRIPT_DIR:-}|g" -e "s|\$RIGFORGE_STATE|${RIGFORGE_STATE:-${SCRIPT_DIR:-}}|g" -e "s|\$AUTOTUNE_ONCALENDAR|${AUTOTUNE_ONCALENDAR:-}|g" \
     -e "s|\$AUTOTUNE_TARGET|${AUTOTUNE_TARGET:-}|g" -e "s|\$API_BIND|${API_BIND:-}|g" -e "s|\$API_PORT|${API_PORT:-}|g" \
     -e "s|\$MINER_USER_EFFECTIVE|${MINER_USER_EFFECTIVE:-}|g" -e "s|\$MSR_APPLY_LINE|${MSR_APPLY_LINE:-}|g" \
     -e "s|\${WATCHDOG_INTERVAL_MIN}|${WATCHDOG_INTERVAL_MIN:-}|g" \
@@ -171,6 +178,13 @@ echo "[$cmd] \$*" >> "\${CALL_LOG:-/dev/null}"
 exit 0
 EOF
     done
+    cat >"$bin/update-grub" <<'EOF'
+#!/usr/bin/env bash
+echo "[update-grub] $*" >> "${CALL_LOG:-/dev/null}"
+[ -n "${GRUB_CFG:-}" ] && [ -f "${GRUB_DEFAULT:-}" ] || exit 0
+mkdir -p "$(dirname "$GRUB_CFG")" && GRUB_DEFAULT="$GRUB_DEFAULT" GRUB_CFG="$GRUB_CFG" GRUB_DROPIN_DIR="${GRUB_DROPIN_DIR:-/nonexistent}" sh -c 'GRUB_CMDLINE_LINUX_DEFAULT=""; . "$GRUB_DEFAULT"; for f in "$GRUB_DROPIN_DIR"/*.cfg; do [ ! -e "$f" ] || . "$f"; done; printf "menuentry x {\n\tlinux /vmlinuz ro %s\n}\n" "$GRUB_CMDLINE_LINUX_DEFAULT" >"$GRUB_CFG"'
+exit 0
+EOF
     cat >"$bin/journalctl" <<'EOF'
 #!/usr/bin/env bash
 echo "[journalctl] $*" >> "${CALL_LOG:-/dev/null}"
@@ -191,13 +205,10 @@ if [ "$1" = list ] && [ -n "$2" ]; then
 fi
 exit 0
 EOF
-    # curl stub for the worker-API probe: record the invocation (so a test can assert whether an
-    # Authorization header was passed) and emit an XMRig-style /2/summary body. Exits 0 like a real 200.
-    # hugepages is the real /2/summary shape — a [loaded, total] pages ARRAY, not a bool; the old
-    # bool-shaped fixture is exactly how the @tsv array crash (#341) slipped past this suite.
     cat >"$bin/curl" <<'EOF'
 #!/usr/bin/env bash
 echo "[curl] $*" >> "${CURL_LOG:-/dev/null}"
+case "$*" in *'%{http_code}'*'/health'*) printf 200; exit 0 ;; esac
 case " $* " in
 *" --config - "*) cat >>"${CURL_STDIN_LOG:-/dev/null}" ;;
 esac
@@ -208,16 +219,17 @@ EOF
 
 STUBS="$SANDBOX/stubs"
 make_stubs "$STUBS"
-RIGFORGE_CONTROL_PROCESSING="$SANDBOX/control-processing"
-mkdir -m 700 "$RIGFORGE_CONTROL_PROCESSING"
-export RIGFORGE_CONTROL_PROCESSING
-
-assert_rc "privileged consumers share a lock and refuse a planted processing symlink (#479)" "$(
-    bash "$ROOT/tests/test-control-hardening.sh" "$SCRIPT"
+RIGFORGE_CONTROL_PROCESSING="$SANDBOX/control-processing" RIGFORGE_CONTROL_UPGRADE_STATE="$SANDBOX/upgrade-state"
+mkdir -m 700 "$RIGFORGE_CONTROL_PROCESSING" "$RIGFORGE_CONTROL_UPGRADE_STATE"
+export RIGFORGE_CONTROL_PROCESSING RIGFORGE_CONTROL_UPGRADE_STATE
+assert_rc "privileged consumers reject unsafe processing and throttle state (#479/#627)" "$(
+    bash "$ROOT/tests/test-control-hardening.sh" "$SCRIPT" && bash "$ROOT/tests/test-upgrade-throttle-security.sh" "$SCRIPT" >/dev/null
     echo $?
 )" "0"
-
-# Source rigforge with the given config + script dir, run parse_config, print one resulting variable.
+assert_rc "appliance pool policy rejects edits and preserves tuning (#583)" "$(
+    bash "$ROOT/tests/test-appliance-pools.sh" "$SCRIPT" >/dev/null
+    echo $?
+)" "0"
 parse_and_print() { # <config_file> <script_dir> <var>
     (
         source "$SCRIPT"
@@ -253,7 +265,6 @@ mkconf() { # <name> <json>
 
 # A minimal valid pool, for tests that just need *a* pool present.
 POOL='"pools": [{"url": "h:3333"}]'
-
 # ---------------------------------------------------------------------------
 # PR #15 (#14) removed the .local/mDNS appending: the pool url's host is used verbatim, whether it's a
 # short name, an FQDN, or an IP. The dotless case is the regression guard — it must NOT become
@@ -380,6 +391,7 @@ assert_eq "second-pool socks5 stays on the second pool (#400)" "$(PJ "$c" | jq -
 # A pool may carry BOTH a pin and a proxy — the two re-attach passes must not clobber each other.
 c="$(mkconf p_s5fp "{ \"pools\": [{\"url\":\"h:443\",\"tls\":true,\"tls-fingerprint\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"socks5\":\"127.0.0.1:9050\"}] }")"
 assert_eq "socks5 and tls-fingerprint coexist (#400)" "$(PJ "$c" | jq -c '[(.[0]."tls-fingerprint" != null), (.[0].socks5 == "127.0.0.1:9050")]')" "[true,true]"
+bash "$ROOT/tests/test-pool-fields.sh" "$SCRIPT" "$ROOT/tests/contract/v1/feed.json" && ok "XMRig optional pool fields round-trip and validate (#527)" || bad "XMRig optional pool fields round-trip and validate (#527)" "suite failed"
 # #400 validation: the socks5 address gets the SAME host:port rules as the pool url. Each of these
 # is rejected for the pool url already; assert the proxy is judged by the same standard.
 c="$(mkconf p_s5noport "{ \"pools\": [{\"url\":\"h:3333\",\"socks5\":\"127.0.0.1\"}] }")"
@@ -508,7 +520,7 @@ for u in '-bad:3333' '.bad:3333' 'ba d:3333' 'a;b:3333' 'a/b:3333' 'http://h:333
     parse_rc "$c" "$ROOT"
     assert_rc "invalid host '$u' rejected" "$?" "1"
 done
-# Valid hostname / IPv4 / bracketed-IPv6 accepted.
+bash "$ROOT/tests/test-host-port-message.sh" "$SCRIPT" >/dev/null 2>&1 && ok "a host:port with a user name or password is refused without printing it" || bad "a host:port with a user name or password is refused without printing it" "regression failed"
 for u in 'good-host.lan:3333' '10.0.0.5:3333' '[2001:db8::1]:3333'; do
     c="$(mkconf okhost "{ \"pools\": [{\"url\":\"$u\"}] }")"
     parse_rc "$c" "$ROOT"
@@ -755,7 +767,12 @@ ec1="$(mktemp -d "$SANDBOX/ec1.XXXXXX")"
     printf 'y\nbad\nstack.lan:3333\n' | PATH="$STUBS:$PATH" ensure_config_exists >/dev/null 2>&1
 )
 assert_eq "#344: SETUP_URL_TRIES=1 leaves no room for a retry" "$([ -f "$ec1/config.json" ] && echo yes || echo no)" "no"
-
+assert_rc "config render is atomic and fails closed (#634)" "$(bash "$ROOT/tests/test-config-atomic.sh" "$SCRIPT" >/dev/null 2>&1 && echo 0 || echo 1)" 0
+for _sh in "shared-host profile $PATH" "shared-host-lifecycle lifecycle $STUBS:$PATH"; do
+    if read -r _f _l _p <<<"$_sh" && _o="$(PATH="$_p" bash "$ROOT/tests/test-$_f.sh" "$SCRIPT" 2>&1)"; then ok "shared-host $_l regressions (#577)"; else bad "shared-host $_l regressions (#577)" "$(printf '%s' "$_o" | tail -5)"; fi
+done
+bash "$ROOT/tests/test-donation.sh" "$SCRIPT"
+assert_rc "donation runtime and migration regressions (#602)" "$?" 0
 echo "== unit: DONATION validation (new) =="
 for d in 0 1 100; do
     c="$(mkconf "don$d" "{ \"DONATION\": $d, $POOL }")"
@@ -765,7 +782,7 @@ done
 c="$(mkconf d0 "{ \"DONATION\": 0, $POOL }")"
 assert_eq "DONATION 0 parsed as 0" "$(parse_and_print "$c" "$ROOT" DONATION)" "0"
 c="$(mkconf dmiss "{ $POOL }")"
-assert_eq "DONATION defaults to 1 when absent" "$(parse_and_print "$c" "$ROOT" DONATION)" "1"
+assert_eq "DONATION defaults to 0 when absent" "$(parse_and_print "$c" "$ROOT" DONATION)" "0"
 for d in 101 -1 1.5 abc; do
     c="$(mkconf "donbad" "{ \"DONATION\": \"$d\", $POOL }")"
     parse_rc "$c" "$ROOT"
@@ -839,7 +856,7 @@ cfg="$d/config.json"
 if [ "$(uname -s)" = Darwin ]; then cfg_mode="$(stat -f '%Lp' "$cfg")"; else cfg_mode="$(stat -c '%a' "$cfg")"; fi
 assert_eq "generated config is owner-only (0600)" "$cfg_mode" "600"
 assert_eq "generic: persistent log remains configured outside appliance mode (#477)" "$(J "$cfg" '."log-file"')" "$d/xmrig.log"
-assert_eq "generic: rx auto (-1)" "$(J "$cfg" '.cpu.rx')" "-1"
+assert_eq "generic: rx auto — empty object, XMRig's own profile loads (#588)" "$(JC "$cfg" '.cpu.rx')" "{}"
 assert_eq "generic: asm auto" "$(J "$cfg" '.cpu.asm')" "auto"
 assert_eq "generic: numa on (XMRig default)" "$(J "$cfg" '.randomx.numa')" "true"
 assert_eq "generic: huge-pages on" "$(J "$cfg" '.cpu."huge-pages"')" "true"
@@ -914,7 +931,7 @@ log_out="$(
 )"
 cfg="$d/config.json"
 assert_eq "epyc: numa on" "$(J "$cfg" '.randomx.numa')" "true"
-assert_eq "epyc: rx auto (-1)" "$(J "$cfg" '.cpu.rx')" "-1"
+assert_eq "epyc: rx auto — empty object, XMRig's own profile loads (#588)" "$(JC "$cfg" '.cpu.rx')" "{}"
 assert_eq "epyc: asm auto" "$(J "$cfg" '.cpu.asm')" "auto"
 assert_eq "epyc: randomx.wrmsr on" "$(J "$cfg" '.randomx.wrmsr')" "true"
 assert_eq "epyc: http stays restricted" "$(J "$cfg" '.http.restricted')" "true"
@@ -929,7 +946,7 @@ export STUB_CPU_MODEL="AMD Ryzen 9 7950X3D 16-Core Processor" STUB_NPROC=4 STUB_
 SIM_OS=Linux SIM_DON=1
 d="$(gen_config)"
 cfg="$d/config.json"
-assert_eq "x3d: rx auto (-1), not all-cores" "$(J "$cfg" '.cpu.rx')" "-1"
+assert_eq "x3d: rx auto — empty object, not all-cores (#588)" "$(JC "$cfg" '.cpu.rx')" "{}"
 assert_eq "x3d: asm auto" "$(J "$cfg" '.cpu.asm')" "auto"
 assert_eq "x3d: priority 2" "$(J "$cfg" '.cpu.priority')" "2"
 assert_eq "x3d: yield off" "$(J "$cfg" '.cpu.yield')" "false"
@@ -1500,8 +1517,6 @@ out="$( (
 assert_contains "inevaluable ceiling names its own key and range (#412)" "$out" "hugepages_pool_ceiling_mb must be"
 assert_absent "inevaluable ceiling no longer leaks bash's raw complaint (#412)" "$out" "integer expression expected"
 
-# generate_xmrig_config: the thread cap clamps cpu.rx AFTER any tune overlay (a stale tuned count can't
-# exceed the operator's headroom); a valid count at/under the cap is left alone.
 echo "== config-gen: threads cap clamps cpu.rx (#305) =="
 gen_capped() { # <cap> <tuned-rx-or-empty> -> echoes config dir
     local d
@@ -1525,9 +1540,9 @@ gen_capped() { # <cap> <tuned-rx-or-empty> -> echoes config dir
     )
     echo "$d"
 }
-assert_eq "cap pins cpu.rx from auto (-1 -> 6)" "$(J "$(gen_capped 6 "")/config.json" '.cpu.rx')" "6"
-assert_eq "cap clamps a tuned rx above it (16 -> 6)" "$(J "$(gen_capped 6 16)/config.json" '.cpu.rx')" "6"
-assert_eq "cap leaves a tuned rx at/under it alone (4 stays 4)" "$(J "$(gen_capped 6 4)/config.json" '.cpu.rx')" "4"
+assert_eq "cap pins cpu.rx from auto (object threads=6, #588)" "$(J "$(gen_capped 6 "")/config.json" '.cpu.rx.threads')" "6"
+assert_eq "cap clamps a tuned rx above it (16 -> 6, #588)" "$(J "$(gen_capped 6 16)/config.json" '.cpu.rx.threads')" "6"
+assert_eq "cap leaves a tuned rx at/under it alone (4 stays 4, #588)" "$(J "$(gen_capped 6 4)/config.json" '.cpu.rx.threads')" "4"
 
 # _grub_proposed's keep-existing guard: in co-resident mode, an ambient reservation that already covers
 # miner + headroom is left untouched (MERGED := CURRENT -> no reboot); an insufficient one still gets the
@@ -1734,34 +1749,32 @@ csv_out="$(cd "$CSV" && PATH="$CSV/bin:$STUBS:$PATH" STUB_UNAME_S=Linux RIGFORGE
 assert_contains "on_err names the 'start' verb on an unexpected failure (#353)" "$csv_out" "aborted while running 'start'"
 assert_absent "on_err no longer falls back to the stale setup default (#353)" "$csv_out" "aborted while starting up"
 
-# prepare_workspace archives the existing build and must prune old archives so re-runs don't grow the
-# disk without bound (#4). KEEP_ARCHIVES caps how many are retained.
-echo "== unit: prepare_workspace prunes old build archives (#4) =="
+echo "== unit: staged rebuild swaps in and prunes old build archives (#4, #612) =="
 ws="$(mktemp -d "$SANDBOX/ws.XXXXXX")"
-mkdir -p "$ws/xmrig" "$ws/xmrig-20240101_000001" "$ws/xmrig-20240101_000002" \
+mkdir -p "$ws/xmrig/build" "$ws/xmrig.new/build" "$ws/xmrig-20240101_000001" "$ws/xmrig-20240101_000002" \
     "$ws/xmrig-20240101_000003" "$ws/xmrig-20240101_000004"
-(
-    source "$SCRIPT"
-    OS_TYPE=Linux
-    WORKER_ROOT="$ws"
-    set +e
-    PATH="$STUBS:$PATH" KEEP_ARCHIVES=2 prepare_workspace >/dev/null 2>&1
-)
+echo new >"$ws/xmrig.new/marker"
+(source "$SCRIPT" && OS_TYPE=Linux && WORKER_ROOT="$ws" && PATH="$STUBS:$PATH" KEEP_ARCHIVES=2 _activate_xmrig_build) >/dev/null 2>&1
 assert_eq "archives pruned to KEEP_ARCHIVES" "$(find "$ws" -maxdepth 1 -type d -name 'xmrig-*' | wc -l | tr -d ' ')" "2"
-assert_eq "current install was archived (gone)" "$([ -d "$ws/xmrig" ] && echo present || echo gone)" "gone"
-# Regression: with NO archives present the prune must not trip set -e/pipefail (the script runs under
-# `set -Eeuo pipefail`, so this runs WITHOUT the `set +e` the other unit helpers use).
+assert_eq "staged build is now live" "$(cat "$ws/xmrig/marker")" "new"
+rm -rf "$ws/xmrig" && mkdir "$ws/xmrig.new" && echo xmrig-x >"$ws/xmrig.swap"
+(source "$SCRIPT" && WORKER_ROOT="$ws" && decide_rebuild() { :; } && _recover_xmrig_swap) >/dev/null 2>&1
+assert_eq "an interrupted swap rolls forward to the staged build (#635)" "$([ -d "$ws/xmrig" ] && [ ! -e "$ws/xmrig.swap" ] && echo ok)" "ok"
+sw="$(mktemp -d "$SANDBOX/ws-swap.XXXXXX")"
+mkdir -p "$sw/xmrig" && echo live >"$sw/xmrig/marker"
+(source "$SCRIPT" && OS_TYPE=Linux && WORKER_ROOT="$sw" && _activate_xmrig_build) >/dev/null 2>&1
+assert_eq "a failed swap restores the live tree (#612)" "$(cat "$sw/xmrig/marker")" "live"
 empty="$(mktemp -d "$SANDBOX/ws-empty.XXXXXX")"
 (
     source "$SCRIPT"
     OS_TYPE=Linux
     WORKER_ROOT="$empty"
-    PATH="$STUBS:$PATH" prepare_workspace >/dev/null 2>&1
+    mkdir -p "$empty/xmrig.new/build"
+    PATH="$STUBS:$PATH" _activate_xmrig_build >/dev/null 2>&1
 )
-rc=$?
-assert_rc "prune is set -e safe with no archives" "$rc" "0"
+assert_rc "prune is set -e safe with no archives" "$?" "0"
+bash "$ROOT/tests/test-root-input-hardening.sh" "$SCRIPT" >/dev/null 2>&1 && ok "swap marker, restore archive and benchmark config inputs are validated" || bad "swap marker, restore archive and benchmark config inputs are validated" "regression failed"
 
-# ---------------------------------------------------------------------------
 # Idempotent re-runs / upgrade (#4): a build already at the pinned commit is detected and the slow
 # recompile + restart are skipped, so re-running is a fast no-op and `upgrade` only acts on a bump.
 echo "== unit: xmrig_already_built detection (#4) =="
@@ -1770,6 +1783,7 @@ mkdir -p "$b/xmrig/build"
 : >"$b/xmrig/build/xmrig"
 chmod +x "$b/xmrig/build/xmrig"
 printf 'ABC\n' >"$b/xmrig/.rigforge-commit"
+printf '0\n' >"$b/xmrig/.rigforge-donate-min"
 (
     source "$SCRIPT"
     WORKER_ROOT="$b"
@@ -1786,8 +1800,6 @@ assert_rc "matching commit -> built" "$?" "0"
     xmrig_already_built
 )
 assert_rc "different commit -> rebuild" "$?" "1"
-# #141: the binary's build-time SHA-256 joins the check — mismatch self-heals via rebuild, a
-# missing record (older build) stays "built" so fleets aren't forced into a recompile.
 (
     source "$SCRIPT"
     WORKER_ROOT="$b"
@@ -1860,6 +1872,7 @@ mkdir -p "$U/home/worker/xmrig/build"
 : >"$U/home/worker/xmrig/build/xmrig"
 chmod +x "$U/home/worker/xmrig/build/xmrig"
 printf 'ABC\n' >"$U/home/worker/xmrig/.rigforge-commit"
+printf '0\n' >"$U/home/worker/xmrig/.rigforge-donate-min"
 cat >"$U/config.json" <<EOF
 { "HOME_DIR": "$U/home", "DONATION": 1, "pools": [{"url": "poolbox.lan:3333"}] }
 EOF
@@ -1873,6 +1886,7 @@ mk_upgrade_rig() { # <dir> <commit marker> — a rig at the pinned commit, with 
     : >"$d/home/worker/xmrig/build/xmrig"
     chmod +x "$d/home/worker/xmrig/build/xmrig"
     printf '%s\n' "$2" >"$d/home/worker/xmrig/.rigforge-commit"
+    printf '0\n' >"$d/home/worker/xmrig/.rigforge-donate-min"
     printf '{ "pools": [{ "url": "stale.invalid:1111" }] }\n' >"$d/home/worker/xmrig/build/config.json"
     cat >"$d/config.json" <<EOF
 { "HOME_DIR": "$d/home", "DONATION": 1, "pools": [{"url": "poolbox.lan:3333"}] }
@@ -1955,7 +1969,8 @@ UPG="$(mktemp -d "$SANDBOX/upg2.XXXXXX")"
 cp "$ROOT/VERSION" "$UPG/"
 cp -R "$ROOT/systemd" "$UPG/"
 mkdir -p "$UPG/home/worker/xmrig/build" "$UPG/logrotate" "$UPG/etc-systemd"
-printf 'OLDCOMMIT\n' >"$UPG/home/worker/xmrig/.rigforge-commit" # built at a different commit -> rebuild
+printf 'OLDCOMMIT\n' >"$UPG/home/worker/xmrig/.rigforge-commit"
+printf '0\n' >"$UPG/home/worker/xmrig/.rigforge-donate-min"
 printf '{ "randomx": { "scratchpad_prefetch_mode": 2 } }\n' >"$UPG/home/worker/tune-overrides.json"
 cat >"$UPG/config.json" <<EOF
 { "HOME_DIR": "$UPG/home", "DONATION": 1, "pools": [{"url": "h:3333"}] }
@@ -2253,10 +2268,9 @@ EOF
     if [ "${3:-n}" = y ]; then : >"$ARS/worker/watchdog.thermal-hold"; fi
     (
         source "$SCRIPT"
-        # The regen and the re-own are covered by the black-box apply tests; what is under test here is
-        # purely which service action this function takes, so both are stubbed out.
         parse_config() { :; }
-        generate_xmrig_config() { :; }
+        _stage_xmrig_config() { :; }
+        _render_xmrig_unit() { :; }
         _reown_worker() { :; }
         OS_TYPE=Linux
         SYSTEMD_DIR="$ARS/systemd"
@@ -2293,7 +2307,8 @@ mkdir -p "$AST/home/worker/xmrig/build" "$AST/logrotate" "$AST/etc-systemd" "$AS
 : >"$AST/home/worker/xmrig/build/xmrig"
 chmod +x "$AST/home/worker/xmrig/build/xmrig"
 printf 'ABC\n' >"$AST/home/worker/xmrig/.rigforge-commit"
-: >"$AST/etc-systemd/xmrig.service" # the unit IS installed — the miner is simply stopped
+printf '0\n' >"$AST/home/worker/xmrig/.rigforge-donate-min"
+: >"$AST/etc-systemd/xmrig.service"
 cat >"$AST/config.json" <<EOF
 { "HOME_DIR": "$AST/home", "DONATION": 1, "pools": [{"url": "poolbox.lan:3333"}] }
 EOF
@@ -2419,7 +2434,7 @@ assert_eq "apply with api disabled removes the refresh timer (#99)" "$([ -f "$AR
 # install_control's disabled branch only tears down units that already exist (confirmed by reading
 # install_control, rigforge.sh:1194-1220 — same idempotent shape as install_api's disabled branch).
 echo "== black-box: apply reconciles the writable control path to config (#236) =="
-cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ARC/systemd/"
+cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ROOT/systemd/rigforge-control-update.service.template" "$ROOT/systemd/rigforge-control-update.path.template" "$ARC/systemd/"
 arc_control() { # <enabled|disabled>
     (
         source "$SCRIPT"
@@ -2457,6 +2472,7 @@ assert_eq "apply with control disabled removes the path watcher (#236)" "$([ -f 
 cat >"$U/home/worker/xmrig/build/xmrig" <<'EOF'
 #!/usr/bin/env bash
 echo "miner speed 10s/60s/15m 1234.5 n/a n/a H/s max 1234.5 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1234.5"
 EOF
 chmod +x "$U/home/worker/xmrig/build/xmrig"
 out="$(cd "$U" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" bench </dev/null 2>&1)"
@@ -2464,11 +2480,6 @@ rc=$?
 assert_rc "bench exits 0" "$rc" "0"
 assert_contains "bench reports hashrate" "$out" "1234.5 H/s"
 
-# #75: bench must strip `http`, `pools` and `log-file` from the config it hands to `xmrig --bench`. On
-# real hardware `log-file` sends the result off stdout (we capture nothing), `pools` makes XMRig mine
-# after the benchmark, and `http` keeps the API alive — so it never exits and the capture hangs. The
-# generated build config has all three; this fake fails if it still sees any, so a passing bench proves
-# the strip.
 assert_eq "build config has pools + http (precondition)" "$(J "$U/home/worker/xmrig/build/config.json" '(.pools != null) and (.http != null)')" "true"
 cat >"$U/home/worker/xmrig/build/xmrig" <<'EOF'
 #!/usr/bin/env bash
@@ -2479,6 +2490,7 @@ if [ -n "$cfg" ] && grep -qE '"(http|pools|log-file)"' "$cfg" 2>/dev/null; then
     exit 7
 fi
 echo "miner speed 10s/60s/15m 4242.0 n/a n/a H/s max 4242.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "4242.0"
 EOF
 chmod +x "$U/home/worker/xmrig/build/xmrig"
 out="$(cd "$U" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" bench </dev/null 2>&1)"
@@ -2486,13 +2498,11 @@ rc=$?
 assert_rc "bench strips http/pools/log-file (#75)" "$rc" "0"
 assert_contains "bench (stripped) reports hashrate" "$out" "4242.0 H/s"
 
-# #61: the smoke check relies on `bench` failing loudly on a dirty run (so a broken build/config is
-# caught before tagging) and surfacing the XMRig output for diagnosis.
-# (a) XMRig hit MEMORY ALLOC FAILED (dataset/HugePages/memlock) — even with a hashrate present, fail.
 cat >"$U/home/worker/xmrig/build/xmrig" <<'EOF'
 #!/usr/bin/env bash
 echo "MEMORY ALLOC FAILED: mmap failed"
 echo "miner speed 10s/60s/15m 1234.5 n/a n/a H/s max 1234.5 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1234.5"
 EOF
 chmod +x "$U/home/worker/xmrig/build/xmrig"
 out="$(cd "$U" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" bench </dev/null 2>&1)"
@@ -2515,6 +2525,7 @@ assert_contains "bench surfaces the no-hashrate XMRig output" "$out" "aborted be
 cat >"$U/home/worker/xmrig/build/xmrig" <<'EOF'
 #!/usr/bin/env bash
 echo "miner speed 10s/60s/15m 1234.5 n/a n/a H/s max 1234.5 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1234.5"
 EOF
 chmod +x "$U/home/worker/xmrig/build/xmrig"
 
@@ -2705,10 +2716,13 @@ assert_contains "max_temp_c 30 rejected (never restarts)" "$(parse_fails "$c")" 
 c="$(mkconf wd_thot "{ $POOL, \"max_temp_c\": \"hot\" }")"
 assert_contains "max_temp_c non-integer rejected" "$(parse_fails "$c")" "max_temp_c must be"
 
-# #139: the watchdog() check itself. One check per run; restart only on the SECOND consecutive
-# unhealthy check (0 H/s and API-unreachable both count); thermal stop above max_temp_c with a
-# 5°C-hysteresis restart; unreadable temp or empty max_temp_c skips thermal entirely. systemctl
-# calls asserted via CALL_LOG; parse_config is shadowed so the test drives state directly.
+bash "$ROOT/tests/test-watchdog-thermal-retry.sh"
+assert_rc "thermal watchdog command retries (#631)" "$?" 0
+bash "$ROOT/tests/test-watchdog-shared-host-guard.sh"
+assert_rc "watchdog shared-host guard ordering (#665)" "$?" 0
+bash "$ROOT/tests/test-watchdog-fail-safe.sh" "$SCRIPT"
+assert_rc "thermal watchdog still protects when something else is wrong (#812)" "$?" 0
+
 echo "== unit: watchdog health check (#139) =="
 WDR="$(mktemp -d "$SANDBOX/wdr.XXXXXX")"
 run_watchdog() { # <temp_cmd> <api_cmd> <max_temp_c> [active=y|n]
@@ -2731,7 +2745,6 @@ run_watchdog() { # <temp_cmd> <api_cmd> <max_temp_c> [active=y|n]
     )
 }
 wd_calls() { grep -c "$1" "$WDR/calls.log" 2>/dev/null || true; }
-# Healthy: counter stays clear, no restart.
 : >"$WDR/calls.log"
 out="$(run_watchdog 'echo 60' 'echo 12345.6' '')"
 assert_contains "healthy check logs the hashrate" "$out" "healthy (12345.6 H/s)"
@@ -2794,10 +2807,6 @@ out="$(cd "$U" && PATH="$STUBS:$PATH" STUB_UNAME_S=Darwin RIGFORGE_HOME="$PWD" b
 rc=$?
 assert_rc "watchdog on macOS fails loudly" "$rc" "1"
 assert_contains "watchdog macOS message" "$out" "only supported on Linux"
-# #210: the failure the live wedge test caught on miner-0 — curl's timeout (exit 28) rode
-# pipefail out of _read_api_hashrate and errexit killed the whole check before the strike logic.
-# Reproduce through the REAL dispatch (ERR trap + errexit live, unlike the set +e unit runs above)
-# with a curl that fails exactly like a frozen miner's API.
 WDB="$(mktemp -d "$SANDBOX/wdb.XXXXXX")"
 mkdir -p "$WDB/bin" "$WDB/home/worker"
 cat >"$WDB/config.json" <<EOF
@@ -2908,6 +2917,7 @@ np_out="$(
 )"
 assert_contains "autotune efficiency warns + falls back without power (#95)" "$np_out" "none available"
 assert_eq "autotune efficiency-no-power still picks raw-fastest (#95)" "$(jq -r '.randomx.scratchpad_prefetch_mode' "$ovf")" "1"
+bash "$ROOT/tests/test-autotune-noise.sh" "$SCRIPT" >/dev/null 2>&1 && ok "autotune scores watt-less candidates on raw H/s, re-measures winners, live stddev is real, tune gate (#814, #842)" || bad "autotune scores watt-less candidates on raw H/s, re-measures winners, live stddev is real, tune gate (#814, #842)" "regression failed"
 
 # `tune --now` is the on-demand spelling of the autotune engine: it must reach autotune() AND map the
 # --perf/--efficiency flag onto the target. Drive the same stubbed sweep as above through `tune --now`.
@@ -2935,7 +2945,6 @@ tune_now_decide() { # <flags...> -> final prefetch mode
 }
 assert_eq "tune --now delegates to autotune; --perf picks raw-fastest" "$(tune_now_decide --now --perf)" "1"
 assert_eq "tune --now --efficiency keeps the most-efficient mode" "$(tune_now_decide --now --efficiency)" "0"
-# '--short' is the explicit spelling of the default quick '--now' pass — same autotune delegation.
 assert_eq "tune --short is the quick prefetch pass (alias of --now)" "$(tune_now_decide --short --perf)" "1"
 
 # `tune --now` drives the live service, so it's Linux-only — refuse with a clear message elsewhere.
@@ -3023,8 +3032,6 @@ wdead="$( (
 ))"
 assert_eq "_wait_miner_live: false while the API stays at 0 (#95)" "$wdead" "DEAD"
 
-# The worker API is open (read-only) with no token by default (#125), so send a Bearer only when set.
-# This real curl branch proves token-bearing probes work without exposing the token in curl argv.
 echo "== unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125) =="
 clog="$SANDBOX/curl-calls.log"
 curl_stdin="$SANDBOX/curl-stdin.log"
@@ -3042,12 +3049,13 @@ assert_absent "no Authorization header sent when ACCESS_TOKEN is unset" "$(cat "
 hr_auth="$( (
     source "$SCRIPT"
     unset API_CMD
-    ACCESS_TOKEN="miner-0"
+    ACCESS_TOKEN="tok-bearer-7" OS_TYPE=Linux
     PATH="$STUBS:$PATH" CURL_LOG="$clog" CURL_STDIN_LOG="$curl_stdin" STUB_API_HR=987.6 _read_api_hashrate
 ))"
 assert_eq "_read_api_hashrate returns the hashrate when a token is set" "$hr_auth" "987.6"
-assert_absent "Bearer <token> is absent from curl argv" "$(cat "$clog")" "miner-0"
-assert_contains "Bearer <token> reaches curl over stdin config" "$(cat "$curl_stdin")" 'Authorization: Bearer miner-0'
+assert_absent "Bearer <token> is absent from curl argv" "$(cat "$clog")" "tok-bearer-7"
+assert_contains "Bearer <token> reaches curl over stdin config" "$(cat "$curl_stdin")" 'Authorization: Bearer tok-bearer-7'
+bash "$ROOT/tests/test-config-mode-token-scope.sh" "$SCRIPT" >/dev/null 2>&1 && ok "config.json is re-owned at mode 600, doctor flags looser modes, and the API token is sent only while the miner runs" || bad "config.json is re-owned at mode 600, doctor flags looser modes, and the API token is sent only while the miner runs" "regression failed"
 # #147: support-bundle — everything needed, nothing secret; structural redaction covers both configs.
 echo "== black-box: support-bundle collects + redacts (#147) =="
 SB="$(mktemp -d "$SANDBOX/support.XXXXXX")"
@@ -3056,7 +3064,7 @@ cat >"$SB/config.json" <<EOF
 { "HOME_DIR": "$SB/home", "ACCESS_TOKEN": "FAKETOKEN_ce7a11", "ACCESS_TOKENS": {"bench": "FAKEBENCHTOKEN_9f21"}, "pools": [{"url": "pool.lan:3333", "user": "4AbCdEfGh1234567890abcdefFAKEWALLETxyz9", "pass": "FAKEPASS_b0a7"}] }
 EOF
 cat >"$SB/home/worker/xmrig/build/config.json" <<EOF
-{ "http": {"access-token": "FAKETOKEN_ce7a11"}, "pools": [{"url": "pool.lan:3333", "user": "4AbCdEfGh1234567890abcdefFAKEWALLETxyz9", "pass": "FAKEPASS_b0a7"}] }
+{ "colors": false, "print-time": 900, "http": {"access-token": "FAKETOKEN_ce7a11"}, "pools": [{"url": "pool.lan:3333", "user": "4AbCdEfGh1234567890abcdefFAKEWALLETxyz9", "pass": "FAKEPASS_b0a7"}] }
 EOF
 printf 'net      use pool pool.lan:3333\nmsr      preset ok\nspeed 10s 1234.5 H/s\n' >"$SB/home/worker/xmrig.log"
 printf '{"randomx":{"scratchpad_prefetch_mode":2}}\n' >"$SB/home/worker/tune-overrides.json"
@@ -3075,6 +3083,7 @@ assert_eq "CRITICAL: pool pass appears nowhere in the bundle (#147)" "$(grep -rl
 assert_eq "ACCESS_TOKENS redacted structurally (#516)" "$(J "$SBX/config.redacted.json" '.ACCESS_TOKENS.bench')" "<redacted>"
 assert_eq "wallet masked to first-4…last-4 (#147)" "$(J "$SBX/config.redacted.json" '.pools[0].user')" "4AbC…xyz9"
 assert_eq "generated config token redacted structurally (#147)" "$(J "$SBX/xmrig-config.redacted.json" '.http."access-token"')" "<redacted>"
+assert_eq "bundle records the logging values in effect (#530)" "$(jq -c '[.colors, ."print-time", ."health-print-time", .verbose, .syslog]' "$SBX/xmrig-logging.json")" "[false,900,60,0,false]"
 assert_eq "log tail collected (#147)" "$([ -f "$SBX/xmrig.log.tail" ] && echo y || echo n)" "y"
 assert_eq "tune overrides collected (#147)" "$([ -f "$SBX/tune-overrides.json" ] && echo y || echo n)" "y"
 assert_eq "manifest lists collected files (#147)" "$(J "$SBX/manifest.json" '.files | length > 3')" "true"
@@ -3122,15 +3131,13 @@ assert_eq "macOS bundle still collects system.txt (#147)" "$([ -f "$SBX/system.t
 # appear in the plan, so a new pipeline step can't ship without a plan line.
 echo "== black-box: setup --dry-run plan + no-mutation guard (#146) =="
 DR="$(mktemp -d "$SANDBOX/dryrun.XXXXXX")"
-mkdir -p "$DR/etc"
+mkdir -p "$DR/etc" "$DR/home/worker/xmrig/build"
+printf '#!/bin/sh\nexit 0\n' >"$DR/home/worker/xmrig/build/xmrig" && chmod +x "$DR/home/worker/xmrig/build/xmrig"
 printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"\n' >"$DR/etc/grub"
 printf 'proc /proc proc defaults 0 0\n' >"$DR/etc/fstab"
 cat >"$DR/config.json" <<EOF
 { "HOME_DIR": "$DR/home", "pools": [{"url": "poolbox.lan:3333"}], "autotune": "performance", "api": "enabled", "add_to_path": true }
 EOF
-# RIGFORGE_HOME points SCRIPT_DIR at the sandbox, so seed a DETERMINISTIC stand-in for our own
-# util/proposed-grub.sh — the unit suite pins the plan's rendering; the container e2e runs the
-# real probe against a real kernel.
 mkdir -p "$DR/util"
 cat >"$DR/util/proposed-grub.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -3191,11 +3198,12 @@ printf 'hugetlbfs /dev/hugepages hugetlbfs defaults 0 0\nhugetlbfs_1g %s hugetlb
 cat >"$DR3/config.json" <<EOF
 { "HOME_DIR": "$DR3/home", "pools": [{"url": "poolbox.lan:3333"}], "api_allow_from": "10.0.0.9" }
 EOF
-touch "$DR3/home/worker/tune-overrides.json"
+printf '{}\n' >"$DR3/home/worker/tune-overrides.json"
 # A genuinely "already built" worker: executable + matching commit marker (no sha record = legacy build).
 printf '#!/bin/sh\n' >"$DR3/home/worker/xmrig/build/xmrig"
 chmod +x "$DR3/home/worker/xmrig/build/xmrig"
 printf 'dr3commit000\n' >"$DR3/home/worker/xmrig/.rigforge-commit"
+printf '0\n' >"$DR3/home/worker/xmrig/.rigforge-donate-min"
 mkdir -p "$DR3/util"
 cp "$DR/util/proposed-grub.sh" "$DR3/util/proposed-grub.sh"
 printf 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash default_hugepagesz=2M hugepages=2514 msr.allow_writes=on"\n' >"$DR3/etc/grub"
@@ -3264,12 +3272,11 @@ assert_rc "unknown setup arg errors (#146)" "${setup_arg_rc:-0}" "1"
 # -v/-h flag spellings are deliberately excluded by the ^[a-z]+$ filter.
 echo "== black-box: completion script + verb-list drift guard (#145) =="
 comp_out="$(bash "$SCRIPT" completion bash)"
-# Hyphenated operator verbs (support-bundle) complete; the two INTERNAL hyphenated verbs (run by
-# systemd, not operators) are excluded by name.
-# sort -u: the #149 no-arg pre-check case names the same verbs a second time before dispatch.
-dispatch_verbs="$(sed -n '/_RIGFORGE_SOURCED" = "0" \]; then/,/^fi$/p' "$SCRIPT" | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n' | grep -E '^[a-z][a-z-]*$' | grep -vE '^(api-refresh|msr-apply|control-apply|control-upgrade)$' | sort -u | tr '\n' ' ')"
+dispatch_verbs="$(sed -n '/_RIGFORGE_SOURCED" = "0" \]; then/,/^fi$/p' "$SCRIPT" | grep -oE '^    [a-z |-]+\)' | tr -d ' )' | tr '|' '\n' | grep -E '^[a-z][a-z-]*$' | grep -vE '^(api-refresh|msr-apply|control-apply|control-upgrade|control-restart|control-update|package-upgrade|shared-host-check|shared-host-run)$' | sort -u | tr '\n' ' ')"
 completed_verbs="$(printf '%s\n' "$comp_out" | sed -n 's/^_rigforge_verbs="\(.*\)"$/\1/p' | tr ' ' '\n' | sort | tr '\n' ' ')"
 assert_eq "completion verbs match the dispatch case exactly (#145)" "$completed_verbs" "$dispatch_verbs"
+pkg_idle="$(RIGFORGE_PKG_STATE="$SANDBOX" bash "$SCRIPT" package-upgrade 2>&1)"
+assert_contains "package-upgrade verb is a no-op without a pending marker (#785)" "$pkg_idle" "No package upgrade is pending"
 assert_contains "completion: all ten tune flags (#145)" "$comp_out" '--now --short --long --live --bench --confirm --efficiency --perf --history --clear'
 # #207: per-verb FLAG drift guard — hand-maintained map (verbs gain flags rarely; the failure
 # message says exactly where to add one). The verb-level guard above can't see flags.
@@ -3376,17 +3383,6 @@ assert_eq "status: the unreachable line prints exactly once (#364)" \
     "$(printf '%s\n' "$out" | grep -c "worker API not reachable")" "1"
 assert_contains "status: platform block still follows (#364)" "$(cat "$STE/calls.log")" "[systemctl] status xmrig"
 
-# The same root cause on the tune/autotune side, which reads through _read_api_hashrate — and the
-# shape that bites on a RIG, not just a dev laptop: an UNGUARDED read under errexit. Verified against
-# both bashes with the API refusing connections (miner-0, Linux 5.2 / this box, macOS 3.2): the old
-# reader killed the run outright and printed four abort lines, the current one returns empty and the
-# sampling loop runs to the end. So an API that went away mid-sweep — the miner restarting under you
-# — used to take the sweep with it.
-#
-# Driven as a SEPARATE bash process on purpose. Running it in a subshell here would inherit this
-# suite's own errexit context, and bash 5.2 carries a suppressed context into a $( ) (3.2 does not),
-# which silently disarms the very failure under test on one platform or the other — a green that
-# means nothing. A child process starts from a clean top-level context on both.
 echo "== black-box: an unreachable API never aborts a tune sampling read (#364) =="
 cat >"$STE/drive.sh" <<DRV
 source "$SCRIPT"
@@ -3934,6 +3930,7 @@ chmod +x "$ROW/bin"/*
     OS_TYPE=Linux
     MINER_USER=rf-test-miner
     REAL_USER=rfop
+    _rg_tree_unsafe() { echo tree; }
     WORKER_ROOT="$ROW/home/worker"
     CONFIG_JSON="$ROW/nonexistent.json"
     sudo() { "$@"; }
@@ -3948,11 +3945,12 @@ assert_contains "reown: miner user keeps config.json + log writable (#140)" "$(c
 # User=root; config says rf-appuser.
 echo "== unit: apply re-renders the installed unit to the configured miner_user (#140) =="
 APR="$(mktemp -d "$SANDBOX/apprr.XXXXXX")"
-mkdir -p "$APR/sysd" "$APR/home/worker/xmrig/build"
+mkdir -p "$APR/sysd" "$APR/logrotate" "$APR/home/worker/xmrig/build"
 printf 'User=root\n' >"$APR/sysd/xmrig.service"
 cat >"$APR/config.json" <<EOF
 { "HOME_DIR": "$APR/home", "miner_user": "rf-appuser", "pools": [{"url": "h:3333"}] }
 EOF
+printf '#!/bin/sh\nexit 0\n' >"$APR/home/worker/xmrig/build/xmrig" && chmod +x "$APR/home/worker/xmrig/build/xmrig"
 (
     source "$SCRIPT"
     OS_TYPE=Linux
@@ -3960,14 +3958,13 @@ EOF
     SYSTEMD_DIR="$APR/sysd"
     SERVICE_NAME=xmrig
     CONFIG_JSON="$APR/config.json"
-    _apply_runtime() { :; }
     install_autotune() { :; }
     install_api() { :; }
     install_api_firewall() { :; }
     _autotune_apply_notice() { :; }
-    sudo() { "$@"; }
+    sudo() { [ "$1" = chown ] || "$@"; }
     set +e
-    PATH="$STUBS:$PATH" CALL_LOG="$APR/calls.log" apply >/dev/null 2>&1
+    PATH="$STUBS:$PATH" LOGROTATE_DIR="$APR/logrotate" CALL_LOG="$APR/calls.log" apply >/dev/null 2>&1
 )
 apr_unit="$(cat "$APR/sysd/xmrig.service")"
 assert_contains "apply: unit re-rendered to the configured user (#140)" "$apr_unit" "User=rf-appuser"
@@ -3976,9 +3973,6 @@ assert_contains "apply: re-rendered unit carries the msr-apply pre-step (#140)" 
 # above without being dropped from rigforge.sh's real allowlist (rigforge.sh:1009), or vice versa.
 assert_eq "apply: re-rendered unit has no unexpanded \$VAR placeholders (#275)" \
     "$(grep -oE '\$[A-Za-z_][A-Za-z0-9_]*' <<<"$apr_unit" | sort -u | tr '\n' ' ')" ""
-# Regression (caught live on miner-0, v1.4.0 gate): apply is the documented path for TOGGLING
-# miner_user, so it must also CREATE the user — a unit saying User=<absent user> crash-loops with
-# status=217/USER. The real `id` reports rf-appuser absent, so apply must call useradd.
 assert_contains "apply: absent miner user is created, not just rendered (#140)" "$(cat "$APR/calls.log" 2>/dev/null)" "[useradd] --system --no-create-home --shell /usr/sbin/nologin rf-appuser"
 
 # #133: SERVICE_NAME is a documented override and every other verb honors it — install_service must
@@ -4028,7 +4022,7 @@ e2e_setup() { # echoes the work dir
     # Use an explicit (dotted) host so this E2E doesn't depend on the .local/mDNS appending that
     # Host is used verbatim (#15 removed the .local appending); the url is host:port.
     cat >"$W/config.json" <<EOF
-{ "HOME_DIR": "$W/home", "DONATION": 7, "pools": [{"url": "poolbox.lan:3333"}] }
+{ "HOME_DIR": "$W/home", "DONATION": 7, "tor_socks5": null, "pools": [{"url": "poolbox.lan:3333"}] }
 EOF
     echo "$W"
 }
@@ -4048,7 +4042,7 @@ e2e_run() { # <work-dir> <os>; sets E2E_OUT, returns the script's exit code
             STUB_UNAME_S="$os" STUB_UNAME_M="$uname_m" STUB_UNAME_R=6.0.0-test \
             STUB_CPU_MODEL="$cpu" STUB_NPROC=4 STUB_NCPU=4 STUB_HOSTNAME=poolbox \
             STUB_L3="32 MiB" STUB_SOCKETS=2 \
-            LOGROTATE_DIR="$W/etc/logrotate.d" GRUB_DEFAULT="$W/etc/default/grub" \
+            LOGROTATE_DIR="$W/etc/logrotate.d" GRUB_DEFAULT="$W/etc/default/grub" GRUB_CFG="$W/boot/grub/grub.cfg" GRUB_DROPIN_DIR="$W/etc/default/grub.d" \
             FSTAB="$W/etc/fstab" LIMITS_CONF="$W/etc/security/limits.conf" \
             MODULES_LOAD_DIR="$W/etc/modules-load.d" MODULES_FILE="$W/etc/modules" \
             SYSTEMD_DIR="$W/etc/systemd" HUGEPAGES_1G_DIR="$W/dev/hugepages1G" \
@@ -4067,7 +4061,7 @@ assert_rc "first run exits 0" "$rc" "0"
 assert_contains "build: cloned xmrig" "$(cat "$W/calls.log")" "[git] clone"
 assert_contains "build: ran cmake" "$(cat "$W/calls.log")" "[cmake]"
 assert_contains "build: ran make" "$(cat "$W/calls.log")" "[make]"
-assert_contains "build: donate.h patched to 7" "$(cat "$W/home/worker/xmrig/src/donate.h")" "DonateLevel = 7;"
+assert_contains "build: donate.h patched to 7" "$(cat "$W/home/worker/xmrig/src/donate.h")" "kDefaultDonateLevel = 7;"
 assert_eq "build: output captured to logfile" "$([ -f "$W/home/worker/build.log" ] && echo yes || echo no)" "yes"
 assert_contains "build: verified pinned commit" "$E2E_OUT" "Verified XMRig"
 assert_eq "deploy: pool url from hostname" "$(J "$BUILD/config.json" '.pools[0].url')" "poolbox.lan:3333"
@@ -4161,6 +4155,7 @@ printf 'net      use pool ...\n* HUGE PAGES 100%%\n' >"$DOC/home/worker/xmrig.lo
 cat >"$DOC/config.json" <<EOF
 { "HOME_DIR": "$DOC/home", "pools": [{"url": "h:3333"}] }
 EOF
+chmod 600 "$DOC/config.json"
 run_doctor() { # <meminfo> <msr_dir> <governor_file> <nr1g_file>
     (
         source "$SCRIPT"
@@ -4619,6 +4614,10 @@ run_pool_doctor() { # <xmrig active y|n> <API_CMD> [extra eval, e.g. a _tcp_prob
         PATH="$STUBS:$PATH" doctor 2>&1
     )
 }
+printf '{"donate_level":5,"connection":{"pool":"poolbox.lan:3333","uptime":345,"accepted":7}}\n' >"$DOC/api_donation.json"
+out="$(run_pool_doctor y "cat \"$DOC/api_donation.json\"")"
+assert_contains "doctor: effective donation mismatch warns (#602)" "$out" "differs from DONATION"
+assert_contains "doctor: donation mismatch counts as an issue (#602)" "$out" "issue(s) found"
 out="$(run_pool_doctor y "cat \"$DOC/api_connected.json\"")"
 assert_contains "pool: connected miner -> ok line with pool + shares (#343)" "$out" "pool connection live: poolbox.lan:3333"
 assert_contains "pool: connected stays all-clear (#343)" "$out" "all critical checks passed"
@@ -4641,13 +4640,10 @@ assert_contains "pool: stopped + reachable pool -> advisory with host:port (#343
 out="$(run_pool_doctor n "" '_tcp_probe() { return 1; }')"
 assert_contains "pool: stopped + unreachable pool -> warn (#343)" "$out" "pool h:3333 is unreachable"
 assert_contains "pool: unreachable pool counts as an issue (#343)" "$out" "issue(s) found"
-source "$ROOT/tests/onion-proxy.sh" # #520: setup and advisory proxy diagnostics.
+source "$ROOT/tests/onion-proxy.sh"
 prb="$( (source "$SCRIPT" && set +e && _tcp_probe 127.0.0.1 1 && echo open || echo closed) )"
 assert_eq "tcp probe: closed loopback port reads closed (#343)" "$prb" "closed"
 
-# #201: NPS regression detection — an EPYC reporting ONE NUMA node is NPS1 (a BIOS reset ate the
-# NPS4 setting); desktop parts correctly report one node and must never be flagged; a missing
-# node sysfs is unverifiable, not suspect. Advisory only, shared by doctor and `bios`.
 echo "== unit: EPYC NPS detection (#201) =="
 NPS="$(mktemp -d "$SANDBOX/nps.XXXXXX")"
 mkdir -p "$NPS/one/node0" "$NPS/four/node0" "$NPS/four/node1" "$NPS/four/node2" "$NPS/four/node3"
@@ -4673,9 +4669,6 @@ assert_eq "bios detect: desktop unknown — never listed (#201)" "$(bd_nps "$NPS
 assert_contains "bios menu: NPS item names the CBS path (#201)" "$( (source "$SCRIPT" && _bios_menu generic numa_nps perf) )" "NPS4"
 assert_contains "bios menu: generic power_boost speaks EPYC too (#201)" "$( (source "$SCRIPT" && _bios_menu generic power_boost perf) )" "cTDP"
 
-# ---------------------------------------------------------------------------
-# Guided BIOS flow (#80): detect -> guide -> save -> re-verify, against the #78 firmware fixtures.
-# The detection expressions are doctor's, so the fixtures drive both the WARN and OK sides.
 echo "== unit: guided BIOS flow (#80) =="
 BIO="$(mktemp -d "$SANDBOX/bio.XXXXXX")"
 run_bios() { # <extra env assignments as "VAR=val ..."> [args...]; sandbox WORKER_ROOT, Enter piped
@@ -4903,9 +4896,6 @@ assert_contains "doctor: inactive service -> WARN (#audit)" "$out" "is not activ
 assert_contains "doctor: inactive service counts as an issue (#audit)" "$out" "issue(s) found"
 assert_absent "doctor: clock-under-load check is skipped when the service is inactive (#audit)" "$out" "CPU clock under load"
 
-# #audit: _reown_worker hands the files setup/tune/apply wrote as root back to the operator (so they can
-# edit config.json + re-run without sudo). As root it chowns WORKER_ROOT + config.json to REAL_USER; not
-# root, it's a no-op. (sudo is a passthrough stub, so the chown stub records the real call.)
 echo "== unit: _reown_worker reconciles file ownership (#audit) =="
 RW="$(mktemp -d "$SANDBOX/reown.XXXXXX")"
 mkdir -p "$RW/worker" "$RW/asroot" "$RW/asuser"
@@ -4915,9 +4905,10 @@ printf '#!/usr/bin/env bash\necho 1000\n' >"$RW/asuser/id"
 printf '#!/usr/bin/env bash\necho "[chown] $*" >>"$CHOWN_LOG"\n' >"$RW/asroot/chown"
 cp "$RW/asroot/chown" "$RW/asuser/chown"
 chmod +x "$RW/asroot/id" "$RW/asuser/id" "$RW/asroot/chown" "$RW/asuser/chown"
-reown() { # <asroot|asuser>
+reown() {
     (
         source "$SCRIPT"
+        _rg_tree_unsafe() { echo tree; }
         OS_TYPE=Linux
         REAL_USER=rfop
         WORKER_ROOT="$RW/worker"
@@ -4933,10 +4924,10 @@ out="$(reown asroot)"
 assert_contains "reown (root): chowns the worker root to the operator (#audit)" "$out" "[chown] -R rfop:rfop $RW/worker"
 assert_contains "reown (root): chowns config.json to the operator (#audit)" "$out" "[chown] rfop:rfop $RW/config.json"
 assert_eq "reown (non-root): no-op, nothing chowned (#audit)" "$(reown asuser)" ""
-# macOS chowns to the user WITHOUT an explicit group; an unknown OS is a no-op.
-reown_os() { # <OS_TYPE>
+reown_os() {
     (
         source "$SCRIPT"
+        _rg_tree_unsafe() { echo tree; }
         OS_TYPE="$1"
         REAL_USER=rfop
         WORKER_ROOT="$RW/worker"
@@ -5065,6 +5056,8 @@ assert_contains "doctor: rdmsr verifies the registers (#66)" "$out" "verified vi
 # Readable but wrong values (a silently-dropped write) -> mismatch WARN.
 out="$(run_doctor_msr "$DOC/rdmsr_bad")"
 assert_contains "doctor: rdmsr mismatch WARN (#66)" "$out" "don't match the ryzen_19h_zen4 preset"
+out="$(LOCKDOWN_FILE="$DOC/lockdown_integrity" run_doctor_msr "$DOC/rdmsr_bad")"
+assert_contains "doctor: rdmsr mismatch attributed to lockdown (#333)" "$out" "kernel lockdown ('integrity') dropped the write"
 # Non-root: the read-back is SKIPPED with an advisory — NOT a false mismatch (regression guard for the gate).
 out="$(run_doctor_msr "$DOC/rdmsr_ok" user)"
 assert_contains "doctor: non-root asks for sudo to verify MSRs (#66)" "$out" "run 'doctor' as root"
@@ -5089,15 +5082,13 @@ printf 'msr      register values for "intel" preset FAILED to set\n' >"$MSRD/hom
 out="$(run_doctor_msr "$DOC/rdmsr_ok")"
 assert_contains "doctor: MSR FAILED-to-set WARN (#66)" "$out" "FAILED to set"
 
-# #367: the MSR guard's inputs — config resolution, then the log path — must be distinguishable when
-# either one comes up empty, so a skipped block never reads the same as a failed check (the flake that
-# broke both #66 e2e assertions on a healthy rig).
 echo "== unit: doctor MSR unverifiable — guard-input failures named (#367) =="
 UNV="$DOC/unv"
 mkdir -p "$UNV/home" # HOME_DIR resolves; worker/xmrig.log is deliberately never created
 cat >"$UNV/config.json" <<EOF
 { "HOME_DIR": "$UNV/home", "pools": [{"url": "h:3333"}] }
 EOF
+chmod 600 "$UNV/config.json"
 run_doctor_cfg() { # <config.json path, possibly nonexistent>
     (
         source "$SCRIPT"
@@ -5179,7 +5170,7 @@ echo "== unit: doctor exposure posture advisory (#sec) =="
 EXP="$DOC/exposure"
 mkdir -p "$EXP/home/worker"
 exp_doctor() { # <config-body>
-    printf '%s' "$1" >"$EXP/config.json"
+    (umask 077 && printf '%s' "$1" >"$EXP/config.json")
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -5230,6 +5221,10 @@ assert_contains "log status: appliance journal confirms MSR (#477)" "$( (
     source "$SCRIPT"
     OS_TYPE=Linux SERVICE_NAME=xmrig STUB_JOURNAL_OUTPUT=$'\033[1;32mmsr register values for "ryzen_19h" preset have been set successfully\033[0m' PATH="$STUBS:$PATH" _msr_log_status /nonexistent
 ))" "ok"
+assert_contains "log status: plain journal (colors off) confirms MSR (#530)" "$( (
+    source "$SCRIPT"
+    OS_TYPE=Linux SERVICE_NAME=xmrig STUB_JOURNAL_OUTPUT='msr register values for "ryzen_19h" preset have been set successfully' PATH="$STUBS:$PATH" _msr_log_status /nonexistent
+))" "ok"
 # Unreadable registers are counted in _MSR_UNREAD, kept OUT of _MSR_BAD (so they don't read as mismatches).
 out="$( (
     source "$SCRIPT"
@@ -5251,14 +5246,9 @@ mkdir -p "$UN/etc/systemd/system" "$UN/etc/logrotate.d" "$UN/etc/security" "$UN/
 : >"$UN/etc/logrotate.d/xmrig"
 : >"$UN/etc/modules-load.d/msr.conf"
 : >"$UN/home/worker/xmrig/build/xmrig"
-# #273: pre-seed every optional unit uninstall's removal branches (rigforge.sh:1750-1759 area) are
-# responsible for — the full set the sandbox has never installed before, so those branches never ran in
-# any test. Cross-checked 1:1 against systemd/*.template (minus xmrig.service.template, already seeded
-# above) so this list can't silently drift from what setup/install_* actually ship. One list, reused
-# below for the post-uninstall removal assertions, so the two can't drift from EACH OTHER either.
 UN_OPT_UNITS="rigforge-api.service rigforge-api-refresh.service rigforge-api-refresh.timer
 rigforge-control.service rigforge-control-apply.service rigforge-control-apply.path
-rigforge-autotune.service rigforge-autotune.timer rigforge-watchdog.service rigforge-watchdog.timer"
+rigforge-autotune.service rigforge-autotune.timer rigforge-watchdog.service rigforge-watchdog.timer rigforge-api-firewall.nft"
 for _u in $UN_OPT_UNITS; do
     : >"$UN/etc/systemd/system/$_u"
 done
@@ -5274,7 +5264,7 @@ un_run() {
         FSTAB="$UN/etc/fstab" LIMITS_CONF="$UN/etc/security/limits.conf" \
         MODULES_LOAD_DIR="$UN/etc/modules-load.d" MODULES_FILE="$UN/etc/modules" \
         HUGEPAGES_1G_DIR="$UN/dev/hp1g" GRUB_DEFAULT="$UN/nonexistent-grub" \
-        BIN_DIR="$UN/usr-local-bin" CALL_LOG="$UN/calls.log" \
+        BIN_DIR="$UN/usr-local-bin" CALL_LOG="$UN/calls.log" RIGFORGE_CONTROL_STATE="$UN/ctl" RIGFORGE_CONTROL_UPGRADE_STATE="$UN/ctlu" \
         RIGFORGE_HOME="$PWD" bash "$SCRIPT" uninstall --yes </dev/null 2>&1)
 }
 # setup would have linked $BIN_DIR/rigforge -> $UN/rigforge.sh (SCRIPT_DIR=$UN); uninstall must remove
@@ -5300,14 +5290,14 @@ done
 assert_contains "uninstall disables+stops the control server unit (#273)" "$(cat "$UN/calls.log" 2>/dev/null)" "[systemctl] disable --now rigforge-control.service rigforge-control-apply.path"
 assert_eq "fstab hugepage lines gone" "$(grep -c 'hugetlbfs' "$UN/etc/fstab")" "0"
 assert_contains "fstab unrelated line kept" "$(cat "$UN/etc/fstab")" "proc /proc proc"
-assert_eq "limits memlock lines gone" "$(grep -c 'memlock unlimited' "$UN/etc/security/limits.conf")" "0"
+assert_eq "the mining user's memlock lines gone, a wildcard line left alone (#825)" "$(grep 'memlock unlimited' "$UN/etc/security/limits.conf")" "* soft memlock unlimited"
 assert_contains "limits unrelated line kept" "$(cat "$UN/etc/security/limits.conf")" "root hard nofile 1024"
 assert_eq "modules msr line gone" "$(grep -cx 'msr' "$UN/etc/modules")" "0"
 assert_contains "modules unrelated line kept" "$(cat "$UN/etc/modules")" "loop"
 assert_eq "cli: our 'rigforge' symlink removed (#cli)" "$([ -L "$UN/usr-local-bin/rigforge" ] && echo present || echo gone)" "gone"
 # Safety: a `rigforge` we did NOT create (a real file, or a symlink elsewhere) must be left alone.
 : >"$UN/usr-local-bin/rigforge"
-# Idempotent: a second uninstall is a clean no-op.
+bash "$ROOT/tests/test-uninstall-state.sh" "$SCRIPT" >/dev/null 2>&1 && ok "uninstall removes the control state and leaves a wildcard memlock line (#825)" || bad "uninstall removes the control state and leaves a wildcard memlock line (#825)" "regression failed"
 out="$(un_run)"
 assert_rc "second uninstall exits 0" "$?" "0"
 assert_eq "cli: a non-RigForge 'rigforge' is preserved (#cli)" "$([ -f "$UN/usr-local-bin/rigforge" ] && [ ! -L "$UN/usr-local-bin/rigforge" ] && echo kept || echo removed)" "kept"
@@ -5350,7 +5340,7 @@ una_out="$(cd "$UNA" && RIGFORGE_APPLIANCE=1 PATH="$STUBS:$PATH" \
     FSTAB="$UNA/nonexistent-fstab" LIMITS_CONF="$UNA/nonexistent-limits" \
     MODULES_LOAD_DIR="$UNA/nonexistent-modules-load.d" MODULES_FILE="$UNA/nonexistent-modules" \
     HUGEPAGES_1G_DIR="$UNA/dev/hp1g" GRUB_DEFAULT="$UNA/nonexistent-grub" \
-    BIN_DIR="$UNA/usr-local-bin" CALL_LOG="$UNA/calls.log" \
+    BIN_DIR="$UNA/usr-local-bin" CALL_LOG="$UNA/calls.log" RIGFORGE_CONTROL_STATE="$UNA/ctl" RIGFORGE_CONTROL_UPGRADE_STATE="$UNA/ctlu" \
     RIGFORGE_HOME="$PWD" bash "$SCRIPT" uninstall --yes </dev/null 2>&1)"
 assert_rc "appliance uninstall exits 0 (#353)" "$?" "0"
 disable_calls="$(grep -F '[systemctl] disable' "$UNA/calls.log" 2>/dev/null)"
@@ -5361,13 +5351,6 @@ disable_calls="$(grep -F '[systemctl] disable' "$UNA/calls.log" 2>/dev/null)"
 assert_eq "appliance uninstall: every systemctl disable is --runtime (#353)" \
     "$(printf '%s\n' "$disable_calls" | grep -cv -- --runtime)" "0"
 
-# #54: tune is an iterative, noise-aware, multi-knob hill-climb. It sweeps prefetch_mode, cpu.yield and
-# the RandomX thread count (cpu.rx, around L3/2 MB), measures each candidate as the MEDIAN of N runs,
-# memoizes so a combo is never benchmarked twice, climbs from two seeds (auto + educated guess), and
-# writes the winner to a SEPARATE tune-overrides.json (merged into the config) — config.json untouched.
-# A fake xmrig emits a hashrate that depends on all three knobs so a clear global optimum exists:
-# prefetch=2, yield=false, threads=4 (the L3=8 MiB center; nproc=4). The fake also logs every call so we
-# can prove memoization (no candidate benchmarked twice).
 echo "== black-box: tune (iterative hill-climb, multi-knob) (#54) =="
 TN="$(mktemp -d "$SANDBOX/tune.XXXXXX")"
 cp "$ROOT/VERSION" "$TN/"
@@ -5377,36 +5360,32 @@ mkdir -p "$TN/util"
 cp "$ROOT/util/proposed-grub.sh" "$TN/util/" && chmod +x "$TN/util/proposed-grub.sh"
 BD="$TN/home/worker/xmrig/build"
 mkdir -p "$BD"
-# #62: give every tune run in this block a controlled, HEALTHY clock source. The fake xmrig isn't a real
-# load, so real sysfs (e.g. an idle CI runner) would read a low clock and falsely flag every candidate as
-# throttled. Export a fake ~96%-of-max sysfs; the #62 throttle test overrides these to simulate a throttle.
 mkdir -p "$TN/cpuok/cpu0/cpufreq"
 printf '5000000\n' >"$TN/cpu_max"
 printf '4800000\n' >"$TN/cpuok/cpu0/cpufreq/scaling_cur_freq"
 export CPUFREQ_MAX="$TN/cpu_max" CPU_SYSFS="$TN/cpuok"
-# A built config for `tune` to sweep. Seeded with the knob values the in-script generator emits
-# (#55 removed the worker-config template this used to be copied from), so the hill-climb's "guess"
-# seed reads the same prefetch/yield/1gb-pages/priority starting points it would in production.
 cat >"$BD/config.json" <<'EOF'
 { "randomx": { "scratchpad_prefetch_mode": 1, "1gb-pages": true }, "cpu": { "yield": false, "priority": 2 } }
 EOF
-# Fake xmrig: hashrate = f(prefetch, yield, threads, 1gb-pages), peak at prefetch=2/yield=false/threads=4.
 # BENCH_LOG records one line per invocation (used to assert no double-benchmarking).
 cat >"$BD/xmrig" <<'EOF'
 #!/usr/bin/env bash
+case " $* " in *" --dry-run "*) exit 0 ;; esac
 cfg=""
 for a in "$@"; do case "$a" in --config=*) cfg="${a#--config=}" ;; esac; done
+[ -z "$cfg" ] && exit 0
 [ -n "${BENCH_LOG:-}" ] && echo call >>"$BENCH_LOG"
 m=$(jq -r '.randomx.scratchpad_prefetch_mode' "$cfg" 2>/dev/null)
 y=$(jq -r '.cpu.yield' "$cfg" 2>/dev/null)
-t=$(jq -r '.cpu.rx' "$cfg" 2>/dev/null)
+t=$(jq -r 'if (.cpu.rx | type) == "object" then .cpu.rx.threads elif (.cpu.rx | type) == "array" then (.cpu.rx | length) else .cpu.rx end' "$cfg" 2>/dev/null)
 g=$(jq -r '.randomx."1gb-pages"' "$cfg" 2>/dev/null)
 base=1000; case "$m" in 2) base=1200 ;; 1) base=1100 ;; 0) base=1000 ;; *) base=1050 ;; esac
 [ "$y" = false ] && base=$((base + 20))             # yield off is a touch faster
 [ "$g" = true ] && base=$((base + 5))               # 1G pages help (only swept when reserved)
-tt="$t"; [ "$tt" = "-1" ] && tt=3                    # XMRig auto lands slightly off the L3 center
+tt="$t"; case "$tt" in -1 | null | '') tt=3 ;; esac
 pen=$(((tt > 4 ? tt - 4 : 4 - tt) * 30)); base=$((base - pen))   # RandomX peaks at threads=4
 echo "miner speed 10s/60s/15m $base.0 n/a n/a H/s max $base.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$base.0"
 EOF
 chmod +x "$BD/xmrig"
 cat >"$TN/config.json" <<EOF
@@ -5434,7 +5413,7 @@ assert_eq "overrides file written" "$([ -f "$OVR" ] && echo y || echo n)" "y"
 assert_eq "config.json NOT touched (no .bak)" "$([ -f "$BD/config.json.bak" ] && echo y || echo n)" "n"
 assert_eq "winning prefetch in overrides" "$(J "$OVR" '.randomx.scratchpad_prefetch_mode')" "2"
 assert_eq "winning yield in overrides" "$(J "$OVR" '.cpu.yield')" "false"
-assert_eq "winning thread count in overrides" "$(J "$OVR" '.cpu.rx')" "4"
+assert_eq "winning thread count in overrides" "$(J "$OVR" '.cpu.rx.threads')" "4"
 # 1gb-pages was NOT swept here (no 1G pages reserved on the test host), so it isn't pinned in overrides.
 assert_eq "1gb-pages not pinned when unreserved" "$(J "$OVR" '.randomx["1gb-pages"] // "absent"')" "absent"
 assert_contains "tune notes the reboot-bound 1gb-pages skip" "$out" "skipping the 1gb-pages knob"
@@ -5458,20 +5437,8 @@ out="$(cd "$TN" && PATH="$STUBS:$PATH" LOGROTATE_DIR="$TN/logrotate" RIGFORGE_HO
 assert_rc "apply after tune exits 0" "$?" "0"
 assert_eq "generated config has tuned prefetch" "$(J "$BD/config.json" '.randomx.scratchpad_prefetch_mode')" "2"
 assert_eq "generated config has tuned yield" "$(J "$BD/config.json" '.cpu.yield')" "false"
-assert_eq "generated config has tuned threads" "$(J "$BD/config.json" '.cpu.rx')" "4"
+assert_eq "generated config has tuned threads" "$(J "$BD/config.json" '.cpu.rx.threads')" "4"
 
-# #277: a bench candidate whose xmrig stub emits no H/s line must not spam the ERR trap. _bench_once's
-# hashrate grep is allowed to find nothing under pipefail — the run records that candidate as 0 H/s and
-# carries on; only the run's own failures should ever look like an abort. Discriminates on the swept
-# prefetch value (same config-reading idiom as the stub in the #54 block above) so the seed reads 0 H/s
-# but the swept prefetch=2 candidate hashes for real, letting the search finish with a winner (rc 0) — a
-# run that legitimately never hashes is a separate, correctly-reported failure, not what this test is
-# after. No TUNE_POWER_CMD override here: RAPL_DIR is the suite-wide no-hardware fake (line 65), so this
-# run also exercises _xmrig_bench's RAPL sampling with no powercap sysfs present — the same ERR-trap class
-# #277 fixed for the hashrate grep, fixed for RAPL sampling by #290.
-# Linux-gated (#292): the cpufreq/bench-window plumbing this drives is Linux sysfs — on a real Mac the
-# path never runs, and the simulated fixture proved timing-flaky on the slow bash-3.2 macOS CI runner.
-# The Linux CI job + the kcov container still run it on every push.
 if [ "$(uname -s)" != Linux ]; then
     echo "  SKIP: tune bench black-box timing tests run in the Linux CI jobs (#292)"
 else
@@ -5492,6 +5459,7 @@ if [ "$m" = "1" ]; then
     echo "miner speed 10s/60s/15m n/a n/a n/a"
 else
     echo "miner speed 10s/60s/15m 1000.0 n/a n/a H/s max 1000.0 H/s"
+    printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1000.0"
 fi
 EOF
     chmod +x "$ZH/home/worker/xmrig/build/xmrig"
@@ -5533,6 +5501,7 @@ if [ "$n" = "2" ]; then
     exit 1
 fi
 echo "miner speed 10s/60s/15m 1000.0 n/a n/a H/s max 1000.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1000.0"
 EOF
 chmod +x "$TCBD/xmrig"
 cat >"$TC/config.json" <<EOF
@@ -5559,7 +5528,7 @@ cp "$ROOT/util/proposed-grub.sh" "$TT/util/" 2>/dev/null
 printf '5000000\n' >"$TT/cpu_max"
 printf '4800000\n' >"$TT/cpuok/cpu0/cpufreq/scaling_cur_freq"
 printf '{ "randomx": { "scratchpad_prefetch_mode": 1, "1gb-pages": false }, "cpu": { "yield": false, "priority": 2 } }\n' >"$TT/home/worker/xmrig/build/config.json"
-printf '#!/usr/bin/env bash\necho "miner speed 10s 1100.0 H/s max 1100.0 H/s"\n' >"$TT/home/worker/xmrig/build/xmrig"
+printf '#!/usr/bin/env bash\nprintf "bench benchmark finished in 1.000 seconds (1100.0 h/s) hash sum = \\033[1;32m898B6E0431C28A6B\\033[0m\\n"\n' >"$TT/home/worker/xmrig/build/xmrig"
 chmod +x "$TT/home/worker/xmrig/build/xmrig"
 tune_target() { # <autotune-config-value> [tune-flags...]
     local atv="$1"
@@ -5578,7 +5547,6 @@ tt_ovr="$(tune_target performance --efficiency)"
 assert_contains "--efficiency overrides config performance (#tunefix)" "$tt_ovr" "Optimization target: efficiency"
 assert_eq "an explicit target has no 'from config' note (#tunefix)" "$(printf '%s' "$tt_ovr" | grep -c 'from your autotune config')" "0"
 assert_contains "--perf overrides config efficiency (#tunefix)" "$(tune_target efficiency --perf)" "Optimization target: performance"
-# the sudo auto-elevate is gated on an interactive TTY, so a non-interactive (</dev/null) tune never re-execs.
 assert_eq "non-interactive tune does not auto-elevate (#tunefix)" "$(tune_target performance | grep -c 're-running with sudo')" "0"
 # Cover the interactive auto-elevate path. Run it as a real child process (so coverage sees the exec) with
 # RIGFORGE_FORCE_ELEVATE=1 forcing the gate regardless of the runner's uid, and a PATH `sudo` stub so exec
@@ -5590,6 +5558,7 @@ elev_out="$(cd "$TT" && PATH="$ELB:$STUBS:$PATH" RIGFORGE_FORCE_ELEVATE=1 STUB_U
     RIGFORGE_HOME="$PWD" bash "$SCRIPT" tune --live </dev/null 2>&1)"
 assert_contains "tune auto-elevates with sudo when interactive (#tunefix)" "$elev_out" "REEXEC:"
 assert_contains "tune re-execs the same tune command (#tunefix)" "$elev_out" "tune --live"
+bash "$ROOT/tests/test-sudo-env-forward.sh" "$SCRIPT" >/dev/null 2>&1 && ok "tune, bios and stress keep TUNE_ settings across sudo (#823)" || bad "tune, bios and stress keep TUNE_ settings across sudo (#823)" "regression failed"
 
 # tune --history is read-only: it reports the applied tuning ($OVR) + the last full run ($TLOG) the tune
 # above wrote. STUB_UNAME_S=Darwin skips the Linux-only periodic-autotune section (covered by the rig e2e).
@@ -5650,6 +5619,7 @@ cat >"$BD/xmrig" <<'EOF'
 c="${JITTER_CTR:-/tmp/jit}"; n=0; [ -f "$c" ] && n=$(cat "$c"); echo $((n + 1)) >"$c"
 case $((n % 3)) in 0) d=-10 ;; 1) d=0 ;; *) d=10 ;; esac
 echo "speed $((1100 + d)).0 H/s max $((1100 + d)).0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$((1100 + d)).0"
 EOF
 chmod +x "$BD/xmrig"
 out="$(cd "$TN" && PATH="$STUBS:$PATH" TUNE_ITERS=3 JITTER_CTR="$TN/jit" \
@@ -5676,6 +5646,7 @@ for a in "$@"; do case "$a" in --config=*) cfg="${a#--config=}" ;; esac; done
 m=$(jq -r '.randomx.scratchpad_prefetch_mode' "$cfg" 2>/dev/null)
 base=1000; case "$m" in 2) base=1100 ;; 1) base=1080 ;; *) base=1050 ;; esac
 echo "speed $base.0 H/s max $base.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$base.0"
 EOF
 chmod +x "$BD/xmrig"
 out="$(cd "$TN" && PATH="$STUBS:$PATH" TUNE_ITERS=1 TUNE_SEEDS=auto TUNE_MIN_DELTA=0.5 \
@@ -5704,6 +5675,7 @@ echo "$i" >"$ctr"
 case "$m" in 2) c=102 ;; 1) c=100 ;; *) c=98 ;; esac
 case "$i" in 1) v=$((c - 10)) ;; 2) v=$((c - 5)) ;; 3) v=$c ;; 4) v=$((c + 5)) ;; 5) v=$((c + 10)) ;; *) v=$c ;; esac
 echo "speed $v.0 H/s max $v.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$v.0"
 EOF
 chmod +x "$BD/xmrig"
 CTRDIR="$TN/ctr"
@@ -5731,6 +5703,7 @@ for a in "$@"; do case "$a" in --config=*) cfg="${a#--config=}" ;; esac; done
 g=$(jq -r '.randomx."1gb-pages"' "$cfg" 2>/dev/null)
 base=1000; [ "$g" = true ] && base=1100
 echo "speed $base.0 H/s max $base.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$base.0"
 EOF
 chmod +x "$BD/xmrig"
 out="$(cd "$TN" && PATH="$STUBS:$PATH" TUNE_ITERS=1 TUNE_SEEDS=auto \
@@ -5745,6 +5718,7 @@ echo "== black-box: tune power/temp recording (#54) =="
 cat >"$BD/xmrig" <<'EOF'
 #!/usr/bin/env bash
 echo "speed 1200.0 H/s max 1200.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1200.0"
 EOF
 chmod +x "$BD/xmrig"
 out="$(cd "$TN" && PATH="$STUBS:$PATH" TUNE_ITERS=1 TUNE_SEEDS=auto \
@@ -5850,6 +5824,7 @@ cat >"$BD/xmrig" <<'EOF'
 trap 'touch "$PWR_DONE"' EXIT       # idle is marked only AFTER the run ends
 echo "speed 1500.0 H/s max 1500.0 H/s"
 sleep "${PWR_SLEEP:-0.6}"           # stay loaded long enough for the poll loop to sample power
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1500.0"
 EOF
 chmod +x "$BD/xmrig"
 rm -f "$OVR" "$TN/pwr_done"
@@ -5873,6 +5848,7 @@ echo "== black-box: tune built-in RAPL power path (#81) =="
 cat >"$BD/xmrig" <<'EOF'
 #!/usr/bin/env bash
 echo "speed 1300.0 H/s max 1300.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1300.0"
 EOF
 chmod +x "$BD/xmrig"
 rm -f "$OVR"
@@ -5946,6 +5922,7 @@ m=$(jq -r '.randomx.scratchpad_prefetch_mode' "$cfg" 2>/dev/null)
 if [ "$m" = 2 ]; then echo 200 >"$PWF"; hr=1200; else echo 100 >"$PWF"; hr=1000; fi
 echo "speed $hr.0 H/s max $hr.0 H/s"
 sleep "${PWR_SLEEP:-0.8}" # stay loaded so the poll loop's (correct) power samples dominate the up-front one
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$hr.0"
 EOF
 chmod +x "$BD/xmrig"
 PWF="$TN/pwf"
@@ -5968,6 +5945,7 @@ echo "== black-box: tune --efficiency falls back without a power source (#79) ==
 cat >"$BD/xmrig" <<'EOF'
 #!/usr/bin/env bash
 echo "speed 1100.0 H/s max 1100.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1100.0"
 EOF
 chmod +x "$BD/xmrig"
 rm -f "$OVR"
@@ -6006,7 +5984,6 @@ out="$(cd "$TN" && PATH="$STUBS:$PATH" LOGROTATE_DIR="$TN/logrotate" \
     RIGFORGE_HOME="$PWD" bash "$SCRIPT" tune --live </dev/null 2>&1)"
 assert_rc "live power tune exits 0 (#81)" "$?" "0"
 assert_eq "live mode records watts via TUNE_POWER_CMD (#81)" "$(J "$TLOG" '.results[0].watts == 90')" "true"
-# tune --live is Linux-only.
 out="$(cd "$TN" && PATH="$STUBS:$PATH" STUB_UNAME_S=Darwin RIGFORGE_HOME="$PWD" bash "$SCRIPT" tune --live </dev/null 2>&1)"
 assert_rc "tune --live rejected on non-Linux" "$?" "1"
 assert_contains "tune --live non-Linux message" "$out" "only supported on Linux"
@@ -6027,7 +6004,7 @@ CL347="$TN/calls347.log"
 rm -f "$FLAG347"
 : >"$CL347"
 (cd "$TN" && RIGFORGE_HOME="$PWD" PATH="$STUBS:$PATH" CALL_LOG="$CL347" LOGROTATE_DIR="$TN/logrotate" \
-    FLAG347="$FLAG347" API_CMD='touch "$FLAG347"; sleep 60; echo 1500' \
+    FLAG347="$FLAG347" API_CMD='sleep 60 9>&- & echo $! >"$FLAG347"; wait; echo 1500' \
     TUNE_LIVE_WARMUP=0 TUNE_LIVE_INTERVAL=0 TUNE_LIVE_SAMPLES=1 \
     TUNE_SEEDS=auto TUNE_PREFETCH_MODES="0 1" TUNE_YIELDS=false TUNE_THREADS=-1 TUNE_MAX_ROUNDS=1 \
     exec bash "$SCRIPT" tune --live </dev/null >"$TN/abort347.out" 2>&1) &
@@ -6044,6 +6021,7 @@ assert_eq "mid-sweep: overrides hold the candidate, not the pre-state (#347)" \
 RESTARTS_PRE347="$(grep -c '\[systemctl\] restart' "$CL347")"
 kill "$PID347" 2>/dev/null
 wait "$PID347" 2>/dev/null
+kill "$(cat "$FLAG347")" 2>/dev/null
 assert_contains "aborted live sweep announces the restore (#347)" "$(cat "$TN/abort347.out")" "restoring the pre-tune overrides"
 assert_eq "aborted live sweep: overrides byte-identical to pre-sweep (#347)" "$(cat "$OVR")" "$PRE347"
 RESTARTS_POST347="$(grep -c '\[systemctl\] restart' "$CL347")"
@@ -6066,6 +6044,7 @@ m=$(jq -r '.randomx.scratchpad_prefetch_mode' "$cfg" 2>/dev/null)
 base=1000
 case "$m" in 2) base=1100 ;; 1) base=1050 ;; *) base=1000 ;; esac
 echo "speed $base.0 H/s max $base.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$base.0"
 EOF
 chmod +x "$BD/xmrig"
 ACTR="$TN/actr"
@@ -6102,6 +6081,7 @@ cat >"$FQBIN" <<'EOF'
 echo "speed 1000.0 H/s max 1000.0 H/s"
 for _ in $(seq 1 500); do [ -f "$FQDONE" ] && break; sleep 0.02; done # bounded: never outlive the test
 echo "benchmark finished"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1000.0"
 EOF
 chmod +x "$FQBIN"
 freqwrite() { ( # <freq sample kHz>... -> BENCH_FREQ_FILE content, via the real _xmrig_bench freq-write path
@@ -6148,6 +6128,7 @@ m=$(jq -r '.randomx.scratchpad_prefetch_mode' "$cfg" 2>/dev/null)
 base=1000
 case "$m" in 2) base=1100 ;; 1) base=1000 ;; *) base=950 ;; esac
 echo "speed $base.0 H/s max $base.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$base.0"
 EOF
 chmod +x "$BD/xmrig"
 mkdir -p "$TN/cpulow/cpu0/cpufreq"
@@ -6199,6 +6180,7 @@ for a in "$@"; do case "$a" in --config=*) cfg="${a#--config=}" ;; esac; done
 w=$(jq -r '.randomx.wrmsr' "$cfg" 2>/dev/null)
 base=1000; [ "$w" = "${WRMSR_WIN:-false}" ] && base=1100
 echo "speed $base.0 H/s max $base.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$base.0"
 EOF
 chmod +x "$BD/xmrig"
 wrmsr_run() { # <WRMSR_WIN> [tune_wrmsr value; OMIT the arg entirely to leave TUNE_WRMSR unset = default]
@@ -6220,7 +6202,6 @@ assert_eq "wrmsr recorded per candidate (#66)" "$(J "$TLOG" '.results[0] | has("
 # fixed value (false happened to be the last candidate in the case above).
 out="$(wrmsr_run true "true false")"
 assert_eq "wrmsr: measured winner (true) is pinned (#66)" "$(J "$OVR" '.randomx.wrmsr')" "true"
-# A single explicit value -> knob inactive -> not pinned (#7-style isolation).
 out="$(wrmsr_run false "true")"
 assert_eq "wrmsr not pinned when single-valued (#66)" "$(J "$OVR" '.randomx.wrmsr // "absent"')" "absent"
 # OFF BY DEFAULT: with TUNE_WRMSR unset (arg omitted), _seed_wr yields a single token (the base value),
@@ -6228,6 +6209,7 @@ assert_eq "wrmsr not pinned when single-valued (#66)" "$(J "$OVR" '.randomx.wrms
 out="$(wrmsr_run false)"
 assert_eq "wrmsr OFF by default (unset -> not swept/pinned) (#66)" "$(J "$OVR" '.randomx.wrmsr // "absent"')" "absent"
 assert_absent "wrmsr default isn't in the active-knob set (#66)" "$out" "wrmsr="
+bash "$ROOT/tests/test-tune-pins.sh" "$SCRIPT" >/dev/null 2>&1 && ok "a plain tune keeps knobs an earlier tune pinned (#815)" || bad "a plain tune keeps knobs an earlier tune pinned (#815)" "regression failed"
 
 # #65: reservation-aware thread exploration. With a small HugePages reservation, a thread count whose
 # 2MB-page need exceeds it is recorded as hugepages_capped (ran without full backing = a floor reading),
@@ -6241,6 +6223,7 @@ EOF
 cat >"$BD/xmrig" <<'EOF'
 #!/usr/bin/env bash
 echo "speed 1000.0 H/s max 1000.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "1000.0"
 EOF
 chmod +x "$BD/xmrig"
 rm -f "$OVR"
@@ -6507,7 +6490,6 @@ assert_eq "no flag: /etc/systemd/system + persistent enable (#797)" "$out" "/etc
 out="$( (SYSTEMD_DIR="$AP/custom-sd" && RIGFORGE_APPLIANCE=1 && source "$SCRIPT" && printf '%s' "$SYSTEMD_DIR") )"
 assert_eq "explicit SYSTEMD_DIR still wins under the flag (#797)" "$out" "$AP/custom-sd"
 
-# Baked dependencies are verified against a restricted fixture PATH.
 mkbin_ap() { # <dir> <cmd...>: a dir of exit-0 fakes
     local d="$1" c
     shift
@@ -6654,7 +6636,7 @@ assert_contains "plan: GRUB skip arm (#797)" "$apdr_out" "skipping GRUB updates 
 assert_contains "plan: runtime-only msr arm (#797)" "$apdr_out" "modprobe msr at runtime only (appliance: no modules-load drop-in)"
 assert_contains "plan: runtime mounts, no fstab/limits writes (#797)" "$apdr_out" "appliance mode: mount hugetlbfs at runtime"
 assert_contains "plan: unit goes to /run with --runtime (#797)" "$apdr_out" "/run/systemd/system/xmrig.service"
-assert_contains "plan: enable --runtime wording (#797)" "$apdr_out" "enable --runtime --now"
+assert_contains "plan: runtime enable and conditional restart (#797/#529)" "$apdr_out" "enable --runtime; restart if binary/config changed, otherwise start (deferred if reboot required)"
 assert_contains "plan: grow-only preview still renders (#797/#328)" "$apdr_out" "grow the pool so 200 2MB HugePages are available"
 for mut in apt-get modprobe tee mount sysctl update-grub; do
     assert_absent "appliance dry-run never invokes $mut (#797/#146)" "$(cat "$APDR/calls.log" 2>/dev/null)" "[$mut]"
@@ -6702,9 +6684,10 @@ assert_eq "legacy upgrade persists appliance identity (#477)" "$([ -d "$APW/.rig
 assert_eq "legacy upgrade keeps XMRig journal-only (#477)" "$(jq -r 'has("log-file")' "$APW/home/worker/xmrig/build/config.json")" "false"
 assert_eq "legacy upgrade removes the persistent XMRig log (#477)" "$([ -e "$APW/home/worker/xmrig.log" ] && echo present || echo absent)" "absent"
 assert_contains "legacy upgrade reinstalls appliance control posture (#477/#479)" "$(cat "$APW/systemd-clean/rigforge-control-apply.service")" "RIGFORGE_APPLIANCE=1"
+source "$ROOT/tests/test-donation-tor.sh"
 assert_contains "legacy upgrade reinstalls the root-only consumer runtime (#479)" "$(cat "$APW/systemd-clean/rigforge-control-upgrade.service")" "RuntimeDirectoryMode=0700"
 assert_eq "legacy upgrade reconciles every optional service (#477)" "$([ -f "$APW/systemd-clean/rigforge-autotune.service" ] && [ -f "$APW/systemd-clean/rigforge-watchdog.service" ] && [ -f "$APW/systemd-clean/rigforge-api.service" ] && echo yes)" "yes"
-printf '{"DONATION":2}' >"$APW/control/spool/pending-0123456789abcdef.json"
+printf '{"DONATION":0}' >"$APW/control/spool/pending-0123456789abcdef.json"
 apc_out="$( (cd "$APW" && unset RIGFORGE_APPLIANCE && PATH="$STUBS:$PATH" STUB_UNAME_S=Linux SYSTEMD_DIR="$APW/systemd-clean" LOGROTATE_DIR="$APW/logrotate-clean" APPLY_POOL_TRIES=1 APPLY_POOL_IVL=0 RIGFORGE_CONTROL_STATE="$APW/control" RIGFORGE_HOME="$APW" bash "$SCRIPT" control-apply </dev/null) 2>&1)"
 assert_rc "clean-environment appliance control-apply succeeds (#477)" "$?" "0"
 assert_eq "post-upgrade control request reaches applied (#477/#479)" "$(jq -r .status "$APW/control/status.json")" "applied"
@@ -6723,7 +6706,7 @@ assert_rc "appliance + missing jq fails hard (#797)" "$apjq_rc" "1"
 assert_contains "appliance + missing jq names the fix (#797)" "$apjq_out" "bake jq into the image"
 assert_absent "appliance + missing jq never installs (#797)" "$apjq_out" "Installing prerequisite"
 
-# tune with no built worker fails clearly.
+echo "== black-box: tune with no build, and an unknown tune flag =="
 TN2="$(mktemp -d "$SANDBOX/tune2.XXXXXX")"
 cp "$ROOT/VERSION" "$TN2/"
 cat >"$TN2/config.json" <<EOF
@@ -6770,7 +6753,6 @@ out="$(cd "$TN" && PATH="$STUBS:$PATH" LOGROTATE_DIR="$TN/logrotate" \
 assert_rc "autotune (flat) exits 0 (#46)" "$?" "0"
 assert_contains "autotune keeps current mode when nothing wins (#46)" "$out" "no mode beat the baseline"
 assert_eq "autotune left prefetch at the current mode (#46)" "$(J "$OVR" '.randomx.scratchpad_prefetch_mode')" "1"
-# autotune is Linux-only.
 out="$(cd "$TN" && PATH="$STUBS:$PATH" STUB_UNAME_S=Darwin RIGFORGE_HOME="$PWD" bash "$SCRIPT" autotune </dev/null 2>&1)"
 assert_rc "autotune rejected on non-Linux" "$?" "1"
 
@@ -6791,7 +6773,7 @@ rm -f "$FLAGAT347" "$ACTR347"
 : >"$CLAT347"
 (cd "$TN" && RIGFORGE_HOME="$PWD" PATH="$STUBS:$PATH" CALL_LOG="$CLAT347" LOGROTATE_DIR="$TN/logrotate" \
     FLAGAT347="$FLAGAT347" ACTR347="$ACTR347" \
-    API_CMD='c=$(cat "$ACTR347" 2>/dev/null||echo 0);c=$((c+1));echo "$c">"$ACTR347";if [ "$c" -ge 2 ]; then touch "$FLAGAT347"; sleep 60; fi; echo 1200' \
+    API_CMD='c=$(cat "$ACTR347" 2>/dev/null||echo 0);c=$((c+1));echo "$c">"$ACTR347";if [ "$c" -ge 2 ]; then sleep 60 9>&- & echo $! >"$FLAGAT347"; wait; fi; echo 1200' \
     AUTOTUNE_WARMUP=0 AUTOTUNE_SAMPLES=1 AUTOTUNE_INTERVAL=0 \
     exec bash "$SCRIPT" autotune </dev/null >"$TN/abortat347.out" 2>&1) &
 PIDAT347=$!
@@ -6805,6 +6787,7 @@ assert_eq "mid-sweep: overrides hold the candidate mode, not the baseline (#347)
 RESTARTS_PREAT347="$(grep -c '\[systemctl\] restart' "$CLAT347")"
 kill "$PIDAT347" 2>/dev/null
 wait "$PIDAT347" 2>/dev/null
+kill "$(cat "$FLAGAT347")" 2>/dev/null
 assert_contains "aborted autotune announces the restore (#347)" "$(cat "$TN/abortat347.out")" "sweep interrupted — restoring prefetch_mode=1"
 assert_eq "aborted autotune: prefetch back at the pre-sweep mode (#347)" "$(J "$OVR" '.randomx.scratchpad_prefetch_mode')" "1"
 assert_eq "aborted autotune: merged threads survive the abort restore (#347)" "$(J "$OVR" '.cpu.rx')" "4"
@@ -6826,6 +6809,7 @@ for a in "$@"; do case "$a" in --config=*) cfg="${a#--config=}" ;; esac; done
 m=$(jq -r '.randomx.scratchpad_prefetch_mode' "$cfg" 2>/dev/null)
 base=1000; case "$m" in 2) base=1200 ;; 1) base=1100 ;; *) base=1000 ;; esac
 echo "speed $base.0 H/s max $base.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$base.0"
 EOF
 chmod +x "$BD/xmrig"
 out="$(cd "$TN" && PATH="$STUBS:$PATH" TUNE_ITERS=1 TUNE_SEARCH=grid \
@@ -6850,6 +6834,7 @@ for a in "$@"; do case "$a" in --config=*) cfg="${a#--config=}" ;; esac; done
 hj=$(jq -r '.cpu."huge-pages-jit"' "$cfg" 2>/dev/null)
 base=1000; [ "$hj" = true ] && base=1100
 echo "speed $base.0 H/s max $base.0 H/s"
+printf 'bench benchmark finished in 1.000 seconds (%s h/s) hash sum = \033[1;32m898B6E0431C28A6B\033[0m\n' "$base.0"
 EOF
 chmod +x "$BD/xmrig"
 out="$(cd "$TN" && PATH="$STUBS:$PATH" TUNE_ITERS=1 TUNE_SEEDS=auto \
@@ -6923,7 +6908,6 @@ assert_rc "restore exits 0" "$?" "0"
 assert_eq "restore brought back config.json" "$(J "$FR/config.json" '.DONATION')" "7"
 assert_eq "restore brought back the tuning" "$(J "$FR/data/worker/tune-overrides.json" '.randomx.scratchpad_prefetch_mode')" "2"
 assert_contains "restore warns tuning is CPU-specific" "$out" "CPU-specific"
-# Validation + safety.
 out="$(cd "$FR" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" restore -y </dev/null 2>&1)"
 assert_rc "restore without an archive fails" "$?" "1"
 out="$(cd "$FR" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" restore -y "$BK/nope.tar.gz" </dev/null 2>&1)"
@@ -6931,9 +6915,6 @@ assert_rc "restore of a missing archive fails" "$?" "1"
 out="$(printf 'n\n' | (cd "$FR" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" restore "$ARCHIVE" 2>&1) )"
 assert_rc "restore cancels cleanly on 'n'" "$?" "0"
 assert_contains "restore cancel message" "$out" "cancelled"
-# A bad archive must fail LOUDLY and leave the existing good config.json untouched — a silent clobber here
-# would destroy a working config. FR/config.json currently holds DONATION=7 (restored above); assert both
-# the error AND that it survives. (1) not a tar/gzip at all:
 printf 'this is not a tar archive\n' >"$FR/junk.tar.gz"
 out="$(cd "$FR" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" restore -y "$FR/junk.tar.gz" </dev/null 2>&1)"
 assert_rc "restore of a non-tar archive fails" "$?" "1"
@@ -6958,6 +6939,7 @@ out="$(cd "$FR" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" resto
 assert_rc "restore of a semantically invalid config fails" "$?" "1"
 assert_contains "restore of a semantically invalid config is reported" "$out" "validation"
 assert_eq "invalid config did not clobber the existing config" "$(cksum "$FR/config.json")" "$before_sum"
+bash "$ROOT/tests/test-config-write-safety.sh" "$SCRIPT" >/dev/null 2>&1 && ok "restore snapshots and atomically replaces config.json; api-refresh reports failed writes (#820)" || bad "restore snapshots and atomically replaces config.json; api-refresh reports failed writes (#820)" "regression failed"
 # backup needs a config to snapshot.
 NOC="$(mktemp -d "$SANDBOX/noc.XXXXXX")"
 cp "$ROOT/VERSION" "$NOC/"
@@ -7012,7 +6994,7 @@ rst_stage="$(tail -1 "$RST/mktemp.log" 2>/dev/null)"
 if [ -z "$rst_stage" ]; then
     bad "restore leak-test setup (#353)" "mktemp was never logged — the wrapper stub isn't wired correctly"
 else
-    assert_rc "restore with a failing tar -xzf exits nonzero (sanity: the abort really happened)" "$rst_rc" "1"
+    assert_rc "restore with a failing tar exits nonzero (sanity: the abort really happened)" "$rst_rc" "1"
     assert_eq "restore's EXIT trap removed the staging tempdir after the abort (#353)" "$([ -d "$rst_stage" ] && echo leaked || echo clean)" "clean"
 fi
 
@@ -7029,7 +7011,7 @@ if [ -z "$sbt_stage" ]; then
     bad "support-bundle leak-test setup (#353)" "mktemp was never logged — the wrapper stub isn't wired correctly"
 else
     assert_rc "support-bundle with a failing tar exits nonzero (sanity: the abort really happened)" "$sbt_rc" "1"
-    assert_eq "support-bundle's EXIT trap removed the staging tempdir after the abort (#353)" "$([ -d "$sbt_stage" ] && echo leaked || echo clean)" "clean"
+    assert_eq "support-bundle removed every mktemp path (staging dir and partial archive) after the abort (#353)" "$(while IFS= read -r p; do if [ -e "$p" ] || [ -L "$p" ]; then echo "leaked: $p"; fi; done <"$SBT/mktemp.log")" ""
 fi
 
 echo "== unit: VERSION is SemVer (#3) =="
@@ -7161,13 +7143,15 @@ assert_rc "malformed miner_user rejected (#140)" "$?" "1"
 c="$(mkconf mu_none "{ $POOL }")"
 assert_eq "miner_user absent -> empty (run as root) (#140)" "$(parse_and_print "$c" "$ROOT" MINER_USER)" ""
 
+if PATH="$STUBS:$PATH" bash "$ROOT/tests/test-sister-reconcile.sh" "$SCRIPT"; then ok "sister API reconciliation and miner restart failures are reported (#362, #630)"; else bad "sister API reconciliation and miner restart failures are reported (#362, #630)" "regression failed"; fi
+
 echo "== black-box: install_api_firewall renders + tears down the nft table (#142) =="
 FW="$(mktemp -d "$SANDBOX/fw.XXXXXX")"
 run_fw() { # <allow_from> <api_mode>
     (
         source "$SCRIPT"
         OS_TYPE=Linux
-        WORKER_ROOT="$FW"
+        WORKER_ROOT="$FW" SYSTEMD_DIR="$FW"
         API_ALLOW_FROM="$1"
         API_MODE="$2"
         API_PORT=8081
@@ -7177,45 +7161,43 @@ run_fw() { # <allow_from> <api_mode>
 }
 : >"$FW/calls.log"
 out="$(run_fw "192.168.1.10" disabled)"
-assert_eq "firewall: nft file written when api_allow_from set (#142)" "$([ -f "$FW/api-firewall.nft" ] && echo y || echo n)" "y"
-nft_body="$(cat "$FW/api-firewall.nft")"
+assert_eq "firewall: nft file written when api_allow_from set (#142)" "$([ -f "$FW/rigforge-api-firewall.nft" ] && echo y || echo n)" "y"
+nft_body="$(cat "$FW/rigforge-api-firewall.nft")"
 assert_contains "firewall: own inet rigforge table (#142)" "$nft_body" "table inet rigforge"
 assert_contains "firewall: loopback always accepted (#142)" "$nft_body" 'iifname "lo" accept'
 assert_contains "firewall: the configured source is accepted (#142)" "$nft_body" "ip saddr 192.168.1.10 accept"
 assert_contains "firewall: :8080 guarded, others dropped (#142)" "$nft_body" "tcp dport { 8080 }"
 assert_contains "firewall: applied via nft -f (#142)" "$(cat "$FW/calls.log")" "[nft] -f"
-# API enabled -> :8081 joins the guarded set.
+assert_contains "firewall: blocked requests have a measurable counter (#586)" "$nft_body" "counter drop"
 run_fw "192.168.1.0/24" enabled >/dev/null
-assert_contains "firewall: sister-API port joins the set when enabled (#142)" "$(cat "$FW/api-firewall.nft")" "8080, 8081"
-# Cleared -> table destroyed, file removed.
+assert_contains "firewall: sister-API port joins the set when enabled (#142)" "$(cat "$FW/rigforge-api-firewall.nft")" "8080, 8081"
 : >"$FW/calls.log"
 run_fw "" disabled >/dev/null
-assert_eq "firewall: file removed when cleared (#142)" "$([ -f "$FW/api-firewall.nft" ] && echo y || echo n)" "n"
+assert_eq "firewall: file removed when cleared (#142)" "$([ -f "$FW/rigforge-api-firewall.nft" ] && echo y || echo n)" "n"
 assert_contains "firewall: table destroyed on teardown (#142)" "$(cat "$FW/calls.log")" "[nft] destroy table inet rigforge"
-# #243: an IPv6 api_allow_from renders an `ip6 saddr` rule (the inet table carries both families).
 run_fw6() {
     (
         source "$SCRIPT"
         OS_TYPE=Linux
-        WORKER_ROOT="$FW"
+        WORKER_ROOT="$FW" SYSTEMD_DIR="$FW"
         API_ALLOW_FROM="$1"
         API_ALLOW_FAMILY="$2"
         API_MODE=disabled
         API_PORT=8081
         set +e
         PATH="$STUBS:$PATH" CALL_LOG="$FW/calls.log" install_api_firewall >/dev/null 2>&1
-        cat "$FW/api-firewall.nft" 2>/dev/null
+        cat "$FW/rigforge-api-firewall.nft" 2>/dev/null
     )
 }
 assert_contains "firewall: IPv6 source renders ip6 saddr (#243)" "$(run_fw6 "fd00::/64" ip6)" "ip6 saddr fd00::/64 accept"
 assert_contains "firewall: IPv4 source still renders ip saddr (#243)" "$(run_fw6 "10.0.0.9" ip)" "ip saddr 10.0.0.9 accept"
-# nft missing while enabled -> hard error (never silently leave the port open thinking it's guarded).
+bash "$ROOT/tests/test-api-firewall-path.sh" "$SCRIPT" >/dev/null 2>&1 && ok "firewall: rules file lives in the unit folder and replaces the worker-root copy (#836)" || bad "firewall: rules file lives in the unit folder and replaces the worker-root copy (#836)" "regression failed"
 NONFT="$(mktemp -d "$SANDBOX/nonft.XXXXXX")"
 for cmd in sudo tee; do cp "$STUBS/$cmd" "$NONFT/" 2>/dev/null || true; done
 out="$( (
     source "$SCRIPT"
     OS_TYPE=Linux
-    WORKER_ROOT="$FW"
+    WORKER_ROOT="$FW" SYSTEMD_DIR="$FW"
     API_ALLOW_FROM=10.0.0.1
     set +e
     PATH="$NONFT" install_api_firewall 2>&1
@@ -7230,7 +7212,7 @@ chmod +x "$BADNFT/nft"
 fwrej="$( (
     source "$SCRIPT"
     OS_TYPE=Linux
-    WORKER_ROOT="$FW"
+    WORKER_ROOT="$FW" SYSTEMD_DIR="$FW"
     API_ALLOW_FROM="fd00::/64"
     API_ALLOW_FAMILY=ip6
     API_MODE=disabled
@@ -7246,9 +7228,10 @@ APS="$(mktemp -d "$SANDBOX/aps.XXXXXX")"
 mkdir -p "$APS/systemd"
 cp "$ROOT/systemd/rigforge-api.service.template" "$ROOT/systemd/rigforge-api-refresh.service.template" "$ROOT/systemd/rigforge-api-refresh.timer.template" "$APS/systemd/"
 cp -R "$ROOT/util" "$APS/" 2>/dev/null || true
-run_api_install() { # <disabled|enabled> [port]
+run_api_install() {
     (
         source "$SCRIPT"
+        _wait_sister_api() { :; }
         OS_TYPE=Linux
         SCRIPT_DIR="$APS"
         SYSTEMD_DIR="$APS/systemd"
@@ -7264,15 +7247,14 @@ out="$(run_api_install enabled)"
 assert_eq "api enable writes the persistent server unit" "$([ -f "$APS/systemd/rigforge-api.service" ] && echo y || echo n)" "y"
 assert_eq "api enable writes the refresh service" "$([ -f "$APS/systemd/rigforge-api-refresh.service" ] && echo y || echo n)" "y"
 assert_eq "api enable writes the refresh timer" "$([ -f "$APS/systemd/rigforge-api-refresh.timer" ] && echo y || echo n)" "y"
-assert_contains "server unit runs the stdlib server with the configured bind/port" "$(cat "$APS/systemd/rigforge-api.service")" "api-server.py 0.0.0.0 8081"
+assert_contains "server unit runs the stdlib server with the configured bind/port" "$(cat "$APS/systemd/rigforge-api.service")" '${CREDENTIALS_DIRECTORY}/server 0.0.0.0 8081'
 assert_eq "server is maximally polite: exactly Nice=19 as a directive (#164)" "$(grep -c '^Nice=19$' "$APS/systemd/rigforge-api.service")" "1"
 assert_eq "server is sandboxed read-only (#99 hardening)" "$(grep -c '^ProtectSystem=strict$' "$APS/systemd/rigforge-api.service")" "1"
-# Security hardening (audit 2026-07-10): the network-facing unit drops root via DynamicUser and
-# reads the 0600 config through a systemd credential (root loads it, the sandbox user reads it).
+assert_contains "API entrypoint is loaded as a credential" "$(cat "$APS/systemd/rigforge-api.service")" "LoadCredential=server:$APS/util/api-server.py"
 assert_eq "server never runs as root (DynamicUser) (#sec)" "$(grep -c '^DynamicUser=yes$' "$APS/systemd/rigforge-api.service")" "1"
 assert_contains "server reads the token via LoadCredential, not the 0600 file (#sec)" "$(cat "$APS/systemd/rigforge-api.service")" "LoadCredential=config:"
 assert_contains "server ExecStart points at the credential copy (#sec)" "$(cat "$APS/systemd/rigforge-api.service")" '${CREDENTIALS_DIRECTORY}/config'
-assert_eq "credential var survives the envsubst render un-expanded (#sec)" "$(grep -c 'CREDENTIALS_DIRECTORY' "$APS/systemd/rigforge-api.service")" "2"
+assert_eq "credential var survives the envsubst render un-expanded (#sec)" "$(grep -c 'CREDENTIALS_DIRECTORY' "$APS/systemd/rigforge-api.service")" "1"
 assert_contains "server caps request-arrival time (slowloris) (#sec)" "$(cat "$ROOT/util/api-server.py")" "Handler.timeout"
 assert_contains "token compare is constant-time (#sec)" "$(cat "$ROOT/util/api-server.py")" "hmac.compare_digest"
 assert_eq "refresh gets normal CPU scheduling with idle disk I/O (#540)" "$(grep -E '^(Nice|IOSchedulingClass)=' "$APS/systemd/rigforge-api-refresh.service")" $'Nice=0\nIOSchedulingClass=idle'
@@ -7281,10 +7263,10 @@ assert_contains "refresh timer has an independent 15s wall-clock cadence (#454)"
 assert_contains "refresh timer does not replay missed probes after downtime (#454)" "$(cat "$APS/systemd/rigforge-api-refresh.timer")" "Persistent=false"
 assert_absent "refresh cadence is not chained to the service's last activation (#454)" "$(cat "$APS/systemd/rigforge-api-refresh.timer")" "OnUnitActiveSec"
 assert_contains "enable log reports token posture without any token value" "$out" "token: open"
-# Port change re-renders + restarts the server (config re-read on restart).
 APS_CALLS="$APS/calls.log"
 (
     source "$SCRIPT"
+    _wait_sister_api() { :; }
     OS_TYPE=Linux
     SCRIPT_DIR="$APS"
     SYSTEMD_DIR="$APS/systemd"
@@ -7295,9 +7277,8 @@ APS_CALLS="$APS/calls.log"
     set +e
     PATH="$STUBS:$PATH" CALL_LOG="$APS_CALLS" install_api >/dev/null 2>&1
 )
-assert_contains "port change re-renders the server unit (#99)" "$(cat "$APS/systemd/rigforge-api.service")" "api-server.py 0.0.0.0 9000"
+assert_contains "port change re-renders the server unit (#99)" "$(cat "$APS/systemd/rigforge-api.service")" '${CREDENTIALS_DIRECTORY}/server 0.0.0.0 9000'
 assert_contains "port change restarts the timer and server to adopt both units (#99/#454)" "$(cat "$APS_CALLS")" "[systemctl] restart rigforge-api-refresh.timer rigforge-api.service"
-# Legacy v1.2.x socket pair is removed on sight (upgrade convergence).
 printf 'x' >"$APS/systemd/rigforge-api.socket"
 printf 'x' >"$APS/systemd/rigforge-api@.service"
 run_api_install enabled >/dev/null
@@ -7325,7 +7306,7 @@ run_refresh() { # [env pairs...]
     )
 }
 run_refresh # stub curl answers the xmrig probe
-assert_eq "refresh writes all three response files" "$(ls "$APIQ/data" | sort | tr '\n' ' ')" "health.json summary.json tune.json "
+assert_eq "refresh writes all four response files" "$(ls "$APIQ/data" | sort | tr '\n' ' ')" "health.json summary-authed.json summary.json tune.json "
 assert_eq "summary: xmrig fields pass through unchanged (superset rule)" "$(jq -r '.hashrate.total[0]' "$APIQ/data/summary.json")" "1234.5"
 assert_eq "summary: rigforge.version = the VERSION file" "$(jq -r '.rigforge.version' "$APIQ/data/summary.json")" "$(cat "$ROOT/VERSION")"
 assert_eq "summary: provenance carries the full pinned commit" "$(jq -r '.rigforge.xmrig_commit | length' "$APIQ/data/summary.json")" "40"
@@ -7390,7 +7371,8 @@ assert_eq "api-refresh: a broken health block leaves health.json serving the pre
 assert_eq "api-refresh: tune.json still updates despite the health failure (#276)" "$(jq -r '.applied' "$APIQ/data/tune.json")" "true"
 assert_eq "api-refresh: summary.json still updates despite the health failure (#276)" "$(jq -r '.rigforge.xmrig_version' "$APIQ/data/summary.json")" "x"
 source "$ROOT/tests/test-api-refresh-liveness.sh"
-# The dispatch entry is wired (any OS: rc + message prove the verb was reached).
+bash "$ROOT/tests/test-api-refresh-spawns.sh" "$SCRIPT" >/dev/null 2>&1 && ok "api-refresh starts a bounded number of programs and parses config as before (#818)" || bad "api-refresh starts a bounded number of programs and parses config as before (#818)" "regression failed"
+bash "$ROOT/tests/test-tune-files-regular.sh" "$SCRIPT" >/dev/null 2>&1 && ok "tune feed reads only regular files" || bad "tune feed reads only regular files" "regression failed"
 out="$( (RIGFORGE_HOME="$APIQ" bash "$SCRIPT" api-refresh </dev/null) 2>&1 || true)"
 if [ "$(uname -s)" = Linux ]; then
     assert_contains "black-box api-refresh dispatch runs (Linux)" "$out" ""
@@ -7420,7 +7402,7 @@ if [ "$APISRV_SKIP" = 0 ]; then
     BTOK="fedcba9876543210fedcba9876543210"
     BREAD="246dfe871817d9ec44160b9badcc46f898410c95dbe467311a3f94a0897b774a"
     printf '{ "pools": [{"url": "h:3333"}], "ACCESS_TOKEN": "%s", "ACCESS_TOKENS": {"bench": "%s"} }\n' "$STOK" "$BTOK" >"$APISRV/config.json"
-    APIPORT=$((20000 + RANDOM % 20000))
+    APIPORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/api-server.py" 127.0.0.1 "$APIPORT" "$APISRV" "$APISRV/config.json" &
     APISRV_PID=$!
     srv_up=0
@@ -7465,7 +7447,7 @@ if [ "$APISRV_SKIP" = 0 ]; then
     printf '{broken' >"$APISRV/config.json"
     python3 "$ROOT/util/api-server.py" 127.0.0.1 "$APIPORT" "$APISRV" "$APISRV/config.json" 2>/dev/null &
     BROKEN_PID=$!
-    sleep 1
+    for _ in $(seq 1 50); do kill -0 "$BROKEN_PID" 2>/dev/null && sleep 0.2 || break; done
     if kill -0 "$BROKEN_PID" 2>/dev/null; then
         bad "server started despite an unreadable config (token posture unknown)" ""
         kill "$BROKEN_PID" 2>/dev/null || true
@@ -7481,7 +7463,7 @@ if command -v python3 >/dev/null 2>&1 && python3 -c 'import socket; s=socket.soc
     printf '%s' '{}' >"$V6/health.json"
     printf '%s' '{}' >"$V6/tune.json"
     printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"tok-v6" }\n' >"$V6/config.json"
-    V6PORT=$((20000 + RANDOM % 20000))
+    V6PORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/api-server.py" "::" "$V6PORT" "$V6" "$V6/config.json" &
     V6PID=$!
     v6up=0
@@ -7578,7 +7560,7 @@ assert_absent "control_upgrade is a known key (no unknown-key warning) (#308)" "
 echo "== black-box: install_control units enable/disable (#236) =="
 CPS="$(mktemp -d "$SANDBOX/cps.XXXXXX")"
 mkdir -p "$CPS/systemd"
-cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-upgrade.service.template" "$ROOT/systemd/rigforge-control-upgrade.path.template" "$CPS/systemd/"
+cp "$ROOT/systemd/rigforge-control.service.template" "$ROOT/systemd/rigforge-control-apply.service.template" "$ROOT/systemd/rigforge-control-apply.path.template" "$ROOT/systemd/rigforge-control-upgrade.service.template" "$ROOT/systemd/rigforge-control-upgrade.path.template" "$ROOT/systemd/rigforge-control-restart.service.template" "$ROOT/systemd/rigforge-control-restart.path.template" "$ROOT/systemd/rigforge-control-update.service.template" "$ROOT/systemd/rigforge-control-update.path.template" "$CPS/systemd/"
 cp -R "$ROOT/util" "$CPS/" 2>/dev/null || true
 run_control_install() { # <disabled|enabled> [port]
     (
@@ -7603,19 +7585,20 @@ assert_eq "control enable writes the server unit" "$([ -f "$CPS/systemd/rigforge
 assert_eq "control enable writes the applier unit" "$([ -f "$CPS/systemd/rigforge-control-apply.service" ] && echo y || echo n)" "y"
 assert_eq "control enable writes the path watcher" "$([ -f "$CPS/systemd/rigforge-control-apply.path" ] && echo y || echo n)" "y"
 assert_eq "accepted control applies keep foreground scheduling (#472)" "$(grep -Ec '^(Nice=|IOSchedulingClass=)' "$CPS/systemd/rigforge-control-apply.service")" "0"
-assert_contains "server unit runs control-server.py with the configured bind/port" "$(cat "$CPS/systemd/rigforge-control.service")" "control-server.py 0.0.0.0 8082"
+assert_contains "server unit runs control-server.py with the configured bind/port" "$(cat "$CPS/systemd/rigforge-control.service")" '${CREDENTIALS_DIRECTORY}/server 0.0.0.0 8082'
+assert_contains "control entrypoint is loaded as a credential" "$(cat "$CPS/systemd/rigforge-control.service")" "LoadCredential=server:$CPS/util/control-server.py"
 assert_eq "server is unprivileged (DynamicUser)" "$(grep -c '^DynamicUser=yes$' "$CPS/systemd/rigforge-control.service")" "1"
 assert_eq "server has a writable StateDirectory spool" "$(grep -c '^StateDirectory=rigforge-control$' "$CPS/systemd/rigforge-control.service")" "1"
 assert_contains "applier unit baked with the operator (#reown)" "$(cat "$CPS/systemd/rigforge-control-apply.service")" "RIGFORGE_OPERATOR=rfop"
 assert_contains "path watcher globs the pending files" "$(cat "$CPS/systemd/rigforge-control-apply.path")" "PathExistsGlob=/var/lib/rigforge-control/spool/pending-*.json"
 assert_absent "no token baked into any control unit" "$(cat "$CPS/systemd/rigforge-control.service" "$CPS/systemd/rigforge-control-apply.service" "$CPS/systemd/rigforge-control-apply.path")" "tok-secret"
 out="$(run_control_install enabled 9099)"
-assert_contains "control server honours the port override" "$(cat "$CPS/systemd/rigforge-control.service")" "control-server.py 0.0.0.0 9099"
+assert_contains "control server honours the port override" "$(cat "$CPS/systemd/rigforge-control.service")" '${CREDENTIALS_DIRECTORY}/server 0.0.0.0 9099'
+if bash "$ROOT/tests/test-control-firewall.sh" "$SCRIPT" "$CPS" "$BADNFT" "$STUBS" >/dev/null; then ok "control receiver is stopped or blocked when firewall loading fails (#628)"; else bad "control receiver is stopped or blocked when firewall loading fails (#628)" "regression failed"; fi
 out="$(run_control_install disabled)"
 assert_eq "control disable removes the server unit" "$([ -f "$CPS/systemd/rigforge-control.service" ] && echo y || echo n)" "n"
 assert_eq "control disable removes the applier unit" "$([ -f "$CPS/systemd/rigforge-control-apply.service" ] && echo y || echo n)" "n"
 assert_eq "control disable removes the path watcher" "$([ -f "$CPS/systemd/rigforge-control-apply.path" ] && echo y || echo n)" "n"
-
 # #308: the remote-upgrade units ride ON TOP of control — written only when control_upgrade is also on,
 # removed when it's off, and torn down with the control path. The upgrade glob must be DISTINCT from
 # the apply glob so an upgrade intent never wakes the config-applier.
@@ -7624,6 +7607,16 @@ assert_eq "control_upgrade on writes the upgrade oneshot" "$([ -f "$CPS/systemd/
 assert_eq "control_upgrade on writes the upgrade path watcher" "$([ -f "$CPS/systemd/rigforge-control-upgrade.path" ] && echo y || echo n)" "y"
 assert_contains "upgrade path globs upgrade-*.json" "$(cat "$CPS/systemd/rigforge-control-upgrade.path")" "PathExistsGlob=/var/lib/rigforge-control/spool/upgrade-*.json"
 assert_absent "upgrade path does NOT reuse the apply pending-*.json glob (#308)" "$(cat "$CPS/systemd/rigforge-control-upgrade.path")" "pending-*.json"
+assert_eq "control enable writes the restart oneshot and watcher without any opt-in (#874)" "$([ -f "$CPS/systemd/rigforge-control-restart.service" ] && [ -f "$CPS/systemd/rigforge-control-restart.path" ] && echo y || echo n)" "y"
+assert_contains "restart path globs restart-*.json" "$(cat "$CPS/systemd/rigforge-control-restart.path")" "PathExistsGlob=/var/lib/rigforge-control/spool/restart-*.json"
+assert_absent "restart path does NOT reuse the apply or upgrade globs (#874)" "$(cat "$CPS/systemd/rigforge-control-restart.path")" "pending-*.json"
+assert_contains "restart oneshot runs control-restart only from a checkout that ships the restart unit" "$(cat "$CPS/systemd/rigforge-control-restart.service")" '/systemd/rigforge-control-restart.service.template" ]; then exec "$$0/rigforge.sh" control-restart; fi;'
+assert_eq "control enable writes the update oneshot and watcher without any opt-in (#957)" "$([ -f "$CPS/systemd/rigforge-control-update.service" ] && [ -f "$CPS/systemd/rigforge-control-update.path" ] && echo y || echo n)" "y"
+assert_contains "update path globs a sixteen-character change id, so it never fires on an update-check intent (#957)" "$(cat "$CPS/systemd/rigforge-control-update.path")" "PathExistsGlob=/var/lib/rigforge-control/spool/update-????????????????.json"
+assert_contains "update oneshot runs control-update only from a checkout that ships the update unit (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" '/systemd/rigforge-control-update.service.template" ]; then exec "$$0/rigforge.sh" control-update'
+assert_contains "update path also watches the boot marker, so a path unit started at boot settles a pending verdict after the reboot (#957)" "$(cat "$CPS/systemd/rigforge-control-update.path")" "PathExists=/var/lib/rigforge-control/update-settle"
+assert_absent "update oneshot has no [Install] section, because an appliance renders it under /run and a wants link would not survive the reboot (#957)" "$(cat "$CPS/systemd/rigforge-control-update.service")" "[Install]"
+assert_eq "update oneshot runs after the appliance boot unit and is bounded past its own handoff limit (#957)" "$(grep -cxE 'After=pithead-boot.service|TimeoutStartSec=11400' "$CPS/systemd/rigforge-control-update.service")" "2"
 assert_contains "upgrade oneshot runs control-upgrade" "$(cat "$CPS/systemd/rigforge-control-upgrade.service")" "rigforge.sh control-upgrade"
 assert_contains "upgrade oneshot baked with the operator handback" "$(cat "$CPS/systemd/rigforge-control-upgrade.service")" "RIGFORGE_OPERATOR=rfop"
 assert_contains "apply oneshot gets the shared root-only runtime (#479)" "$(cat "$CPS/systemd/rigforge-control-apply.service")" "RuntimeDirectory=rigforge-control"
@@ -7638,12 +7631,14 @@ assert_eq "control_upgrade off removes the upgrade oneshot" "$([ -f "$CPS/system
 assert_eq "control_upgrade off keeps the apply path (control still on)" "$([ -f "$CPS/systemd/rigforge-control-apply.path" ] && echo y || echo n)" "y"
 out="$(CU=enabled run_control_install enabled)"
 out="$(run_control_install disabled)"
+assert_eq "control disable tears down the restart units too (#874)" "$([ -f "$CPS/systemd/rigforge-control-restart.path" ] || [ -f "$CPS/systemd/rigforge-control-restart.service" ] && echo y || echo n)" "n"
+assert_eq "control disable tears down the update units too (#957)" "$([ -f "$CPS/systemd/rigforge-control-update.path" ] || [ -f "$CPS/systemd/rigforge-control-update.service" ] && echo y || echo n)" "n"
 assert_eq "control disable tears down the upgrade path too (#308)" "$([ -f "$CPS/systemd/rigforge-control-upgrade.path" ] && echo y || echo n)" "n"
 run_ctl_fw() { # <api_mode> <control_mode> -> the rendered nft rule
     (
         source "$SCRIPT"
         OS_TYPE=Linux
-        WORKER_ROOT="$CPS/wr"
+        WORKER_ROOT="$CPS/wr" SYSTEMD_DIR="$CPS/wr"
         mkdir -p "$CPS/wr"
         API_ALLOW_FROM=10.0.0.5
         API_MODE="$1"
@@ -7652,7 +7647,7 @@ run_ctl_fw() { # <api_mode> <control_mode> -> the rendered nft rule
         CONTROL_PORT=8082
         set +e
         PATH="$STUBS:$PATH" install_api_firewall >/dev/null 2>&1
-        cat "$CPS/wr/api-firewall.nft" 2>/dev/null
+        cat "$CPS/wr/rigforge-api-firewall.nft" 2>/dev/null
     )
 }
 assert_contains "firewall scopes control_port when control enabled (#236)" "$(run_ctl_fw disabled enabled)" "8082"
@@ -7709,9 +7704,9 @@ assert_eq "commit: watchdog invalid 0 rejected — not a silent disable (#257)" 
 # the SAME safety verdict on every input — the "behavioural drift test" the control-server comment cites.
 if command -v python3 >/dev/null 2>&1; then
     recv_verdict() { # <json> -> reject|allow, from the Python receiver's unsafe_reasons()
-        python3 -c 'import sys,types,json; s=open(sys.argv[2]).read().split("if __name__")[0]; m=types.ModuleType("cs"); exec(s, m.__dict__); print("reject" if m.unsafe_reasons(json.loads(sys.argv[1])) else "allow")' "$1" "$ROOT/util/control-server.py"
+        python3 -c 'import sys,types,json; s=open(sys.argv[2]).read().split("if __name__")[0]; m=types.ModuleType("cs"); m.__file__=sys.argv[2]; exec(s, m.__dict__); print("reject" if m.unsafe_reasons(json.loads(sys.argv[1])) else "allow")' "$1" "$ROOT/util/control-server.py"
     }
-    for scase in '{"watchdog":"disabled"}' '{"watchdog":false}' '{"watchdog":"off"}' '{"max_temp_c":999}' '{"max_temp_c":null}' '{"max_temp_c":39}' '{"max_temp_c":40.5}' '{"max_temp_c":99999999999999999999}' '{"watchdog":"enabled"}' '{"max_temp_c":80}' '{"DONATION":2}'; do
+    for scase in '{"watchdog":"disabled"}' '{"watchdog":false}' '{"watchdog":"off"}' '{"max_temp_c":999}' '{"max_temp_c":null}' '{"max_temp_c":39}' '{"max_temp_c":40.5}' '{"max_temp_c":99999999999999999999}' '{"watchdog":"enabled"}' '{"max_temp_c":80}' '{"DONATION":2}' '{"max_temp_c":"80"}' '{"max_temp_c":" 80 "}' '{"max_temp_c":"٨٠"}' '{"max_temp_c":"²"}' '{"max_temp_c":"040"}' '{"max_temp_c":"+80"}' '{"max_temp_c":"39"}' '{"max_temp_c":"0080"}'; do
         rv="$(recv_verdict "$scase")"
         av="$(commit_case "$CFG_236" "$scase")"
         av="${av%%|*}"
@@ -7740,7 +7735,7 @@ assert_eq "status: warnings[] flags a max_temp_c change (#257)" "$(jq -r '.warni
     _control_status "$wst/s3.json" applied cidP "pools,DONATION" "" ""
 ) 2>/dev/null
 assert_eq "status: no warnings for a non-thermal change (#257)" "$(jq -c '.warnings' "$wst/s3.json")" "[]"
-# #255: _control_status also indexes each outcome under changes/<cid>.json so a caller can query it.
+bash "$ROOT/tests/test-control-status-write.sh" "$SCRIPT" >/dev/null 2>&1 && ok "control status records are written through a private temporary folder and replace links at their names" || bad "control status records are written through a private temporary folder and replace links at their names" "regression failed"
 csidx="$(mktemp -d "$SANDBOX/csidx.XXXXXX")"
 (
     source "$SCRIPT"
@@ -7824,12 +7819,11 @@ assert_eq "config: DONATION + interval carried (#253)" "$(printf '%s' "$blk" | j
 blk2="$(cfgblk '{ "pools":[{"url":"h:3333"}] }')"
 assert_eq "config: max_temp_c null when unset (#253)" "$(printf '%s' "$blk2" | jq -r '.max_temp_c')" "null"
 assert_eq "config: autotune/watchdog default to disabled (#253)" "$(printf '%s' "$blk2" | jq -r '"\(.autotune) \(.watchdog)"')" "disabled disabled"
-# round-trip contract: the config block's keys are EXACTLY the control writable allowlist.
+bash "$ROOT/tests/test-jq-config-input.sh" "$SCRIPT" >/dev/null 2>&1 && ok "config: pool settings and the API token reach jq on a descriptor or the environment" || bad "config: pool settings and the API token reach jq on a descriptor or the environment" "regression failed"
 assert_eq "config: keys == the control writable allowlist, round-trippable (#253)" "$(printf '%s' "$blk2" | jq -r 'keys_unsorted | sort | join(",")')" "DONATION,autotune,max_temp_c,pools,watchdog,watchdog_interval_min"
 
-# #254: config revision + last-change provenance in the feed (rigforge.config_meta).
 echo "== unit: config_meta — revision + last-change provenance (#254) =="
-whash() { # <config-json> -> _writable_config_hash
+whash() {
     local d
     d=$(mktemp -d "$SANDBOX/whash.XXXXXX")
     printf '%s\n' "$1" >"$d/config.json"
@@ -7896,7 +7890,7 @@ rfblk="$(
     printf '%s\n' '{ "pools":[{"url":"h:3333","pass":"PWNEEDLE415"}] }' >"$rfd/config.json"
     (
         source "$SCRIPT"
-        CONFIG_JSON="$rfd/config.json"
+        CONFIG_JSON="$rfd/config.json" RIGFORGE_APPLIANCE=0
         SCRIPT_DIR="$rfd"
         CONFIG_META_FILE="$rfd/meta.json"
         set +e
@@ -7912,6 +7906,8 @@ assert_eq "feed: served config still masks pass + config_meta has a revision (co
 # emits is `__secret__`, so a needle of "secret" would match the MASK and report a leak that is not
 # one — the assertion has to be able to tell the two apart to mean anything.
 assert_absent "feed: no pool password anywhere in the served block (contract)" "$rfblk" "PWNEEDLE415"
+assert_eq "feed: DIY appliance is a boolean false (#452)" "$(printf '%s' "$rfblk" | jq -c '.appliance')" "false"
+assert_eq "feed: missing stamp is null (#452)" "$(printf '%s' "$rfblk" | jq -r 'has("stamp") and .stamp == null')" "true"
 # missing staged file -> unreadable branch; broken config -> merge-fail branch
 missing_d=$(mktemp -d "$SANDBOX/cm.XXXXXX")
 printf '%s\n' "$CFG_236" >"$missing_d/config.json"
@@ -8030,20 +8026,18 @@ assert_eq "commit: sentinel rejected when the user changed (#415)" "$(secret_cas
 assert_eq "commit: fingerprint sentinel on a pool with no stored pin rejected (#415)" "$(secret_case "$CFG_415" '{"pools":[{"url":"h2:3333","tls":true,"tls-fingerprint":{"__secret__":true}}]}')" "rejected|pass=STOREDPW|fp=kept|marker=0"
 sc_unres="$(secret_out "$CFG_415" '{"pools":[{"url":"other:4444","pass":{"__secret__":true}}]}')"
 assert_contains "commit: the rejection names the unresolvable key (#415)" "$sc_unres" "unresolvable-secret-marker:pass"
-# The check is a post-condition on the merged pools, not a scan of the two keys the resolver knows,
-# so a marker in ANY pool key is refused rather than written into config.json under a confusing
-# error from some later validator that never heard of markers.
 assert_eq "commit: a marker in a pool key the resolver does not handle is refused too (#415)" "$(secret_case "$CFG_415" '{"pools":[{"url":"h:3333","user":{"__secret__":true}}]}')" "rejected|pass=STOREDPW|fp=kept|marker=0"
-# A pool that never had a secret keeps working: omitting `pass` on a brand-new pool is not an error,
-# it just means there is nothing to carry over.
 assert_eq "commit: a brand-new pool with no pass still commits (#415)" "$(secret_case "$CFG_415" '{"pools":[{"url":"other:4444"}]}')" "committed|pass=ABSENT|fp=ABSENT|marker=0"
-# #408 is untouched: an EXPLICIT empty string is still not "leave it alone".
 assert_eq "commit: an explicit empty pass is still rejected, not treated as keep (#415/#408)" "$(secret_case "$CFG_415" '{"pools":[{"url":"h:3333","user":"w.rig","tls":true,"pass":""}]}')" "rejected|pass=STOREDPW|fp=kept|marker=0"
-
-# The end-to-end shape the issue reports: take the masked block the feed actually serves, send its
-# `pools` straight back as a control change (the only thing a consumer of that feed CAN send), and
-# require the stored password to come out byte-identical. This is the round-trip that used to leave
-# the rig mining as "x" while reporting success.
+CFG_S4='{ "pools": [{"url":"h:3333","user":"w.rig","pass":"STOREDPW","socks5":"tor-a:9050"}], "DONATION": 1 }'
+assert_eq "commit: an unchanged socks5 keeps the stored password" "$(secret_case "$CFG_S4" '{"pools":[{"url":"h:3333","user":"w.rig","socks5":"tor-a:9050"}]}')" "committed|pass=STOREDPW|fp=ABSENT|marker=0"
+assert_eq "round-trip: replaying a proxied pool's own feed keeps the password" "$(secret_case "$CFG_S4" "$(cfgblk "$CFG_S4" | jq -c '{pools: .pools}')")" "committed|pass=STOREDPW|fp=ABSENT|marker=0"
+assert_eq "commit: a changed socks5 with the pass SENTINEL is rejected" "$(secret_case "$CFG_S4" '{"pools":[{"url":"h:3333","user":"w.rig","socks5":"proxy-b:1080","pass":{"__secret__":true}}]}')" "rejected|pass=STOREDPW|fp=ABSENT|marker=0"
+assert_eq "commit: a changed socks5 with pass OMITTED is rejected" "$(secret_case "$CFG_S4" '{"pools":[{"url":"h:3333","user":"w.rig","socks5":"proxy-b:1080"}]}')" "rejected|pass=STOREDPW|fp=ABSENT|marker=0"
+assert_eq "commit: a removed socks5 with pass OMITTED is rejected" "$(secret_case "$CFG_S4" '{"pools":[{"url":"h:3333","user":"w.rig"}]}')" "rejected|pass=STOREDPW|fp=ABSENT|marker=0"
+assert_eq "commit: an added socks5 with the pass SENTINEL is rejected" "$(secret_case "$CFG_415" '{"pools":[{"url":"h:3333","user":"w.rig","tls":true,"socks5":"proxy-b:1080","pass":{"__secret__":true}}]}')" "rejected|pass=STOREDPW|fp=kept|marker=0"
+assert_contains "commit: a socks5 change without the password names pass" "$(secret_out "$CFG_S4" '{"pools":[{"url":"h:3333","user":"w.rig","socks5":"proxy-b:1080"}]}')" "unresolvable-secret-marker:pass"
+assert_eq "commit: a socks5 change carrying the password commits and keeps the pin" "$(secret_case "$CFG_415" '{"pools":[{"url":"h:3333","user":"w.rig","tls":true,"socks5":"proxy-b:1080","pass":"RESENTPW"}]}')" "committed|pass=RESENTPW|fp=kept|marker=0"
 rt_pools="$(cfgblk "$CFG_415" | jq -c '{pools: .pools}')"
 assert_contains "round-trip: the feed's pools carry the sentinel, not the value (#415)" "$rt_pools" '"__secret__":true'
 assert_absent "round-trip: the feed's pools carry no password (#415)" "$rt_pools" "STOREDPW"
@@ -8708,6 +8702,20 @@ printf '%s' '{"DONATION":8}' >"$CA/state/spool/pending-new.json"
 CA_APPLY_OK=1 ca_exec
 assert_eq "apply: newest staged change wins (donation 8)" "$(jq -r .DONATION "$CA/config.json")" "8"
 assert_eq "apply: superseded staged changes all drained" "$(ls "$CA"/state/spool/pending-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
+rm -rf "$CA"
+mkdir -p "$CA/state/spool" "$CA/state/pending"
+printf '%s\n' "$CFG_236" >"$CA/config.json"
+printf '%s' '{"max_temp_c":80}' >"$CA/state/spool/pending-1111111111111111.json"
+printf '%s' '{"status":"pending","change_id":"1111111111111111","accepted_at":"2020-01-01T00:00:00Z"}' >"$CA/state/pending/1111111111111111.json"
+sleep 1
+printf '%s' '{"DONATION":8}' >"$CA/state/spool/pending-2222222222222222.json"
+CA_APPLY_OK=1 ca_exec
+assert_eq "superseded change gets a terminal changes/<id>.json" "$(jq -r .status "$CA/state/changes/1111111111111111.json" 2>/dev/null)" "superseded"
+assert_contains "superseded record names the change that replaced it" "$(jq -r .reason "$CA/state/changes/1111111111111111.json" 2>/dev/null)" "superseded by 2222222222222222"
+assert_eq "superseded record does not read the dropped spool file" "$(jq -r '.changed_keys | join(",")' "$CA/state/changes/1111111111111111.json" 2>/dev/null)" "?"
+assert_eq "superseded change's pending marker is cleared" "$([ -f "$CA/state/pending/1111111111111111.json" ] && echo y || echo n)" "n"
+assert_eq "superseded change's spool entry is drained" "$(ls "$CA"/state/spool/pending-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
+assert_eq "newest change still lands as the final status after a supersession" "$(cst status)" "applied"
 # #344: a terminal write clears the receiver's own pending/<cid>.json (stage_pending() in
 # control-server.py) now that the real outcome has landed. Needs a genuine 16-hex cid — every ca_run
 # case above uses "abc123", too short to ever hit the change_id index's hex-16 guard at all.
@@ -8852,40 +8860,38 @@ assert_eq "the sidecar records the change_id that caused it (#435, #254)" "$(J "
 # The backup the rollback branch would need: a `null` here fails this as surely as a wrong path does.
 assert_eq "the recorded rollback backup really exists on disk (#435)" "$([ -f "$(caast backup)" ] && echo y || echo n)" "y"
 
-source "$ROOT/tests/test-control-upgrade.sh"
-
-# Same failure, a second invocation shape, found on the v1.16.0 gate (#401). git exempts a repo from
-# its dubious-ownership check when the repo is owned by $SUDO_UID, so a plain
-# `sudo bash tests/e2e-real.sh upgrade` works. Nest that inside another sudo — a `nohup setsid`
-# repo owned by the operator, and every bare `git -C "$HERE"` in the upgrade phase fatals with
-# "detected dubious ownership". The releaser then reads a RED on a gate that is fine.
+PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-upgrade.sh"
+PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-restart.sh"
+PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-update.sh"
+PATH="$STUBS:$PATH" source "$ROOT/tests/test-fetch-proxy.sh"
+PATH="$STUBS:$PATH" source "$ROOT/tests/test-package-mode.sh"
+source "$ROOT/tests/test-log-redact.sh"
 echo "== unit: e2e-real git calls survive a nested sudo (#401) =="
 assert_eq "e2e-real callers snapshot four service states and hide bearer argv" "$(printf '%s|%s|%s|%s' "$(grep -c '^    _snapshot_control_state$' "$ROOT/tests/e2e-real.sh")" "$(grep -Ec 'systemctl is-(active|enabled).*&& CTL_.*=1' "$ROOT/tests/e2e-real.sh")" "$(grep -Ec 'curl .*Authorization: Bearer' "$ROOT/tests/e2e-real.sh")" "$(grep -Ec '(auth|_auth)=\(' "$ROOT/tests/e2e-real.sh")")" "2|4|0|0"
 bare_e2e_git=$(grep -nE 'git -C "\$HERE"' "$ROOT/tests/e2e-real.sh" | grep -v 'safe\.directory' || true)
 assert_eq "no e2e-real git call omits -c safe.directory (nested sudo breaks git's SUDO_UID exemption)" "$bare_e2e_git" ""
 # ...and the row above is not vacuous: it would also pass on a file with no git calls left in it.
 hgit_calls=$(grep -cE '(^|[^A-Za-z_])_hgit ' "$ROOT/tests/e2e-real.sh")
-if [ "$hgit_calls" -ge 10 ]; then
-    ok "e2e-real still routes its git through the helper ($hgit_calls call sites)"
-else
-    bad "e2e-real routes too few git calls through _hgit" "expected >= 10, got $hgit_calls"
-fi
+if [ "$hgit_calls" -ge 10 ]; then ok "e2e-real still routes its git through the helper ($hgit_calls call sites)"; else bad "e2e-real routes too few git calls through _hgit" "expected >= 10, got $hgit_calls"; fi
 echo "== unit: control writable-keys drift guard — bash vs python (#236) =="
 bash_ckeys="$(grep -oE 'CONTROL_WRITABLE_KEYS="[^"]*"' "$SCRIPT" | head -1 | sed 's/.*="//; s/"//' | tr ' ' '\n' | sort | tr '\n' ' ')"
 py_ckeys="$(grep -oE 'WRITABLE = \{[^}]*\}' "$ROOT/util/control-server.py" | grep -oE '"[a-zA-Z_]+"' | tr -d '"' | sort | tr '\n' ' ')"
 assert_eq "control writable-keys match across rigforge.sh + control-server.py (#236)" "$bash_ckeys" "$py_ckeys"
 echo "== black-box: the control server (#236) =="
+bash "$ROOT/tests/test-control-revocation.sh" && bash "$ROOT/tests/test-control-release.sh" && ok "receiver revocation fails closed (#626) and a release re-keys the rig (#681)" || bad "receiver revocation (#626) or release (#681) regression failed" "regression failed"
 if ! command -v python3 >/dev/null 2>&1; then
     echo "  SKIP: python3 not present (kcov container) — the control-server wire suite runs in the other CI jobs"
 else
     python3 -m py_compile "$ROOT/util/control-server.py" && ok "control-server.py compiles" || bad "control-server.py does not compile" ""
-    python3 "$ROOT/tests/test-control-spool-cap.py" "$ROOT/util/control-server.py" && ok "control spool stays capped under concurrent apply+upgrade staging (#478)" || bad "control spool cap failed under concurrent staging (#478)" ""
+    python3 "$ROOT/tests/test-control-spool-cap.py" "$ROOT/util/control-server.py" && python3 -I "$ROOT/tests/test-control-input.py" "$ROOT/util/control-server.py" && ok "control spool stays capped under concurrent staging (#478) and the receiver refuses non-ASCII digits, NaN, Infinity and deep nesting (#821)" || bad "control spool cap (#478) or receiver input validation (#821) failed" ""
+    python3 "$ROOT/tests/test-control-restart.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-release.py" "$ROOT/util/control-server.py" && ok "control restart verb: scope, single-flight, rate limit and unchanged apply (#874); control release verb: control-token-only scope, old and derived tokens refused after the re-key (#681)" || bad "control restart (#874) or release (#681) verb failed" ""
+    python3 "$ROOT/tests/test-control-update-scope.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update-status.py" "$ROOT/util/control-server.py" && python3 "$ROOT/tests/test-control-update.py" "$ROOT/util/control-server.py" && bash "$ROOT/tests/test-control-scope-config.sh" "$SCRIPT" "$ROOT" "$(mktemp -d "$SANDBOX/scc.XXXXXX")" >/dev/null && ok "control update scope, failed-auth and request rate limits, single-flight guard, GET /update/status, POST /update staging and scope-list validation (#699, #955, #956)" || bad "control update scope, limits, status or POST /update failed (#699, #955, #956)" ""
     CSRV="$(mktemp -d "$SANDBOX/csrv.XXXXXX")"
     mkdir -p "$CSRV/state"
     CTOK="tok-ctl1"
     CBTOK="tok-bench1" # #516: a named ACCESS_TOKENS entry (its own stack's control credential)
     printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s", "ACCESS_TOKENS":{"bench":"%s"} }\n' "$CTOK" "$CBTOK" >"$CSRV/config.json"
-    CPORT=$((20000 + RANDOM % 20000))
+    CPORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT" "$CSRV/state" "$CSRV/config.json" &
     CSRV_PID=$!
     U="http://127.0.0.1:$CPORT"
@@ -8975,7 +8981,7 @@ else
     CSRV2="$(mktemp -d "$SANDBOX/csrv2.XXXXXX")"
     mkdir -p "$CSRV2/state"
     printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s", "control_upgrade":"enabled" }\n' "$CTOK" >"$CSRV2/config.json"
-    CPORT2=$((20000 + RANDOM % 20000))
+    CPORT2=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT2" "$CSRV2/state" "$CSRV2/config.json" &
     CSRV2_PID=$!
     U2="http://127.0.0.1:$CPORT2"
@@ -9016,6 +9022,29 @@ else
     assert_eq "POST /upgrade missing version -> 400 (#308)" "$(hc -X POST "$U2/upgrade" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"DONATION":2}')" "400"
     kill "$CSRV2_PID" 2>/dev/null || true
     wait "$CSRV2_PID" 2>/dev/null || true
+    CSRV3="$(mktemp -d "$SANDBOX/csrv3.XXXXXX")"
+    mkdir -p "$CSRV3/state"
+    printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s", "ACCESS_TOKENS":{"bench":"%s"}, "ACCESS_TOKENS_UPDATE":["bench"], "tor_socks5":"127.0.0.1:9050" }\n' "$CTOK" "$CBTOK" >"$CSRV3/config.json"
+    CPORT3=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
+    RIGFORGE_VERSION=1.19.0 python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT3" "$CSRV3/state" "$CSRV3/config.json" &
+    CSRV3_PID=$!
+    U3="http://127.0.0.1:$CPORT3"
+    cup3=0
+    _poll_up -H "Authorization: Bearer $CTOK" "$U3/status" && cup3=1
+    assert_eq "update control server comes up" "$cup3" "1"
+    assert_eq "POST /update unauthed -> 401 (#956)" "$(hc -X POST "$U3/update" -H 'Content-Type: application/json' -d '{}')" "401"
+    assert_eq "POST /update extra field -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.20.0","url":"https://example.invalid/x"}')" "400"
+    assert_eq "POST /update URL tag -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"https://example.invalid/v1.20.0"}')" "400"
+    assert_eq "POST /update equal to running -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.19.0"}')" "400"
+    assert_eq "POST /update below running -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.9.0"}')" "400"
+    assert_eq "POST /update above coordinator -> 400 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v2.0.0","coordinator_version":"1.20.0"}')" "400"
+    assert_eq "POST /update nothing staged by refusals (#956)" "$(ls "$CSRV3/state/spool"/*-*.json 2>/dev/null | wc -l | tr -d ' ')" "0"
+    ubody3="$(curl -sS --max-time 5 -X POST "$U3/update" -H "Authorization: Bearer $CBTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.20.0","coordinator_version":"v1.20.0"}' 2>/dev/null)"
+    assert_contains "POST /update well-formed -> accepted (#956)" "$ubody3" '"status": "accepted"'
+    assert_eq "update staged as update-*.json (#956)" "$(ls "$CSRV3/state/spool"/update-*.json 2>/dev/null | wc -l | tr -d ' ')" "1"
+    assert_eq "POST /update while staged -> 409 (#956)" "$(hc -X POST "$U3/update" -H "Authorization: Bearer $CTOK" -H 'Content-Type: application/json' -d '{"tag":"v1.21.0"}')" "409"
+    kill "$CSRV3_PID" 2>/dev/null || true
+    wait "$CSRV3_PID" 2>/dev/null || true
     # Fail closed: a config with no ACCESS_TOKEN must make the WRITABLE path refuse everyone.
     printf '{ "pools":[{"url":"h:3333"}] }\n' >"$CSRV/config.json"
     python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CPORT" "$CSRV/state" "$CSRV/config.json" &
@@ -9033,7 +9062,7 @@ else
     if python3 -c 'import socket; s=socket.socket(socket.AF_INET6); s.bind(("::1",0)); s.close()' 2>/dev/null; then
         printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s" }\n' "$CTOK" >"$CSRV/config.json"
         printf '{"status":"applied","change_id":"z6"}' >"$CSRV/state/status.json"
-        C6PORT=$((20000 + RANDOM % 20000))
+        C6PORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
         python3 "$ROOT/util/control-server.py" "::" "$C6PORT" "$CSRV/state" "$CSRV/config.json" &
         C6_PID=$!
         c6up=0
@@ -9050,19 +9079,10 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# #183: rig_lock — the flock both release gates take before touching the shared rig (miner-0).
-# The function under test is extracted from the suites themselves (duplicated there on purpose —
-# no shared lib), so first pin that contract: the two copies must be identical, verbatim. The
-# behaviour tests then drive the real function against sandboxed RIG_LOCK_FILE/RIG_LOCK_HOLDER
-# paths — no root, no /var/lock — with background subshells as the competing "suites".
-# #214: perf recording judges BEFORE it writes — the recording run is the only perf gate most
-# rigs ever get, so a regressed measurement must fail the phase and leave the baseline untouched
-# (E2E_PERF_FORCE=1 is the conscious override). #267: the harness must exercise the REAL
-# summary/exit plumbing (ok/bad/summary extracted verbatim from e2e-real.sh, same as the rig_lock
-# tests do it below) rather than reimplement it — only phase and the bench are stubbed.
 echo "== unit: e2e-real perf record gate (#214/#267) =="
 PJ="$(mktemp -d "$SANDBOX/pj.XXXXXX")"
-sed -n '/^ok() {$/,/^}/p; /^bad() {$/,/^}/p; /^summary() {$/,/^}/p; /^_perf_judge()/,/^}/p; /^perf()/,/^}/p' "$ROOT/tests/e2e-real.sh" >"$PJ/fns.sh"
+export E2E_PERF_BASELINE_DIR="$PJ/tests/perf-baselines"
+sed -n '/^ok() {$/,/^}/p; /^bad() {$/,/^}/p; /^summary() {$/,/^}/p; /^_perf_[a-z_]*()/,/^}/p; /^perf()/,/^}/p' "$ROOT/tests/e2e-real.sh" "$ROOT/tests/e2e-perf-baselines.sh" >"$PJ/fns.sh"
 cat >"$PJ/rigforge-stub" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = bench ] && echo "${STUB_BENCH_HS:-10000.0} H/s"
@@ -9100,15 +9120,27 @@ assert_eq "record: regressed history untouched (#214)" "$(grep -c . "$PJ/tests/p
 out="$(STUB_BENCH_HS=9000.0 E2E_PERF_RECORD=1 E2E_PERF_FORCE=1 run_perf)"
 assert_contains "record: FORCE records a regression loudly (#214)" "$out" "REGRESSED measurement"
 assert_eq "record: FORCE actually wrote (#214)" "$(jq -r .bench_1m_hs "$PJ/tests/perf-baselines/$host.json")" "9000.0"
-out="$(STUB_BENCH_HS=9000.0 run_perf)"
+out="$(STUB_BENCH_HS=9000.0 E2E_PERF_GATE=1 run_perf)"
 rc=$?
-[ "$rc" -ge 1 ] && ok "judge: regression vs best-ever still fails (#214)" || bad "judge: regression vs best-ever still fails (#214)" "rc=$rc"
-assert_contains "judge: ratchet names best-ever (#214)" "$out" "RATCHET"
+[ "$rc" -ge 1 ] && ok "judge: gate with no history input fails loudly (#214/#793)" || bad "judge: gate with no history input fails loudly (#214/#793)" "rc=$rc"
+assert_contains "judge: the gate names the missing history (#793)" "$out" "no history input"
 rm "$PJ/tests/perf-baselines/$host.json" "$PJ/tests/perf-baselines/$host.history.jsonl"
 out="$(STUB_BENCH_HS=9000.0 E2E_PERF_RECORD=1 run_perf)"
 rc=$?
 assert_rc "record: first-ever recording needs no judge (#214)" "$rc" "0"
 assert_eq "record: first-ever wrote the baseline (#214)" "$(jq -r .bench_1m_hs "$PJ/tests/perf-baselines/$host.json")" "9000.0"
+rm "$PJ/tests/perf-baselines/$host.json" "$PJ/tests/perf-baselines/$host.history.jsonl"
+mkdir -p "$PJ/baseline-store"
+out="$(STUB_BENCH_HS=9000.0 E2E_PERF_RECORD=1 E2E_PERF_BASELINE_DIR="$PJ/baseline-store" run_perf)"
+rc=$?
+assert_rc "record: a configured baseline dir records (#739)" "$rc" "0"
+assert_eq "record: baseline lands in the configured dir (#739)" "$(jq -r .bench_1m_hs "$PJ/baseline-store/$host.json")" "9000.0"
+assert_eq "record: history lands in the configured dir (#739)" "$(grep -c . "$PJ/baseline-store/$host.history.jsonl")" "1"
+assert_eq "record: nothing written into the checkout (#739)" "$(ls "$PJ/tests/perf-baselines")" ""
+printf '{"bench_1m_hs": 1.0, "cpu": "x", "recorded": "2026-07-10"}\n' >"$PJ/tests/perf-baselines/$host.json"
+out="$(STUB_BENCH_HS=9000.0 E2E_PERF_BASELINE_DIR="$PJ/baseline-store" run_perf)"
+assert_contains "report: the configured baseline dir is read, not the checkout's (#739)" "$out" "of baseline 9000"
+rm "$PJ/tests/perf-baselines/$host.json"
 
 # #362: the DynamicUser services (control/api) can't traverse a checkout under a mode-750 $HOME —
 # require_traversable_checkout catches it before any phase runs. Same extraction+eval technique as
@@ -9159,54 +9191,9 @@ EOF
     assert_contains "a fully-traversable path returns cleanly (#362)" "$out2" "rc=0"
 fi
 source "$ROOT/tests/test-e2e-apt-prereqs.sh"
-echo "== unit: e2e-pithead dashboard leg — hardened curl + no vacuous offline pass (#390/#466) =="
-DC_SRC="$(sed -n '/^dash_curl()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
-PD_SRC="$(sed -n '/^phase_dashboard()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
-DDIR="$(mktemp -d "$SANDBOX/dash390.XXXXXX")"
-mkdir -p "$DDIR/bin"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$DC_ARGS"\n' >"$DDIR/bin/curl"
-chmod +x "$DDIR/bin/curl"
-out="$( (
-    eval "$DC_SRC"
-    export DC_ARGS="$DDIR/args.with"
-    E2E_DASH_URL="http://stack-host/api/state" E2E_DASH_AUTH="probe:pw" PATH="$DDIR/bin:$PATH" dash_curl >/dev/null
-    export DC_ARGS="$DDIR/args.without"
-    E2E_DASH_URL="http://stack-host/api/state" E2E_DASH_AUTH="" PATH="$DDIR/bin:$PATH" dash_curl >/dev/null
-) 2>&1)"
-assert_contains "dash_curl follows redirects + accepts the stack cert (#390)" "$(cat "$DDIR/args.with")" "-kLfsS"
-assert_contains "dash_curl presents basic-auth creds when E2E_DASH_AUTH is set (#390)" "$(cat "$DDIR/args.with")" "probe:pw"
-assert_absent "dash_curl sends no -u when E2E_DASH_AUTH is empty (#390)" "$(cat "$DDIR/args.without")" "probe:pw"
-pd_run() { # <dash_curl-body> -> phase_dashboard transcript with stubbed collaborators
-    (
-        eval "$PD_SRC"
-        eval "dash_curl() { $1; }"
-        phase() { :; }
-        skip() { printf 'SKIP %s\n' "$1"; }
-        ok() { printf 'OK %s\n' "$1"; }
-        bad() { printf 'BAD %s\n' "$1"; }
-        sleep() { :; }
-        RIGFORGE=true E2E_DASH_URL="http://stack-host/api/state" E2E_DROPOFF_TIMEOUT=1 phase_dashboard
-    ) 2>&1
-}
-out="$(pd_run 'printf '\''{"workers":[],"energy":{"per_worker":[{"name":"%s"}]}}'\'' "$(hostname)"')"
-assert_contains "never-visible worker reads as a failure (#390)" "$out" "BAD worker"
-assert_contains "offline check is skipped when visibility never held (#390)" "$out" "SKIP offline check skipped"
-assert_absent "no vacuous offline pass on a never-visible worker (#390)" "$out" "became offline within"
-out="$(pd_run 'if [ ! -f "'"$DDIR"'/seen" ]; then touch "'"$DDIR"'/seen"; printf '\''{"workers":[{"name":"%s","status":"online"}]}'\'' "$(hostname)"; else printf '\''{"workers":[{"name":"%s","status":"offline"}],"energy":{"per_worker":[{"name":"%s"}]}}'\'' "$(hostname)" "$(hostname)"; fi')"
-assert_contains "visible worker passes the visibility check (#390)" "$out" "OK worker"
-assert_contains "stopped worker measured offline before expiry (#466)" "$out" "OK stopped worker became offline"
-for invalid in '' '{' '{}' '{"workers":"bad"}' '{"workers":[null]}' '{"workers":[42]}' '{"workers":[{}]}' '{"workers":[{"name":"x"}]}' '{"workers":[{"name":42,"status":"online"}]}' '{"workers":[{"name":"x","status":42}]}' '{"workers":[{"name":"x","status":"paused"}]}'; do
-    out="$(pd_run "printf '%s' '$invalid'")"
-    assert_contains "invalid dashboard payload fails closed (#464)" "$out" "BAD dashboard returned no valid workers array"
-    assert_absent "invalid dashboard payload never proves offline (#466)" "$out" "OK stopped worker became offline"
-done
-out="$(pd_run 'if [ ! -f "'"$DDIR"'/valid-then-absent" ]; then touch "'"$DDIR"'/valid-then-absent"; printf '\''{"workers":[{"name":"%s","status":"online"}]}'\'' "$(hostname)"; else printf '\''{"workers":[],"energy":{"per_worker":[{"name":"%s"}]}}'\'' "$(hostname)"; fi')"
-assert_contains "historical-only worker cannot impersonate offline (#466)" "$out" "BAD worker did not become offline"
-assert_absent "historical-only worker never proves offline (#466)" "$out" "OK stopped worker became offline"
-out="$(pd_run 'if [ ! -f "'"$DDIR"'/valid-then-malformed" ]; then touch "'"$DDIR"'/valid-then-malformed"; printf '\''{"workers":[{"name":"%s","status":"online"}]}'\'' "$(hostname)"; else printf '\''{"workers":[null,{"name":"%s","status":"offline"}]}'\'' "$(hostname)"; fi')"
-assert_contains "malformed member blocks exact-target offline (#466)" "$out" "BAD worker did not become offline"
-assert_absent "malformed transition never proves offline (#466)" "$out" "OK stopped worker became offline"
+source "$ROOT/tests/test-e2e-dashboard.sh"
 source "$ROOT/tests/test-e2e-gate-fail-closed.sh"
+source "$ROOT/tests/test-e2e-hammer.sh"
 echo "== unit: rig_lock — the shared-rig flock (#183) =="
 RL_SRC="$(sed -n '/^rig_lock()/,/^}/p' "$ROOT/tests/e2e-real.sh")"
 assert_eq "e2e-real.sh and e2e-pithead.sh carry the identical helper (#183)" \
@@ -9411,7 +9398,7 @@ CONTRACT_DIR="$ROOT/tests/contract/v1"
 # excluded — that's the synchronous POST /apply|/upgrade accept ack, a different value than anything
 # a later GET /status call returns, so it does not belong in this vocabulary). A new status word from
 # EITHER side can't land without this noticing, fixture update or not.
-live_statuses_bash="$(grep -oE '_control_status "\$status" [a-z_]+' "$SCRIPT" | awk '{print $3}')"
+live_statuses_bash="$(grep -ohE '_control_status "\$(status|3)" [a-z_]+' "$SCRIPT" "$ROOT/util/control-guards.sh" | awk '{print $3}')"
 live_statuses_py="$(grep -v '_send(202' "$ROOT/util/control-server.py" | grep -oE '"status": "[a-z_]+"' | sed -E 's/.*"([a-z_]+)"$/\1/')"
 live_statuses="$(printf '%s\n%s\n' "$live_statuses_bash" "$live_statuses_py" | sort -u | jq -R . | jq -cs .)"
 fixture_statuses="$(jq -c '.statuses' "$CONTRACT_DIR/control-status.json")"
@@ -9451,7 +9438,7 @@ else
     mkdir -p "$CGSRV/state"
     CGTOK="tok-cg1"
     printf '{ "pools":[{"url":"h:3333"}], "ACCESS_TOKEN":"%s" }\n' "$CGTOK" >"$CGSRV/config.json"
-    CGPORT=$((20000 + RANDOM % 20000))
+    CGPORT=$((${RIGFORGE_SUITE_PORT_BASE:-20000} + RANDOM % ${RIGFORGE_SUITE_PORT_SPAN:-20000}))
     python3 "$ROOT/util/control-server.py" 127.0.0.1 "$CGPORT" "$CGSRV/state" "$CGSRV/config.json" &
     CGSRV_PID=$!
     CGU="http://127.0.0.1:$CGPORT"
@@ -9494,43 +9481,31 @@ else
         --argjson failed "$(mk_status_record failed 5555555555555555 version 'staged upgrade target malformed (want vX.Y.Z)' '')" \
         --argjson rejected "$(mk_status_record rejected 6666666666666666 DONATION 'rejected merge-failed' '')" \
         --argjson rolled_back "$(mk_status_record rolled_back 7777777777777777 watchdog,DONATION 'miner did not return to a live hashrate; rolled back and live' /b)" \
+        --argjson superseded "$(mk_status_record superseded 8888888888888888 version 'superseded by 9999999999999999' '')" \
         --argjson pending "$live_pending" \
-        '{applied: $applied, failed: $failed, noop: $noop, pending: $pending, rejected: $rejected, rolled_back: $rolled_back, started: $started, throttled: $throttled}')"
+        '{applied: $applied, failed: $failed, noop: $noop, pending: $pending, rejected: $rejected, rolled_back: $rolled_back, started: $started, superseded: $superseded, throttled: $throttled}')"
     fixture_examples="$(jq -S '.examples' "$CONTRACT_DIR/control-status.json")"
     assert_eq "control status record shape matches the fixture (#351)" "$live_examples" "$fixture_examples"
 fi
 
-# --- feed: the rigforge block's shape, produced by the real api_refresh path. This file's own
-# HARDWARE INDEPENDENCE exports (top of file: MEMINFO/GOVERNOR_FILE/RAPL_DIR/...) already make
-# health/tune/watchdog fully deterministic on any machine; only installed-software provenance
-# varies release to release, so that's all that needs normalizing.
 FEEDFX="$(mktemp -d "$SANDBOX/feedfx.XXXXXX")"
 mkdir -p "$FEEDFX/home" "$FEEDFX/data" "$FEEDFX/control"
 printf 'v0.0.0-fixture\n' >"$FEEDFX/VERSION"
+printf 'ref=0000000000000000000000000000000000000000 version=0.0.0-fixture\n' >"$FEEDFX/RIGFORGE_REF"
+printf 'fixture-revision-key' >"$FEEDFX/revkey"
 printf '{ "HOME_DIR": "%s/home", "pools": [{"url": "h:3333", "pass": "secret"}], "watchdog": "enabled", "max_temp_c": 85 }\n' "$FEEDFX" >"$FEEDFX/config.json"
 printf '%s' '{"status":"rolled_back","change_id":"7777777777777777","source":"control","applied_at":"2026-01-01T00:00:00Z","changed_keys":["watchdog","DONATION"],"reason":"miner did not return to a live hashrate; rolled back and live","backup":"/b","warnings":["thermal protection changed: watchdog"]}' >"$FEEDFX/control/status.json"
 printf '%s' '{"hashrate":{"total":[1234.5,0,0]},"connection":{"pool":"poolbox.lan:3333","uptime":93700,"failures":0,"accepted":42,"rejected":1},"uptime":93780,"hugepages":[1248,1248]}' >"$FEEDFX/xmrig-body.json"
 (
     source "$SCRIPT"
-    OS_TYPE=Linux
+    OS_TYPE=Linux RIGFORGE_APPLIANCE=1 RIGFORGE_OS_VERSION_FILE="$FEEDFX/no-os-marker"
     SCRIPT_DIR="$FEEDFX"
     CONFIG_JSON="$FEEDFX/config.json"
-    # source-time CONFIG_META_FILE was derived from the REAL $SCRIPT_DIR (above), not this sandbox —
-    # override it explicitly (same reason the #253/#254 contract-pin test above does) or this reads
-    # whatever `apply()` left at the real repo root from an earlier test in this same run.
     CONFIG_META_FILE="$FEEDFX/meta.json"
+    RIGFORGE_REVISION_KEY="$FEEDFX/revkey"
     RIGFORGE_API_DATA="$FEEDFX/data"
     RIGFORGE_CONTROL_STATE="$FEEDFX/control"
     API_CMD="cat '$FEEDFX/xmrig-body.json'"
-    # _health_json shells out to the REAL `systemctl is-active` for service_active — API_CMD only
-    # replaces the worker-API curl, not that. On any Linux box genuinely running the xmrig unit (i.e.
-    # every fleet rig) the untouched default SERVICE_NAME=xmrig would read "active" there and byte-
-    # diff this fixture on rigs while passing everywhere else. Point it at a unit name no rig will
-    # ever have instead of putting $STUBS on PATH: the generic systemctl stub there always exits 0
-    # (fine for the tests that use it, which never assert exact service_active/autotune values), which
-    # would make this read "active" unconditionally instead of fixing anything. Pins service_active:
-    # false and, since both are gated on it, clock_pct_of_boost/throttling: null too — see
-    # contract/v1/README.md.
     SERVICE_NAME="rigforge-contract-fixture-nonexistent"
     set +e
     api_refresh 2>/dev/null
@@ -9538,8 +9513,11 @@ printf '%s' '{"hashrate":{"total":[1234.5,0,0]},"connection":{"pool":"poolbox.la
 live_feed="$(jq -S '.generated_at = "NORMALIZED" | .rigforge.version = "NORMALIZED" | .rigforge.xmrig_version = "NORMALIZED" | .rigforge.xmrig_commit = "NORMALIZED"' "$FEEDFX/data/summary.json")"
 fixture_feed="$(jq -S . "$CONTRACT_DIR/feed.json")"
 assert_eq "sister-API feed shape matches the fixture (#351)" "$live_feed" "$fixture_feed"
-
-# ---------------------------------------------------------------------------
+assert_eq "feed: appliance mode is a boolean true (#452)" "$(jq -c '.rigforge.appliance' "$FEEDFX/data/summary.json")" "true"
+assert_eq "feed: baked stamp is preserved (#452)" "$(jq -r '.rigforge.stamp' "$FEEDFX/data/summary.json")" "$(cat "$FEEDFX/RIGFORGE_REF")"
+(set -- && source "$ROOT/tests/test-randomx-mode.sh") && ok "RandomX mode regression suite (#532)" || bad "RandomX mode regression suite (#532)" "failed"
+source "$ROOT/tests/daemon-pools.sh"
+bash "$ROOT/tests/test-l3-units.sh" "$SCRIPT" >/dev/null 2>&1 && ok "L3 size units and the extra-reserve warning (#819)" || bad "L3 size units and the extra-reserve warning (#819)" "regression failed"
 echo ""
 echo "== tree hygiene: the suite writes nothing into the tracked tree (#418) =="
 if [ "$PYCACHE_PRE" = present ]; then
@@ -9550,8 +9528,9 @@ else
     assert_eq "no util/__pycache__ left in the tracked tree (#418)" "$pycache_post" "absent"
 fi
 
-# ---------------------------------------------------------------------------
-echo ""
+bash "$ROOT/tests/docs-replay-commands.sh"
+assert_rc "docs replay markers (#586)" "$?" 0
+SUITE_COMPLETE=1
 printf 'rigforge tests: \033[1;32m%d passed\033[0m, ' "$PASS"
 if [ "$FAIL" -gt 0 ]; then
     printf '\033[1;31m%d failed\033[0m\n' "$FAIL"
