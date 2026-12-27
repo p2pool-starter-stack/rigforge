@@ -73,7 +73,7 @@ gone, install it again, run `uninstall`, then remove it.
 apt accepts a signature from any key in the keyring file, so never install the downloaded file itself:
 `gpg` and apt can read a crafted file differently. Import it into a throwaway keyring and write out only the
 key pinned in [`packaging/apt/fingerprint`](../packaging/apt/fingerprint) on `main`, pasting that value as
-`PINNED`. The last command checks that the result holds exactly that one key:
+`PINNED`. The key is installed only if the export holds exactly that one key:
 
 ```bash
 PINNED=<the 40-hex value from packaging/apt/fingerprint>
@@ -81,13 +81,14 @@ tmp=$(mktemp -d)
 curl -fsSL https://p2pool-starter-stack.github.io/rigforge/apt/rigforge.asc |
   gpg --homedir "$tmp" --batch --quiet --import
 sudo install -d -m 0755 /etc/apt/keyrings
-gpg --homedir "$tmp" --batch --export "$PINNED" | sudo tee /etc/apt/keyrings/rigforge.gpg >/dev/null
-gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.gpg |
-  awk -F: -v want="$PINNED" '$1=="pub"||$1=="sec"{n++} $1=="fpr"&&f==""{f=$10} END{ok=(n==1&&f==toupper(want)); print (ok?"MATCH":"MISMATCH"); exit !ok}'
+gpg --homedir "$tmp" --batch --export "$PINNED" >"$tmp/rigforge.gpg"
+gpg --show-keys --with-colons "$tmp/rigforge.gpg" |
+  awk -F: -v want="$PINNED" '$1=="pub"||$1=="sec"{n++} $1=="fpr"&&f==""{f=$10} END{ok=(n==1&&f==toupper(want)); print (ok?"MATCH":"MISMATCH"); exit !ok}' &&
+  sudo install -m 0644 "$tmp/rigforge.gpg" /etc/apt/keyrings/rigforge.gpg
 ```
 
-Anything but `MATCH` means stop: delete the file with `sudo rm /etc/apt/keyrings/rigforge.gpg` and do not
-add the source.
+Anything but `MATCH` means stop: do not add the source, and delete any copy from an earlier attempt with
+`sudo rm /etc/apt/keyrings/rigforge.gpg`.
 
 Do not use `apt-key`. Then add the Deb822 source, which pins the key with `Signed-By`, and install:
 
