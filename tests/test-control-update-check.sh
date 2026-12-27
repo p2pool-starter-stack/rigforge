@@ -45,7 +45,8 @@ cuc_run() {
             RIGFORGE_TRUST_USER="${CUC_OWNER:-$(command id -un)}"
             mkdir -p "$d/bin"
             printf '#!/bin/sh\n[ "$*" = "-u" ] && echo 0 || exec /usr/bin/id "$@"\n' >"$d/bin/id"
-            chmod +x "$d/bin/id"
+            [ -z "${CUC_BROKEN:-}" ] || printf '#!/bin/sh\nexit 1\n' >"$d/bin/$CUC_BROKEN"
+            chmod +x "$d/bin/"*
         fi
         CONTROL_UPDATE_CHECK_TIMEOUT=1
         RIGFORGE_CONTROL_STATE="$d/state"
@@ -103,6 +104,10 @@ s="$(CUC_ROOT=1 CUC_DIR_PERM=777 cuc_run 1 offer free)"
 assert_eq "update-check: a root oneshot refuses an updater directory that others can write, never running it" "$(cuc_trust "$s")" "$CUC_REFUSED"
 s="$(CUC_ROOT=1 CUC_OWNER=nobody cuc_run 1 offer free)"
 assert_eq "update-check: a root oneshot refuses an updater the trusted user does not own, never running it" "$(cuc_trust "$s")" "$CUC_REFUSED"
+for tool in id find; do
+    s="$(CUC_ROOT=1 CUC_BROKEN="$tool" CUC_FILE_PERM=775 cuc_run 1 offer free)"
+    assert_eq "update-check: a failed $tool while checking the updater's owner refuses it, never running it" "$(cuc_trust "$s")" "$CUC_REFUSED"
+done
 s="$(cuc_run 0 gh free)"
 assert_eq "update-check: a standalone check reports RigForge only, no OS, and says to use the git upgrade" "$(uj "$s" '.status + "|" + .update_check.kind + "|" + (.update_check.os | tostring) + "|" + .update_check.rigforge.running + "|" + .update_check.rigforge.available + "|" + (.update_check.rigforge.newer | tostring)')" "applied|standalone|null|1.20.0|1.21.0|true"
 assert_eq "update-check: a standalone check never runs the image updater" "$([ -e "$SANDBOX/cuc-run/ran" ] && echo ran || echo idle)" "idle"

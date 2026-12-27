@@ -82,13 +82,21 @@ cu_run() {
         if [ -n "${CU_ROOT:-}" ]; then
             RIGFORGE_TRUST_USER="$(command id -un)"
             printf '#!/bin/bash\n[ "$*" = "-u" ] && echo 0 || exec /usr/bin/id "$@"\n' >"$d/bin/id"
-            chmod +x "$d/bin/id"
+            [ -z "${CU_BROKEN:-}" ] || printf '#!/bin/sh\nexit 1\n' >"$d/bin/$CU_BROKEN"
+            chmod +x "$d/bin/"*
         fi
         if [ -n "${CU_LOCKED:-}" ]; then
             eval "$(declare -f _control_spool_claim | sed '1s/^_control_spool_claim/_cu_claim_orig/')"
             _control_spool_claim() {
                 if flock -xn "$d/lock" true; then echo free >>"$d/claimlock"; else echo held >>"$d/claimlock"; fi
                 _cu_claim_orig "$@"
+            }
+        fi
+        if [ -n "${CU_GAP:-}" ]; then
+            eval "$(declare -f _control_update_dispatch | sed '1s/^_control_update_dispatch/_cu_dispatch_orig/')"
+            _control_update_dispatch() {
+                "$CU_PY" -c 'import os, runpy, sys; print("%s|%s" % (runpy.run_path(sys.argv[1])["update_in_flight"](sys.argv[2]), os.path.exists(os.path.join(sys.argv[2], "update-status.json"))))' "$ROOT/util/control-guard.py" "$d/state" >"$d/gap"
+                _cu_dispatch_orig "$@"
             }
         fi
         export CU_DIR="$d" CU_MODE="$mode" CU_SELF="$BASHPID" CU_VMODE="${CU_VMODE:-}"
@@ -183,8 +191,14 @@ assert_eq "update: a record that is a symlink is never read, so no verdict is ta
 s="$(CU_ROOT=1 CU_PERM=777 cu_run '{}' pending)"
 assert_eq "update: a root applier refuses an updater directory that others can write, never running it" "$(printf '%s' "$s" | jq -r .status)|$(wc -c <"$SANDBOX/cu-run/args" | tr -d ' ')" "rejected|0"
 assert_contains "update: the untrusted-updater refusal is named" "$s" "not root-owned or is writable by others"
+for tool in id find; do
+    s="$(CU_ROOT=1 CU_BROKEN="$tool" CU_PERM=777 cu_run '{}' pending)"
+    assert_eq "update: a failed $tool while checking the updater's owner refuses it, never running it" "$(printf '%s' "$s" | jq -r .status)|$(wc -c <"$SANDBOX/cu-run/args" | tr -d ' ')" "rejected|0"
+done
 if [ -n "$CU_PY" ]; then
     assert_eq "update: the untrusted-updater reason is one the status route serves" "$(cu_view | jq -r '.reason != null')" "true"
+    CU_GAP=1 cu_run '{}' pending >/dev/null
+    assert_eq "update: after the claim and before the started record, the receiver already counts the update as in flight" "$(cat "$SANDBOX/cu-run/gap" 2>/dev/null)" "True|False"
 fi
 s="$(CU_FIFO=1 cu_run '{}' silent0)"
 assert_eq "update: a record swapped for a pipe is never read, so the run neither hangs nor takes a verdict from it" "$(printf '%s' "$s" | jq -r .status)" "failed"

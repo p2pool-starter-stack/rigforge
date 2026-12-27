@@ -833,14 +833,16 @@ How a change flows:
    until `rigforge.sh apply` re-renders the unit.
 
    **Update check (#700).** `POST :8082/update-check` asks the rig which updates are available.
-   The body is empty or `{}`; any other body is `400`, and no URL, host or tag is ever accepted.
+   The body is empty or `{}`. Malformed JSON or any other value, `null` included, is `400`, a chunked
+   body is `411`, an oversized one `413` and another content type `415`; no URL, host or tag is ever
+   accepted.
    Only `ACCESS_TOKEN` and the names in `ACCESS_TOKENS_UPDATE` may call it (`401` for a missing,
    wrong or derived read token, `403` for an ungranted named token). It is refused with `409`
-   while a check is staged or running, while an upgrade or a `POST /update` intent is staged, while an
-   update record is `started` (under three hours old), or while a control run reports `started`,
-   and with `429` plus `retry_after` inside 60 seconds of the last check. The root oneshot keeps
-   its own root-owned 60-second stamp and records `throttled` for a request that reaches it
-   sooner, whatever the receiver admitted, so a compromised receiver cannot make the rig dial out
+   while a check is staged or running, while an upgrade or a `POST /update` intent is staged or its
+   root run is active (from the claim, before it records `started`), while an update record is
+   `started` (under three hours old), or while a control run reports `started`, and with `429` plus
+   `retry_after` inside 60 seconds of the last check. The root oneshot keeps its own root-owned
+   60-second stamp and records `throttled` for a request that reaches it sooner, whatever the receiver admitted, so a compromised receiver cannot make the rig dial out
    in a loop. Like restart, it is staged (`update-check-*.json`, the same durable queue) and
    returns `202` with a `change_id`; the root oneshot `rigforge-control-update-check.service`
    (fired by `rigforge-control-update-check.path`, installed whenever `control` is enabled) runs
@@ -865,12 +867,12 @@ How a change flows:
    (the directory that holds the image's `pithead` script and its `machine-role`), which starts the
    image's on-demand Tor client, reads the release channel, and stops Tor again; nothing is
    downloaded or installed. As with the update applier below, root refuses to run an updater
-   directory or script that is not root-owned or that others can write, and the check ends as
-   `failed` with that reason. `os.available` is the release the channel offers (`newer` is false
-   when it equals the running version), `rigforge.available` is `null` because RigForge travels
-   inside the OS bundle, and `note` carries the channel's own warning when its listing looks stale
-   or replayed (one of two fixed sentences, never the updater's own wording). `listing_seen_at` is
-   the UTC time the rig read that listing. An image without the updater, a refused or unreachable
+   directory or script that is not root-owned, that others can write, or whose owner and mode it
+   cannot read, and the check ends as `failed` with that reason. `os.available` is the release the
+   channel offers (`newer` is false when it equals the running version), `rigforge.available` is
+   `null` because RigForge travels inside the OS bundle, and `note` carries the channel's own warning
+   when its listing looks stale or replayed (one of two fixed sentences, never the updater's own
+   wording). `listing_seen_at` is the UTC time the rig read that listing. An image without the updater, a refused or unreachable
    channel (the updater's own lines are in `journalctl -u rigforge-control-update-check`), or an updater that has not
    answered within 240 seconds ends as `failed`. On a **standalone** install, with no image updater, the oneshot reads
    the latest RigForge release from the GitHub API, through `tor_socks5` when that is set (and then
@@ -962,8 +964,8 @@ How a change flows:
      on-demand Tor client, checks the RAUC signature, refuses a target that is equal, older or above
      the ceiling, writes the spare slot and reboots. The handoff is bounded to 9000 seconds, and the
      applier releases the privileged control lock before it starts, so an apply or a restart is
-     never queued behind a download. As root it refuses to run an updater directory, script or
-     record that is not root-owned or that others can write.
+     never queued behind a download. As root it uses no updater directory, script or record that is
+     not root-owned, that others can write, or whose owner and mode it cannot read.
    - **A DIY rig** refuses the intent with a reason that names the git `/upgrade` path, which stays
      the DIY route and is unchanged. The same refusal applies to an appliance image that carries no
      `pithead` updater.

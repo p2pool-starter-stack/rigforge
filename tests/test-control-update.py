@@ -39,10 +39,16 @@ with tempfile.TemporaryDirectory() as d:
     open(rec, "w").write("{")
     assert not guard["update_apply_started"](state)
     os.unlink(rec)
-    active = os.path.join(state, "active-update")
-    open(active, "w").close()
-    assert guard["restart_blocker"](state) == guard["UPGRADE_BUSY"]
-    os.unlink(active)
+    for verb in ("update", "upgrade"):
+        active = os.path.join(state, "active-" + verb)
+        open(active, "w").close()
+        assert guard["update_in_flight"](state), verb
+        assert guard["authorize"]("Bearer " + MASTER, "s1", {MASTER}, {MASTER}, "update", state, (), MASTER)[0] == 409, verb
+        assert guard["restart_blocker"](state) == guard["UPGRADE_BUSY"], verb
+        stale = time.time() - guard["ACTIVE_TTL"] - 5
+        os.utime(active, (stale, stale))
+        assert not guard["update_in_flight"](state), verb
+        os.unlink(active)
     assert guard["restart_blocker"](state) is None
 
     view = guard["update_status_response"]
@@ -140,6 +146,7 @@ with tempfile.TemporaryDirectory() as d:
         assert call(base, None, {})[0] == 401
         assert call(base, "wrong", {})[0] == 401
         assert call(base, "tok-p", {})[0] == 403
+        assert call(base, MASTER, None, raw=b"null")[0] == 400
     finally:
         proc.kill()
 

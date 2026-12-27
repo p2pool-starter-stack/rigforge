@@ -134,16 +134,20 @@ UPDATE_STARTED_TTL = 10800
 UPDATE_APPLY_FILE = "update-status.json"
 
 
+def _active(state_dir, verb):
+    try:
+        return time.time() - os.stat(os.path.join(state_dir, "active-" + verb)).st_mtime < ACTIVE_TTL
+    except OSError:
+        return False
+
+
 def release_in_flight(state_dir):
     try:
         if any(n.startswith("release-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
             return True
     except OSError:
         pass
-    try:
-        return time.time() - os.stat(os.path.join(state_dir, "active-release")).st_mtime < ACTIVE_TTL
-    except OSError:
-        return False
+    return _active(state_dir, "release")
 
 
 def restart_blocker(state_dir):
@@ -155,11 +159,8 @@ def restart_blocker(state_dir):
         if any(n.startswith(prefix) and n.endswith(".json") for n in names):
             return reason
     for verb, reason in (("release", RELEASE_BUSY), ("restart", RESTART_BUSY), ("upgrade", UPGRADE_BUSY), ("update", UPGRADE_BUSY), ("apply", APPLY_BUSY)):
-        try:
-            if time.time() - os.stat(os.path.join(state_dir, "active-" + verb)).st_mtime < ACTIVE_TTL:
-                return reason
-        except OSError:
-            pass
+        if _active(state_dir, verb):
+            return reason
     if update_in_flight(state_dir):
         try:
             with open(os.path.join(state_dir, "status.json")) as f:
@@ -195,7 +196,12 @@ def update_in_flight(state_dir):
     try:
         if any(n.startswith(("upgrade-", "update-")) and not n.startswith("update-check-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
             return True
-        path = os.path.join(state_dir, "status.json")
+    except OSError:
+        pass
+    if _active(state_dir, "upgrade") or _active(state_dir, "update"):
+        return True
+    path = os.path.join(state_dir, "status.json")
+    try:
         with open(path) as f:
             st = json.load(f)
         if st.get("verb") == "restart" and time.time() - os.stat(path).st_mtime >= RESTART_STARTED_TTL:
@@ -217,15 +223,13 @@ def update_check_blocker(state_dir):
     try:
         if any(n.startswith("update-check-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
             return UPDATE_CHECK_BUSY
-        if time.time() - os.stat(os.path.join(state_dir, "active-update-check")).st_mtime < ACTIVE_TTL:
-            return UPDATE_CHECK_BUSY
     except OSError:
         pass
-    return None
+    return UPDATE_CHECK_BUSY if _active(state_dir, "update-check") else None
 
 
 def update_check_handle(handler, state_dir, stage, mark):
-    if handler.headers.get("Content-Length", "0") != "0":
+    if handler.headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in handler.headers:
         body = handler._read_json_body()
         if body is None:
             return

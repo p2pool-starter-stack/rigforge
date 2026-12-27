@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import http.client
 import json
 import os
 import socket
@@ -91,20 +92,36 @@ with tempfile.TemporaryDirectory() as d:
 
         assert call("/update-check", MASTER, body=b"{}")[0] == 202
         reset()
-        for bad in (b'{"url": "http://x"}', b'{"tag": "v1.0.0"}', b"[]", b'"x"'):
+        for bad in (b'{"url": "http://x"}', b'{"tag": "v1.0.0"}', b"[]", b'"x"', b"null"):
             code, body = call("/update-check", MASTER, body=bad)
             assert code == 400, (bad, code, body)
         assert call("/update-check", MASTER, body=b"not json")[0] == 400
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.putrequest("POST", "/update-check")
+        for name, value in (("Authorization", "Bearer " + MASTER), ("Content-Type", "application/json"), ("Transfer-Encoding", "chunked")):
+            conn.putheader(name, value)
+        conn.endheaders()
+        assert conn.getresponse().status == 411
+        conn.close()
         assert not staged("update-check-") and not os.path.exists(os.path.join(state, "update-check-last"))
 
         open(os.path.join(spool, "upgrade-aa.json"), "w").write("{}")
         code, body = call("/update-check", MASTER)
         assert code == 409 and "update is already in flight" in body["error"], (code, body)
         reset()
+        old = time.time() - 3600
+        claimed = [os.path.join(state, "active-" + verb) for verb in ("update", "upgrade")]
+        for active in claimed:
+            open(active, "w").write("1")
+            code, body = call("/update-check", MASTER)
+            assert code == 409 and body["error"] == "an update is already in flight" and not staged("update-check-"), (active, code, body)
+            os.utime(active, (old, old))
         json.dump({"status": "started", "verb": "apply"}, open(os.path.join(state, "status.json"), "w"))
         assert call("/update-check", MASTER)[0] == 409
         json.dump({"status": "applied"}, open(os.path.join(state, "status.json"), "w"))
         assert call("/update-check", MASTER)[0] == 202
+        for active in claimed:
+            os.unlink(active)
         reset()
         record = os.path.join(state, "update-status.json")
         json.dump({"status": "started", "verb": "update"}, open(record, "w"))
@@ -114,7 +131,6 @@ with tempfile.TemporaryDirectory() as d:
         assert call("/update-check", MASTER)[0] == 202
         os.unlink(record)
         reset()
-        old = time.time() - 3600
         active = os.path.join(state, "active-update-check")
         open(active, "w").write("1")
         code, body = call("/update-check", MASTER)
