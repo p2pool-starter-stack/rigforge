@@ -2,6 +2,11 @@
 
 Status of every verb and component of RigForge as native (Rust only), hybrid (Rust and Bash share the work), or Bash fallback (Bash only). Today `version`, `help` and `completion` are **native**, `backup` and `restore` are **native (hybrid)** (see their rows), `support-bundle` is **hybrid** (Rust stages, redacts and archives; Bash supplies the probes), the Tor-routed fetch layer is a **hybrid** component (see Components), and every other verb is **Bash fallback**: with `RIGFORGE_IMPL=rust` the native verbs run in the binary and everything else runs exactly what `bash` runs. A pull request that makes a verb native changes its row, its evidence and the list below in the same change.
 
+Two rules apply. The first binds every entry; the second binds the [hardware-bound and platform-specific items](#dispositions-hardware-bound-and-platform-specific-code).
+
+- Nothing is marked native without a green oracle run at the same head: the existing suites passing unchanged under `RIGFORGE_IMPL=rust` (the parity CI job of #706). A Rust unit test is not an oracle run.
+- Their default disposition is permanent Bash fallback. A Bash fallback item moves only if the benchmark (the baseline and control arm of #704, measured against #847) supports a port.
+
 ## How the implementation is chosen
 
 - `rigforge.sh` calls `_impl_handover "$@"` as the first statement of the not-sourced block, before the verb `case`. The function lives in `util/impl-handover.sh`, which is not in the kcov include list of `tests/coverage.sh`.
@@ -49,6 +54,28 @@ grep -hE 'Exec[A-Za-z]*=' systemd/*.template rigforge.sh | grep -oE 'rigforge\.s
 ```
 
 Today: `api-refresh autotune control-apply control-restart control-update control-update-check control-upgrade msr-apply watchdog` (the restart unit runs the quoted form `rigforge.sh" control-restart`, which is why the pattern takes an optional closing quote). `tests/test-impl-dispatch.sh` asserts each is a dispatcher label.
+
+## Dispositions: hardware-bound and platform-specific code
+
+The items below are dispositioned as a group (#726): code bound to rig hardware, firmware, host cgroups, a deprecated platform, or one-time shell glue. Each row is permanent Bash fallback unless it says otherwise; the verb table above gives the current status and evidence for the native row.
+
+| Item | Disposition | Why |
+|---|---|---|
+| `tune` (the verb, `tune_kernel`, the measurement helpers) | permanent Bash fallback | Mutates live machine state through a sudo re-exec: it stops and restarts the miner service, sweeps knobs through `xmrig --bench`, reads package power and temperatures from sysfs, sizes hugepages, and at setup may edit GRUB (`tune_kernel`, which setup calls). A sweep takes minutes (`--now`) to hours (the full run), so interpreter startup is noise next to the benchmark runs it performs. |
+| `autotune` | permanent Bash fallback | The same privileged tune machinery on a live worker, Linux-only. It is opt-in and its timer defaults to monthly, so its startup cost is nothing like the 15-second refresh tick #704 measures; autotune is out of that measurement's scope and no benchmark supports porting it. |
+| `bench` (`util/benchmark.sh`) | permanent Bash fallback | Runs `xmrig --bench` and judges the reported hash (offline, `--submit`, `--verify`). Every second of cost is the miner itself; the Bash around it scrubs the config, bounds the run and parses the verdict. It measures hardware correctness, so its proof is the rig, not CI. |
+| `bios` | permanent Bash fallback | A read-only firmware audit (DMI, SMT, boost, NUMA topology, lockdown state) that prints vendor-specific menu guidance and never writes firmware; its only write is its own resumable state file. Linux-only, interactive, on the operator's machine, run rarely. |
+| `util/stress.sh` | permanent Bash fallback | The operator's `stress [--minutes N]` verb, privileged and Linux-only: it stops the service and the timers, runs `xmrig --stress` under a thermal trip-wire, then restores. The run's length is the load the operator asked for, so no benchmark supports porting it. |
+| `util/benchmark.sh` | permanent Bash fallback | Same file group as the `bench` verb: the safe-config scrub, FIFO capture and frequency/power sampling that `tune` measures with. No sudo and no systemd in it; the thing measured, not the product. |
+| `util/shared-host.sh` | permanent Bash fallback | Enforces the shared-host budget, Linux-only: it writes the systemd slice and the miner unit under sudo, and the unit's `ExecStartPre` checks the cgroup v2 limits and miner config before every start of a shared-host miner. Service start and restart, watchdog recovery and autotune first check that the unit still carries that guard. On the 15-second refresh tick only its `shared_host` config-parse helper runs, which runs inside config load on every refresh tick; it is a port candidate only together with the config-state slices (#714, #716) and only if the refresh benchmark shows tick cost worth removing (#704, #717). |
+| macOS and launchd paths (`mac_*` and the Darwin branches) | permanent Bash fallback | macOS was deprecated as a supported platform on 2026-09-14 (#493): marked deprecated in the source. No CI runs these paths on real macOS: the suite reaches some of them on Linux with `uname` stubbed to Darwin, the macOS CI runner does formula packaging checks only, and the native `tests/e2e/macos.sh` is run by hand (`make test-e2e-macos`). The port cannot change this: release binaries are Linux-musl only, on macOS the binary plays no role and macOS runs the Bash route (ADR 0004), and #728 may not remove the Bash paths macOS still uses (#669). The Bash *is* the shipped implementation. |
+| `link_cli` | permanent Bash fallback | Creates the CLI symlink in the bin directory once at setup when `add_to_path` is set (skipped on package installs). A one-time `ln`; nothing to make native. |
+| `completion` | native | Prints the bash/zsh completion scripts to stdout; the text is `crates/rigforge-core/src/verbs/completion.bash` and `crates/rigforge-rs/tests/verbs.rs` compares the binary against Bash byte for byte. The artifact is shell code the operator's own shell consumes, so the port changed no rig-runtime cost; it went native with Slice A (#721) on the differential proof, not on a benchmark. |
+
+## What reopens a disposition
+
+- A Bash fallback item in that group is ported only when the #704/#847 benchmark shows cost worth removing on its path **and** the #706 parity job is green for it at the same head. The flip itself is #727's decision, and #728 removes no Bash before the flip has soaked on the benches.
+- The privileged hardware mutations (`tune`, `autotune`, `stress`) have no CI oracle for their real effect: the sandboxed suite covers the logic, while the mutation itself is proven only on a dedicated rig: `tune` and `autotune` by `make e2e-real` (the live `autotune` only when the rig's config names a real pool), `stress` by the `selftest` phase of `tests/e2e-pithead.sh`, which `make e2e-pithead` (`all`) does not include. How many hardware-bound tests can run in CI at all is unknown (#726); a port would grow that unverifiable privileged surface while the benchmark argues nothing for it.
 
 ## Components
 
