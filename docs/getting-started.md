@@ -70,23 +70,18 @@ gone, install it again, run `uninstall`, then remove it.
 > [`packaging/apt/fingerprint`](../packaging/apt/fingerprint) holds `pending-key-generation`, not a
 > fingerprint. Use the git or tarball route until then.
 
-Install the signing key into `/etc/apt/keyrings`:
-
-```bash
-sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://p2pool-starter-stack.github.io/rigforge/apt/rigforge.asc |
-  gpg --dearmor |
-  sudo tee /etc/apt/keyrings/rigforge.gpg >/dev/null
-```
-
-The file must hold exactly one key, with the fingerprint pinned in
-[`packaging/apt/fingerprint`](../packaging/apt/fingerprint) on `main`. apt accepts a signature from any
-key in that file, so an extra key is as bad as a wrong one. `gpg` and apt can read a damaged armored file
-differently, which is why the step above stores the binary form: the check then reads the same bytes apt
-does. Check both, pasting the pinned value as `PINNED`:
+apt accepts a signature from any key in the keyring file, so never install the downloaded file itself:
+`gpg` and apt can read a crafted file differently. Import it into a throwaway keyring and write out only the
+key pinned in [`packaging/apt/fingerprint`](../packaging/apt/fingerprint) on `main`, pasting that value as
+`PINNED`. The last command checks that the result holds exactly that one key:
 
 ```bash
 PINNED=<the 40-hex value from packaging/apt/fingerprint>
+tmp=$(mktemp -d)
+curl -fsSL https://p2pool-starter-stack.github.io/rigforge/apt/rigforge.asc |
+  gpg --homedir "$tmp" --batch --quiet --import
+sudo install -d -m 0755 /etc/apt/keyrings
+gpg --homedir "$tmp" --batch --export "$PINNED" | sudo tee /etc/apt/keyrings/rigforge.gpg >/dev/null
 gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.gpg |
   awk -F: -v want="$PINNED" '$1=="pub"||$1=="sec"{n++} $1=="fpr"&&f==""{f=$10} END{ok=(n==1&&f==toupper(want)); print (ok?"MATCH":"MISMATCH"); exit !ok}'
 ```

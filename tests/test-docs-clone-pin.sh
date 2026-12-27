@@ -57,7 +57,7 @@ else
     echo 'FAIL: packaging/debian/control hardcodes a package version instead of @VERSION@' >&2
     fail=1
 fi
-for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUMS' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.gpg' 'gpg --dearmor |' 'gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.gpg' \
+for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUMS' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.gpg' 'gpg --homedir "$tmp" --batch --quiet --import' 'gpg --homedir "$tmp" --batch --export "$PINNED" | sudo tee /etc/apt/keyrings/rigforge.gpg' 'gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.gpg' \
     'A first install does nothing until you run `sudo rigforge setup`' 'a first install does nothing until you run `rigforge setup`' \
     'The feed is not live yet' 'sudo rm /etc/apt/keyrings/rigforge.gpg' \
     'git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch' 'git config http.proxy socks5h://127.0.0.1:9050' 'export ALL_PROXY=socks5h://127.0.0.1:9050' \
