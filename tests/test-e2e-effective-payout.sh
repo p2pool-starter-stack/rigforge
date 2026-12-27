@@ -27,13 +27,16 @@ miner_load() {
         conn="" uptime=0 failures=1
     elif [ "$mode" = away-elsewhere ] && [ "$url" = "127.0.0.1:1" ]; then
         conn="elsewhere:3333" uptime=60 failures=0
-    elif [ "$url" = "127.0.0.1:1" ]; then
+    elif [ "$url" = "127.0.0.1:1" ] && [ "$mode" != blip ] && [ "$mode" != flap ]; then
         conn="" uptime=0 failures=0
+    elif [ "$url" = "127.0.0.1:1" ]; then
+        conn="pool:3333" uptime=60 failures=0
     else
         conn="$url" uptime=60 failures=0
     fi
 }
 rfstub() {
+    printf '0' >"$D/reads"
     case "$1 ${2:-}" in
     'apply ')
         local watch=false
@@ -74,6 +77,13 @@ set_cfg() {
 }
 api8080() {
     [ "$mode" = apidown ] && return 1
+    local n
+    n=$(cat "$D/reads")
+    printf '%s' "$((n + 1))" >"$D/reads"
+    if { [ "$mode" = blip ] && [ "$n" = 0 ]; } || { [ "$mode" = flap ] && [ "$((n % 6))" != 5 ]; }; then
+        printf '{"connection":{"pool":"","uptime":0,"failures":0}}'
+        return 0
+    fi
     printf '{"connection":{"pool":"%s","uptime":%s,"failures":%s},"hashrate":{"total":[%s,0,0]}}' "$conn" "$uptime" "$failures" "$([ "$uptime" -gt 0 ] && [ "$mode" != alt-no-hash ] && echo 100 || echo 0)"
 }
 systemctl() {
@@ -187,6 +197,10 @@ run_case pid-blind
 expect pid-blind bad 'PID cannot be read from systemd'
 run_case away-elsewhere
 expect away-elsewhere ok 'moved the miner off the payout pool'
+run_case blip
+expect blip bad 'file and miner diverged'
+run_case flap
+expect flap bad 'file and miner diverged'
 
 printf 'e2e effective-payout phase tests: %s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

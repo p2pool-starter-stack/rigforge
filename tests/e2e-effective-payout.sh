@@ -6,13 +6,14 @@ _ep_conn() {
 }
 
 _ep_state() {
-    local want="$1" to="${2:-${E2E_LIVE_TIMEOUT:-180}}" waited=0 p u _f
+    local want="$1" to="${2:-${E2E_LIVE_TIMEOUT:-180}}" waited=0 away=0 p u _f
     while :; do
         IFS="$(printf '\t')" read -r p u _f <<EOF
 $(_ep_conn)
 EOF
         if [ "$want" = @dead ]; then
-            [ -n "${p:-}" ] && { [ "$p" != "$EP_PAYOUT" ] || [ "${u:-0}" -eq 0 ]; } && return 0
+            if [ -n "${p:-}" ] && { [ "$p" != "$EP_PAYOUT" ] || [ "${u:-0}" -eq 0 ]; }; then away=$((away + 1)); else away=0; fi
+            [ "$away" -lt 6 ] || return 0
         elif [ "${p:-}" = "$want" ] && [ "${u:-0}" -gt 0 ] 2>/dev/null; then
             return 0
         fi
