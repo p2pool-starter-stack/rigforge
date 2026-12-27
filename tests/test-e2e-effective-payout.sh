@@ -9,6 +9,23 @@ GEN_CFG="$D/build/config.json"
 CFG="$D/config.json"
 RIGFORGE=rfstub
 mode=pass
+REAL_JQ=$(command -v jq)
+JQ_AUDIT=0
+jq() {
+    local rc=0 out
+    out=$("$REAL_JQ" "$@" 2>&1) || rc=$?
+    if [ "$JQ_AUDIT" = 1 ]; then
+        printf '%s\n' "$*" >>"$D/jq-args"
+        case " $* " in
+        *' --rawfile w '*)
+            printf '%s' "$out" >"$D/away-$(($(cat "$D/away-n" 2>/dev/null || echo 0) + 1)).json"
+            printf '%s' "$(($(cat "$D/away-n" 2>/dev/null || echo 0) + 1))" >"$D/away-n"
+            ;;
+        esac
+    fi
+    printf '%s' "$out"
+    return "$rc"
+}
 source "$ROOT/tests/e2e-effective-payout.sh"
 PASS=0 FAIL=0
 phase() { :; }
@@ -45,7 +62,10 @@ rfstub() {
         jq -n --argjson watch "$watch" --slurpfile c "$CFG" \
             '{watch: $watch, autosave: false, pools: $c[0].pools}' >"$GEN_CFG"
         local wd
-        wd=$([ "$(jq -r '.watchdog // "disabled"' "$CFG")" = enabled ] && echo 1 || echo 0)
+        case "$(jq -r '.watchdog // "disabled"' "$CFG")" in
+        enabled | true | on) wd=1 ;;
+        *) wd=0 ;;
+        esac
         [ "$mode" = wd-stuck ] && [ "$(cat "$D/wd")" = 1 ] && wd=1
         [ "$mode" = wd-no-restore ] && [ "$(cat "$D/wd")" = 0 ] && wd=0
         printf '%s' "$wd" >"$D/wd"
@@ -108,9 +128,12 @@ sleep() {
 
 run_case() {
     mode=$1
-    rm -rf "$D/build" "$D/rows"
+    rm -rf "$D/build" "$D/rows" "$D/jq-args" "$D"/away-*.json "$D/away-n"
     mkdir -p "$D/build"
-    if [ "$mode" = watchdog-on ] || [ "$mode" = wd-stuck ] || [ "$mode" = wd-no-restore ]; then
+    JQ_AUDIT=0
+    if [ "$mode" = watchdog-true ]; then
+        printf '{"pools":[{"url":"pool:3333","user":"rig.1"}],"DONATION":1,"watchdog":true}' >"$CFG"
+    elif [ "$mode" = watchdog-on ] || [ "$mode" = wd-stuck ] || [ "$mode" = wd-no-restore ]; then
         printf '{"pools":[{"url":"pool:3333","user":"rig.1"}],"DONATION":1,"watchdog":"enabled"}' >"$CFG"
     else
         printf '{"pools":[{"url":"pool:3333","user":"rig.1"}],"DONATION":1}' >"$CFG"
@@ -118,7 +141,13 @@ run_case() {
     printf '41' >"$D/pid"
     printf '1' >"$D/wd"
     unset E2E_ALT_POOL_URL E2E_ALT_POOL_PASS
-    case "$mode" in alt*) export E2E_ALT_POOL_URL=alt-pool:3333 E2E_ALT_POOL_PASS=x ;; esac
+    case "$mode" in
+    alt-argv)
+        export E2E_ALT_POOL_URL=alt-pool:3333 E2E_ALT_POOL_PASS=alt-pass-marker
+        JQ_AUDIT=1
+        ;;
+    alt*) export E2E_ALT_POOL_URL=alt-pool:3333 E2E_ALT_POOL_PASS=x ;;
+    esac
     rfstub apply
     if [ "$mode" = stale-apply ] || [ "$mode" = alt-stale ]; then
         conn=$(jq -r '.pools[0].url' "$GEN_CFG") uptime=60 failures=0
@@ -190,12 +219,42 @@ expect alt ok 'did not reach the running miner'
     FAIL=$((FAIL + 1))
     cat "$D/rows" >&2
 }
+run_case watchdog-true
+expect watchdog-true ok 'reconciles the miner watchdog off'
+expect watchdog-true ok 'watchdog stands restored to its original true'
+[ "$(jq -r '.watchdog' "$CFG")" = true ] && PASS=$((PASS + 1)) || FAIL=$((FAIL + 1))
+run_case alt-argv
+expect alt-argv ok 'moved the miner off the payout pool'
+expect alt-argv ok 'edit hot-reloaded into'
+[ "$(grep -c '^bad' "$D/rows")" = 0 ] && PASS=$((PASS + 1)) || {
+    FAIL=$((FAIL + 1))
+    cat "$D/rows" >&2
+}
+grep -q 'alt-pass-marker' "$D/jq-args" && {
+    FAIL=$((FAIL + 1))
+    printf 'FAIL alt-argv: password appeared in jq arguments\n' >&2
+} || PASS=$((PASS + 1))
+grep -q -- '--rawfile w /dev/stdin' "$D/jq-args" && PASS=$((PASS + 1)) || FAIL=$((FAIL + 1))
+away_pass_ok=1
+away_count=0
+for f in "$D"/away-*.json; do
+    [ -e "$f" ] || continue
+    away_count=$((away_count + 1))
+    [ "$("$REAL_JQ" -r '.pools[0].pass // empty' "$f" 2>/dev/null)" = 'alt-pass-marker' ] || away_pass_ok=0
+    [ "$("$REAL_JQ" -r '.pools[0].url // empty' "$f" 2>/dev/null)" = 'alt-pool:3333' ] || away_pass_ok=0
+done
+[ "$away_count" -ge 2 ] && [ "$away_pass_ok" = 1 ] && PASS=$((PASS + 1)) || {
+    FAIL=$((FAIL + 1))
+    printf 'FAIL alt-argv: away configs carrying the password: %s\n' "$away_count" >&2
+}
 run_case alt-never-live
 expect alt-never-live bad 'file and miner diverged.*summary: ? 0 1'
 run_case alt-stale
 expect alt-stale bad 'file and miner diverged.*summary: pool:3333 60 0'
 run_case alt-no-hash
 expect alt-no-hash bad 'not hashing on the payout pool'
+expect alt-no-hash bad 'not hashing on the second pool'
+expect alt-no-hash bad 'not hashing after the hot reload back to the payout pool'
 run_case pid-blind
 expect pid-blind bad 'PID cannot be read from systemd'
 run_case away-elsewhere

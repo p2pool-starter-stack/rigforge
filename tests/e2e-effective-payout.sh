@@ -36,11 +36,11 @@ _ep_hashing() {
 _ep_away_state() { _ep_state "${E2E_ALT_POOL_URL:-@dead}" "$@"; }
 
 _ep_away_apply() {
-    set_cfg "$EP_AWAY_PROG" soft --arg u "$EP_AWAY_URL" --arg w "$EP_AWAY_PASS"
+    set_cfg "$EP_AWAY_PROG" soft --arg u "$EP_AWAY_URL" --rawfile w /dev/stdin < <(printf '%s' "$EP_AWAY_PASS")
 }
 
 _ep_away_edit() {
-    _ep_edit_gen "$EP_AWAY_PROG" --arg u "$EP_AWAY_URL" --arg w "$EP_AWAY_PASS"
+    _ep_edit_gen "$EP_AWAY_PROG" --arg u "$EP_AWAY_URL" --rawfile w /dev/stdin < <(printf '%s' "$EP_AWAY_PASS")
 }
 
 _ep_pid() { systemctl show -p MainPID --value xmrig 2>/dev/null || true; }
@@ -56,7 +56,10 @@ _ep_edit_gen() {
 _ep_watchdog_active() { systemctl is-active --quiet rigforge-watchdog.timer 2>/dev/null; }
 
 _ep_watchdog_matches() {
-    if [ "$1" = enabled ]; then _ep_watchdog_active; else ! _ep_watchdog_active; fi
+    case "$1" in
+    enabled | true | on) _ep_watchdog_active ;;
+    *) ! _ep_watchdog_active ;;
+    esac
 }
 
 phase_effective_payout() {
