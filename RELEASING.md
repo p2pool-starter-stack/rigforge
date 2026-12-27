@@ -301,9 +301,11 @@ refused at the environment gate.
 
 Key rotation: generate the new key on the owner's machine as in step 1 and back it up in both offline
 places before anything else. Commit the new armored public key and fingerprint under `packaging/apt/`
-via `develop`, mirror the fingerprint in README and SECURITY.md, and ship them in a release so `main`
-carries the new anchor. Then replace the `APT_SIGNING_KEY` secret and the `APT_SIGNING_FINGERPRINT`
-variable, and approve one signing run. Users re-import the key into `/etc/apt/keyrings` (a new keyring
+via `develop` (README.md and SECURITY.md link to the fingerprint file, so neither needs an edit), and
+ship them in a release so `main` carries the new anchor. Publishing that release starts `Publish APT feed`
+while the secret and variable are still the old ones: reject that run, do not approve it. Then replace
+the `APT_SIGNING_KEY` secret and the `APT_SIGNING_FINGERPRINT` variable, run `Publish APT feed` from the
+default branch with **Run workflow** and that release's tag, and approve that one signing run. Users re-import the key into `/etc/apt/keyrings` (a new keyring
 file, then `apt-get update`); old releases stay verifiable with the old public key.
 
 Key loss or exposure: revoke the old key with the stored revocation certificate, never sign anything

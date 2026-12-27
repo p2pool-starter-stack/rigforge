@@ -57,12 +57,35 @@ else
     echo 'FAIL: packaging/debian/control hardcodes a package version instead of @VERSION@' >&2
     fail=1
 fi
-for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUMS' 'rigforge setup' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.asc'; do
+for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUMS' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.asc' \
+    'A first install does nothing until you run `sudo rigforge setup`' 'a first install does nothing until you run `rigforge setup`' \
+    'The feed is not live yet' 'sudo rm /etc/apt/keyrings/rigforge.asc' \
+    'git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch' 'git config http.proxy socks5h://127.0.0.1:9050' 'export ALL_PROXY=socks5h://127.0.0.1:9050' \
+    'From the first release after v1.19.0' 'brew --prefix)/opt/rigforge/libexec/backups/' 'rigforge restore ~/rigforge-backup-' \
+    '`sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge`' './rigforge.sh restore /path/to/old/backups/'; do
     if grep -qF -- "$want" "$ROOT/docs/getting-started.md"; then printf 'PASS: getting-started documents %s\n' "$want"; else
         printf 'FAIL: getting-started does not document %s\n' "$want" >&2
         fail=1
     fi
 done
+key_check=$(sed -n "s/^ *awk -F: -v want=\"\$PINNED\" '\(.*\)'\$/\1/p" "$ROOT/docs/getting-started.md")
+pin=0123456789ABCDEF0123456789ABCDEF01234567
+other=FEDCBA9876543210FEDCBA9876543210FEDCBA98
+key() { printf '%s:-:255:22:\nfpr:::::::::%s:\n' "$1" "$2"; }
+expect_key() { # <label> <gpg-colons> <want-verdict> <want-status>
+    local got status=0
+    got=$(printf '%s\n' "$2" | awk -F: -v want="$pin" "$key_check") || status=$?
+    if [ "$got:$status" = "$3:$4" ]; then printf 'PASS: %s\n' "$1"; else
+        printf 'FAIL: %s (got %s, status %s)\n' "$1" "$got" "$status" >&2
+        fail=1
+    fi
+}
+expect_key "documented key check accepts the pinned key alone" "$(key pub $pin)" MATCH 0
+expect_key "documented key check rejects an extra key after the pinned one" "$(key pub $pin && key pub $other)" MISMATCH 1
+expect_key "documented key check rejects an extra key before the pinned one" "$(key pub $other && key pub $pin)" MISMATCH 1
+expect_key "documented key check rejects an extra secret key" "$(key pub $pin && key sec $other)" MISMATCH 1
+expect_key "documented key check rejects another key" "$(key pub $other)" MISMATCH 1
+expect_key "documented key check rejects an empty key file" "" MISMATCH 1
 [ "$n" -gt 0 ] || {
     echo 'FAIL: no documented clone found; the lint would pass vacuously' >&2
     fail=1
