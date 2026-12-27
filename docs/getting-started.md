@@ -75,27 +75,29 @@ Install the signing key into `/etc/apt/keyrings`:
 ```bash
 sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://p2pool-starter-stack.github.io/rigforge/apt/rigforge.asc |
-  sudo tee /etc/apt/keyrings/rigforge.asc >/dev/null
+  gpg --dearmor |
+  sudo tee /etc/apt/keyrings/rigforge.gpg >/dev/null
 ```
 
 The file must hold exactly one key, with the fingerprint pinned in
 [`packaging/apt/fingerprint`](../packaging/apt/fingerprint) on `main`. apt accepts a signature from any
-key in that file, so an extra key is as bad as a wrong one. Check both, pasting the pinned value as
-`PINNED`:
+key in that file, so an extra key is as bad as a wrong one. `gpg` and apt can read a damaged armored file
+differently, which is why the step above stores the binary form: the check then reads the same bytes apt
+does. Check both, pasting the pinned value as `PINNED`:
 
 ```bash
 PINNED=<the 40-hex value from packaging/apt/fingerprint>
-gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.asc |
+gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.gpg |
   awk -F: -v want="$PINNED" '$1=="pub"||$1=="sec"{n++} $1=="fpr"&&f==""{f=$10} END{ok=(n==1&&f==toupper(want)); print (ok?"MATCH":"MISMATCH"); exit !ok}'
 ```
 
-Anything but `MATCH` means stop: delete the file with `sudo rm /etc/apt/keyrings/rigforge.asc` and do not
+Anything but `MATCH` means stop: delete the file with `sudo rm /etc/apt/keyrings/rigforge.gpg` and do not
 add the source.
 
 Do not use `apt-key`. Then add the Deb822 source, which pins the key with `Signed-By`, and install:
 
 ```bash
-printf 'Types: deb\nURIs: https://p2pool-starter-stack.github.io/rigforge/apt/\nSuites: ./\nSigned-By: /etc/apt/keyrings/rigforge.asc\n' |
+printf 'Types: deb\nURIs: https://p2pool-starter-stack.github.io/rigforge/apt/\nSuites: ./\nSigned-By: /etc/apt/keyrings/rigforge.gpg\n' |
   sudo tee /etc/apt/sources.list.d/rigforge.sources >/dev/null
 sudo apt update && sudo apt install rigforge
 ```
@@ -137,37 +139,49 @@ execute, so prefer the apt or git route on a Linux rig.
 #### Upgrading brew from v1.19.0 or older
 
 Those releases keep `config.json`, backups and data inside the installed tree, which `brew upgrade`
-deletes. Stop a running miner, back up, and copy the archive out before upgrading:
+deletes. On macOS, stop a running miner, copy `config.json` to the new location, back up, and copy the
+archive out before upgrading:
 
 ```bash
 rigforge stop
+mkdir -p "$(brew --prefix)/var/rigforge"
+cp "$(brew --prefix)/opt/rigforge/libexec/config.json" "$(brew --prefix)/var/rigforge/"
 rigforge backup
 cp "$(brew --prefix)/opt/rigforge/libexec/backups/"rigforge-backup-*.tar.gz ~/
 brew update && brew upgrade rigforge
-mkdir -p "$(brew --prefix)/var/rigforge"
 rigforge restore ~/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz
 sudo "$(command -v rigforge)" setup
+rigforge start
 ```
 
-`setup` rebuilds the miner, because the old build went with the old tree.
+`setup` rebuilds the miner, because the old build went with the old tree. If you had run `rigforge enable`,
+run it again in place of `start`, so the login agent points at the new build.
+
+On a Linux host that ran `setup` from brew, move to the apt or git route instead: releases after v1.19.0
+refuse to run `setup` from the user-owned brew prefix unless you pass `--no-root-guard`. Take the backup
+above, run `sudo "$(command -v rigforge)" uninstall`, install the other route and `restore` there.
 
 ### Upgrading a tarball tree
 
 An unpacked release has no `.git` directory, so unpack the new release beside the old one and move your
-config and tuning across. In the old directory, `./rigforge.sh backup` prints the archive's path. Then, from
-the parent directory, with `vX.Y.Z` set to the new release:
+config and tuning across. In the old directory, `sudo ./rigforge.sh backup` prints the archive's path.
+Then, from the parent directory, with `vX.Y.Z` set to the new release:
 
 ```bash
 curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/rigforge-vX.Y.Z.tar.gz
 curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing && tar -xzf rigforge-vX.Y.Z.tar.gz
 cd rigforge-vX.Y.Z
-./rigforge.sh restore /path/to/old/backups/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz
+cp /path/to/old/config.json .
+sudo ./rigforge.sh restore /path/to/old/backups/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz
 sudo ./rigforge.sh upgrade
 ```
 
-If `upgrade` refuses because a non-root user could change the new tree, follow its message
-([Privileges](operations.md#privileges)). Keep the old directory until the miner runs from the new one.
+Copy `config.json` first: `restore` keeps the `HOME_DIR` of the config already in place, and drops it when
+there is none. If `upgrade` refuses because a non-root user could change the new tree, follow its message
+([Privileges](operations.md#privileges)). If you set `add_to_path`, then run `sudo ./rigforge.sh` once,
+because only `setup` repoints the `rigforge` command. Keep the old directory until the miner runs from the
+new one.
 
 ### Running the install routes behind Tor
 
@@ -175,6 +189,12 @@ RigForge does not install or run Tor. It guarantees only that its own fetches ca
 typically a local Tor client you run yourself, with no clearnet fallback. Package managers fetch on their
 own, so each route needs its proxy set by you, and `socks5h` makes the proxy resolve names:
 
+- **Before the first `setup`.** The first-run wizard writes only your pool, so on a rig that must not
+  connect directly, create `config.json` yourself first, where your route reads it, with the proxy in it:
+  `{"pools": [{"url": "YOUR_POOL_HOST:3333"}], "tor_socks5": "127.0.0.1:9050"}`. `setup` then sends its
+  package installs and the XMRig clone through the proxy. The exception is `jq`, which `setup` installs
+  before it can read the file, so install it through the proxy first (on Linux, with the apt file below in
+  place, `sudo apt update && sudo apt install jq`).
 - **apt.** Write `/etc/apt/apt.conf.d/90rigforge-tor` with the two lines
   `Acquire::http::Proxy "socks5h://127.0.0.1:9050/";` and `Acquire::https::Proxy "socks5h://127.0.0.1:9050/";`,
   then run the key `curl` above with `--proxy socks5h://127.0.0.1:9050`. apt fails when the proxy is down;

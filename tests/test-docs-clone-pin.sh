@@ -57,12 +57,12 @@ else
     echo 'FAIL: packaging/debian/control hardcodes a package version instead of @VERSION@' >&2
     fail=1
 fi
-for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUMS' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.asc' \
+for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUMS' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.gpg' 'gpg --dearmor |' 'gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.gpg' \
     'A first install does nothing until you run `sudo rigforge setup`' 'a first install does nothing until you run `rigforge setup`' \
-    'The feed is not live yet' 'sudo rm /etc/apt/keyrings/rigforge.asc' \
+    'The feed is not live yet' 'sudo rm /etc/apt/keyrings/rigforge.gpg' \
     'git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch' 'git config http.proxy socks5h://127.0.0.1:9050' 'export ALL_PROXY=socks5h://127.0.0.1:9050' \
-    'From the first release after v1.19.0' 'brew --prefix)/opt/rigforge/libexec/backups/' 'rigforge restore ~/rigforge-backup-' \
-    '`sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge`' './rigforge.sh restore /path/to/old/backups/'; do
+    'From the first release after v1.19.0' 'brew --prefix)/opt/rigforge/libexec/backups/' 'rigforge restore ~/rigforge-backup-' 'cp /path/to/old/config.json .' 'create `config.json` yourself first' \
+    '`sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge`' 'sudo ./rigforge.sh restore /path/to/old/backups/'; do
     if grep -qF -- "$want" "$ROOT/docs/getting-started.md"; then printf 'PASS: getting-started documents %s\n' "$want"; else
         printf 'FAIL: getting-started does not document %s\n' "$want" >&2
         fail=1
@@ -72,7 +72,7 @@ key_check=$(sed -n "s/^ *awk -F: -v want=\"\$PINNED\" '\(.*\)'\$/\1/p" "$ROOT/do
 pin=0123456789ABCDEF0123456789ABCDEF01234567
 other=FEDCBA9876543210FEDCBA9876543210FEDCBA98
 key() { printf '%s:-:255:22:\nfpr:::::::::%s:\n' "$1" "$2"; }
-expect_key() { # <label> <gpg-colons> <want-verdict> <want-status>
+expect_key() {
     local got status=0
     got=$(printf '%s\n' "$2" | awk -F: -v want="$pin" "$key_check") || status=$?
     if [ "$got:$status" = "$3:$4" ]; then printf 'PASS: %s\n' "$1"; else

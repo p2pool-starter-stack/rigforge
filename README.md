@@ -131,7 +131,7 @@ doesn't prove — deploying from a git checkout at the release tag is the strong
 
 **Prefer `apt` or `brew`?** Debian and Ubuntu installs can track releases through the project's signed
 apt repository, and macOS through the Homebrew tap. The route table, the signing-key and tap commands
-(compare the printed fingerprint with [`packaging/apt/fingerprint`](packaging/apt/fingerprint)), upgrade,
+(check the key against [`packaging/apt/fingerprint`](packaging/apt/fingerprint)), upgrade,
 hold, remove and purge, the Tor recipes and the support matrix are in
 [Getting Started › Choose an install route](docs/getting-started.md#choose-an-install-route). A first
 install does nothing until you run `rigforge setup`. What the signature proves, and how the key is held,
