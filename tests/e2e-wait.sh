@@ -23,7 +23,7 @@ wait_change_terminal() {
     st=''
     waited=0
     while [ "$waited" -lt "$4" ]; do
-        _control_curl "$1" -fsS --max-time 5 "http://127.0.0.1:$2/status?change_id=$3" >"$body_file" 2>/dev/null || true
+        _control_curl "$1" -fsS --max-time 5 "http://127.0.0.1:$2/status?change_id=$3" >"$body_file" 2>/dev/null || : >"$body_file"
         st=$(jq -r '.status // empty' "$body_file" 2>/dev/null || true)
         case "$st" in applied | rejected | rolled_back | failed) break ;; esac
         sleep 5
