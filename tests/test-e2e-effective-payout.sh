@@ -77,6 +77,7 @@ set_cfg() {
 }
 api8080() {
     [ "$mode" = apidown ] && return 1
+    [ "$mode" = apilost ] && [ "$(jq -r '.pools[0].url' "$GEN_CFG")" = 127.0.0.1:1 ] && return 1
     local n
     n=$(cat "$D/reads")
     printf '%s' "$((n + 1))" >"$D/reads"
@@ -199,6 +200,8 @@ run_case away-elsewhere
 expect away-elsewhere ok 'moved the miner off the payout pool'
 run_case blip
 expect blip bad 'file and miner diverged'
+run_case apilost
+expect apilost bad 'file and miner diverged'
 run_case flap
 expect flap bad 'file and miner diverged'
 
