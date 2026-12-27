@@ -822,15 +822,138 @@ How a change flows:
    **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
    within 60 seconds, every request from that address gets `429` until its oldest failure ages out
    of the window, and each failure is logged to the journal with the source address (never the
-   token). Update-scoped routes, when they arrive, accept only `ACCESS_TOKEN` and the
-   `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`: a wrong or derived read token gets `401`,
-   an ungranted named token `403`, and a request while an update is staged or running `409`. No
-   update route is exposed yet, and `/upgrade` keeps its current any-configured-token access. At most
+   token). Update-scoped routes (`GET /update/status` and `POST /update`; `POST /update-check` joins them with
+   #700) accept only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`:
+   a missing, wrong or derived read token gets `401`, an ungranted named token `403`, and a request
+   that would start an update while one is staged or running `409`. `/upgrade` keeps its current
+   any-configured-token access. At most
    1024 source addresses are tracked; further ones share one bucket, so once it fills, ten failures
    there return `429` to every new source for the window, valid token included. A control unit
    rendered before this guard existed does not supply `control-guard.py`: the receiver then logs that
    to the journal, keeps the previous token check, refuses update-scoped calls and applies no limit,
    until `rigforge.sh apply` re-renders the unit.
+
+   **Update request limit and status (#955).** Every request that carries the update scope is
+   rate limited in the receiver's memory, in addition to the failed-authentication limit above:
+   20 requests per source address, whatever token it uses, and 40 across the whole receiver, each
+   counted over a sliding 60 seconds. The receiver-wide cap stops a spread of source addresses
+   from getting around the per-source one. Named tokens together may use at most 30 of those 40,
+   so the master `ACCESS_TOKEN` always has at least 10 requests a minute left from an address
+   that is not itself over its limit. A request over a limit gets `429` with the seconds to wait
+   in its `error` text. A request is counted once its token is valid, holds the update scope and,
+   for a route that starts an update, finds no update in flight. It is counted before the route
+   does its work, so a poll answered `200`, `503` or `500` all count, and a client that polls
+   before the first record exists can still reach `429`. Requests answered `401`, `403`, `409` or
+   `429` are not counted: a missing or wrong token is the failed-authentication limit's business.
+   After that limit, the checks run in this order: `401`, `403`, `409`, `429`. Status polls have
+   no `409`. The counters are not persisted: they start empty whenever the receiver starts,
+   including after a reboot, and hold at most 110 timestamps.
+
+   A grant names a token, but the receiver sees only the bearer value. When `ACCESS_TOKEN` and
+   `ACCESS_TOKENS` entries, or two entries, share a value, that value holds no update and no
+   restart grant, the master's included, and the receiver logs the entry names (never the value)
+   to the journal at start. Give every consumer its own token. A grant list that is not a JSON
+   array of names (one non-string element is enough) grants no named token; `setup` and `apply` refuse such a list, while every
+   other command, including the miner's `msr-apply` start step, only warns so a deployed rig keeps
+   mining.
+
+   `GET :8082/update/status` answers from two records the rig wrote to the receiver's state
+   directory: the last update check (`update-check-status.json`) and the last update request
+   (`update-status.json`, written by the update oneshot below). Because the records are files, they
+   are served after a reboot or a receiver restart. It answers `503` with
+   `{"status": "no update check recorded yet"}` until one exists, and `500` if a record cannot
+   be opened, is not a regular file, is larger than 64 KiB, is not strict JSON (`NaN` or an
+   out-of-range number included), or is not a JSON object. The answer is rebuilt field by field,
+   never forwarded: `status` (`started`, `applied`, `failed`, `rejected`, `throttled` or
+   `rolled_back`), `change_id`, `applied_at`, a derived `age_seconds` and a `reason` come from the
+   newer of the two records, and the `update_check` object (`kind`, `listing_seen_at`, `os` and
+   `rigforge` each with `running`, `available` and `newer`, and a `note`) and the `update` object
+   (`state`: `pending`, `refused`, `updated` or `rolled_back`, with `from` and `to` as bare
+   `X.Y.Z` versions) come from the record that carries them, so a later check never erases an
+   update verdict. A value that is not in the expected shape, or a date that does not exist, is
+   `null`. `reason` and the two `note` fields are served only when they are one of the fixed
+   sentences the update-check oneshot (#700) or the update oneshot (#957) writes, with only an exit
+   code and a timeout in seconds varying; any other text is `null`. Finally, any string in the
+   answer that contains a configured token, in any letter case, is `null`, so a token never comes
+   back even when it looks like a change id or a version. A control unit rendered before the
+   update record shipped does not load `control-update-status.py`: the route then answers `503`
+   until `rigforge.sh apply` re-renders it. With no call, the rig makes no update-related request
+   and runs no timer: the receiver only reads files.
+
+   **Update intent (#956).** `POST :8082/update` stages an update intent for the root applier and
+   returns `202` with a change id; the receiver downloads and verifies nothing itself, and the
+   applier revalidates the staged intent before acting on it. The body is strict JSON carrying only
+   the optional `tag` and `coordinator_version` fields: a non-object body, any unknown field, or any
+   URL, host or path gets `400`. A `tag` must be a bare release tag of the form `vX.Y.Z`, so a
+   request cannot say where to download from, and `coordinator_version` must be a version of
+   the form `X.Y.Z`. With `tag` absent the target defaults to latest. A target equal to or below
+   the running version (taken from `RIGFORGE_VERSION`, rendered into the control unit from
+   `VERSION` at `apply` time) or above `coordinator_version`, compared semantically, gets `400`
+   with a reason. On a DIY rig — no appliance Tor posture and no `tor_socks5` in `config.json` —
+   the route is refused with `403` and a reason naming the git `/upgrade` path as the DIY route.
+   Single flight is receiver-side and applier-side together: a second `POST /update` while an
+   `update-*.json` intent is staged or an update is running gets `409`, and the applier's control
+   lock claims the staged intent so the two cannot disagree. An accepted intent is staged as
+   `update-*.json` in the spool, counted in the same 20-request queue cap as the other verbs.
+
+   **Update applier (#957).** The root oneshot `rigforge-control-update.service` (fired by
+   `rigforge-control-update.path` on a spool file named `update-` plus a 16-character change id,
+   which an `update-check-*.json` intent never matches, or on the boot marker below; installed
+   whenever `control` is enabled, no further opt-in) takes the staged intent under the privileged
+   control lock and freezes it into the root-only processing directory before acting on it, as the
+   other consumers do. It then revalidates the intent itself rather than trusting the receiver: the
+   object may carry only `tag` and `coordinator_version`, a `tag` must be `vX.Y.Z` and a
+   `coordinator_version` `X.Y.Z`, and an intent that waited more than 600 seconds is refused as
+   expired. Only after that does it decide by rig kind:
+
+   - **An appliance rig** hands off to the image updater, `pithead rig-update install` run from
+     `/data/pithead`, with `--tag` from `tag` and `--max-version` from `coordinator_version`. The
+     applier downloads and verifies nothing itself: the updater fetches the bundle over its own
+     on-demand Tor client, checks the RAUC signature, refuses a target that is equal, older or above
+     the ceiling, writes the spare slot and reboots. The handoff is bounded to 9000 seconds, and the
+     applier releases the privileged control lock before it starts, so an apply or a restart is
+     never queued behind a download. As root it refuses to run an updater directory, script or
+     record that is not root-owned or that others can write.
+   - **A DIY rig** refuses the intent with a reason that names the git `/upgrade` path, which stays
+     the DIY route and is unchanged. The same refusal applies to an appliance image that carries no
+     `pithead` updater.
+
+   The record is `update-status.json` in the receiver's state directory, and the same record is kept
+   per change id under `changes/` so `GET /status?change_id=` answers for the id `POST /update`
+   returned. It is written `started` before the handoff. The updater's verdict is read from its own
+   `rig-update.json` (`pending`, `refused`, `updated` or `rolled_back`) and only when it was
+   written after the handoff began, so an earlier run's record is never taken as this one's; the
+   applier copies the state and the two versions and none of the updater's free text, so no path,
+   host name or token it prints reaches the record (its output goes to the journal,
+   `journalctl -u rigforge-control-update`). The outcomes:
+
+   | The updater | The record |
+   |---|---|
+   | wrote `pending` (it is rebooting the rig), whether it then exits 0, exits non-zero or is cut off by the bound | `started` with `update.state` `pending`; non-terminal until the boot (the reason says to reboot the rig when the reboot was not confirmed) |
+   | exits non-zero and wrote `refused` | `rejected`, `update.state` `refused`, nothing changed |
+   | exits non-zero without a new verdict, or exits 0 without `pending`, or outlives its bound before writing `pending` | `failed` with a fixed reason |
+   | the run dies before an outcome | `failed` naming the lost run, or, if the updater had already written `pending`, the `started` record above |
+
+   **Settling after the reboot.** While a `started` record is open the applier keeps a marker,
+   `update-settle`, in the state directory holding the boot id of the boot that wrote it, and the
+   path unit also watches that marker. An appliance renders its units under `/run`, and Pithead
+   re-runs RigForge's setup on every boot, which starts the path unit again; the marker is what
+   makes that start fire the oneshot, and the oneshot runs after `pithead-boot.service`, so the
+   updater has normally settled its own record by then. The oneshot settles a `started` record that
+   holds a `pending` verdict from the updater's record for the same target: `updated` becomes
+   `applied` and `rolled_back` becomes `rolled_back` (the updated slot never came up and the
+   bootloader fell back), each with `update.from` and `update.to`. After a boot it polls for two
+   minutes at most; in the same boot it is waiting for the reboot itself and polls for thirty, with
+   the privileged control lock released while it waits and taken again before it claims the next
+   intent. When the wait ends with the updater's record still pending, the update record becomes
+   `failed` ("had not settled the update when the wait ended") and the marker is removed, so a
+   later request is not held behind it; the updater's own record, and the rig's reported OS
+   version, still say what happened. A record that no longer matches the pending update, or a
+   `started` record with no handoff behind it (a run killed hard, which is settled from the
+   updater's record when that was written after the run began and otherwise failed), also ends
+   terminal. While a `started` update record is under three hours old, a second `POST /update`
+   gets `409`. A rollback to a release that has no update verb makes the oneshot disable its
+   watcher and remove both update units instead of running, as for restart.
 
    **Restart (#874).** `POST :8082/restart` (no body needed) restarts the miner through the same
    local `restart` path as `rigforge.sh restart`, off the request path: the receiver records the
@@ -888,6 +1011,48 @@ How a change flows:
    unread, and polls as `pending` with a growing `age_seconds` until a later upgrade reinstalls
    the units and the oneshot refuses it as expired. The age is taken from the staged request file,
    which the oneshot copies with its timestamp into its own root-only directory before reading it.
+
+   **Release (#681).** `POST :8082/release` (no body needed) revokes the rig's control credential, for
+   a rig that was removed from its coordinator, sold, reused, or whose token leaked. Only
+   `ACCESS_TOKEN` may call it: a named `ACCESS_TOKENS` entry gets `403` even when granted another
+   scope, and a wrong, missing or derived read token gets `401`. The receiver stages a
+   `release-*.json` request and returns `202` with a `change_id`. A second `/release` while one is
+   staged or running gets `409 a release is in flight`. The same root oneshot that applies
+   changes (`rigforge-control-apply.service`, whose path unit now also watches `release-*.json`)
+   then:
+   - mints a new random 64-hex `ACCESS_TOKEN` and writes it, mode `0600`, to
+     `<state dir>/released-token` (the checkout, or `RIGFORGE_STATE`; owned by the operator user) before
+     touching `config.json`;
+   - snapshots the old config to `config-backups/`, then rewrites `config.json` with the new
+     `ACCESS_TOKEN`, an empty `api_allow_from` and `control` and `control_upgrade` set to `"disabled"`.
+     The pinned coordinator address and the trust to control the rig are cleared together, so the
+     rig stays uncontrolled until someone re-pairs it locally;
+   - stops the control receiver first, so nothing new can be staged with the old token, then drops
+     every `/apply`, `/upgrade`, `/restart` or `/release` request already staged, and runs the normal `apply`,
+     which restarts the sister API and the miner with the new token and removes the control units.
+     A receiver that cannot be stopped ends the run `failed` without applying: stop
+     `rigforge-control.service` by hand, then run `rigforge.sh apply`; requests staged with the old token are dropped either way.
+   On an appliance (stick) rig, the setup page and console belong to the appliance image, not to
+   RigForge. Showing the token there, and adopting it into the stick's own rig configuration so a
+   reboot does not restore the old token, is tracked in p2pool-starter-stack/pithead#4854.
+   After that the old token and every read bearer derived from it get `401` on `:8081`; `:8082` is closed
+   until the rig is re-paired, and refuses the old token with `401` once control is enabled again,
+   and xmrig's own `:8080` refuses the old token (`401` or `403`, depending on the xmrig version); the miner keeps mining against its configured pool. Named `ACCESS_TOKENS`
+   entries are not touched and keep working on the read API, so remove a leaked named token by editing
+   `config.json` and running `rigforge.sh apply`. The outcome is recorded as `verb: "release"` in the
+   state directory's `status.json`, but the receiver is stopped, so the caller cannot poll it: read
+   the rig instead. A failed apply leaves `config.json` re-keyed (revocation wins) with the record
+   `failed`, and xmrig's own `:8080` may keep the old token until you run `sudo ./rigforge.sh apply` on the rig.
+   **A rig that was offline when it was removed** never saw the call and keeps its old token until it
+   is re-keyed. Re-key it from the rig itself: set a new `ACCESS_TOKEN` in `config.json` (for example
+   `openssl rand -hex 32`), clear `api_allow_from` or point it at the new coordinator, and run
+   `sudo ./rigforge.sh apply`. A headless rig that was released reads its new token from
+   `released-token` over SSH or on the console; give that token to the next coordinator, then set
+   `control`, `api_allow_from` and the rest again and run `apply`. Until p2pool-starter-stack/pithead#4854
+   lands, an appliance image that regenerates `config.json` from its own state keeps the re-keyed
+   token only until that state is rewritten; re-key it through the image's own configuration. The
+   snapshot of the old config, including the old token, stays in `config-backups/` until 20 newer
+   snapshots replace it (the backups are kept by count, not age) or you delete it.
 2. A path-triggered root oneshot takes the shared privileged-control lock and picks up the staged change.
    In appliance mode, a request containing `pools` is rejected as a whole with
    `appliance-pools-read-only`, before any snapshot or config write. Change the pool in Pithead
@@ -924,7 +1089,7 @@ How a change flows:
    fast path's whole effect *is* that re-render, so recording the change as applied would leave the
    rig on a cadence the operator never chose, with nothing to detect it. The recorded `reason` names
    the watchdog rather than the hashrate, which in that case never dropped.
-4. `GET :8082/status` returns the last change's outcome (`applied` / `rejected` / `rolled_back` / `failed`, with
+4. `GET :8082/status` returns the last change's outcome (`applied` / `rejected` / `rolled_back` / `failed` / `superseded`, with
    `source: "control"`, the changed keys, the backup path, and a `warnings[]` for any change that
    touched thermal protection). Every response also carries a derived `age_seconds` next to its own
    `applied_at`/`accepted_at` stamp, computed fresh on each request (never stored), so a record read
@@ -933,8 +1098,8 @@ How a change flows:
    :8082/status?change_id=<16hex>` returns a **specific** change's outcome (or `404`) so a concurrent
    change can't steal your confirmation (#255) — while a change is still in flight (steps 2/3 above)
    it reads `pending` instead (#344); a change superseded by a newer one before the oneshot ever
-   reaches it is left `pending` forever rather than guessed into a fake outcome, its growing
-   `age_seconds` the signal something didn't finish. A claimed run that dies mid-apply — `error()`'s
+   reaches it is recorded as terminal `superseded`, with a `reason` naming the change that
+   replaced it, and its `pending` marker is cleared (#817). A claimed run that dies mid-apply — `error()`'s
    bare `exit 1` reachable throughout `apply()`, or a `TimeoutStartSec` kill — instead records a
    terminal `failed` naming the loss: an EXIT floor arms the moment the change is claimed, since the
    spool entry is already consumed and nothing else will re-drive it (#509). The new effective config
@@ -993,3 +1158,77 @@ left untouched and never migrated, so the first upgrade after this change starts
 `"control": "disabled"` + `apply` removes the units cleanly; `uninstall` removes them too, with both state directories under `/var/lib`. Linux-only.
 The design and the decisions behind it are recorded in
 [ADR 0001](../docs/adr/0001-writable-worker-config-control-path.md).
+
+### Updating a rig without a Pithead
+
+A RigForge-only appliance (a rig set up from the appliance image) takes an OS update from an API
+call to its control port, with no Pithead dashboard involved. A DIY install with `control` enabled
+refuses this call, with `403`, or with `202` and then a `rejected` status when `tor_socks5` is set.
+Update a DIY rig on the rig itself with
+[`upgrade`](#upgrading-xmrig-check-out-the-new-release-and-redeploy).
+
+Before you start:
+
+- **The image.** It needs RigForge 1.20.0 or later and Pithead's image updater, an executable
+  `pithead` that has the `rig-update` command. The rig accepts the call before it looks for the
+  updater, so an image without one still answers `202`. With no executable `pithead` it then records
+  `rejected` and `this appliance image carries no pithead updater; nothing was updated`. With a
+  `pithead` too old to know `rig-update` it records `failed` and a reason that starts
+  `the image updater refused the update`, which other updater errors share. Update a rig whose image
+  lacks the updater [from USB](https://github.com/p2pool-starter-stack/pithead/blob/develop/docs/appliance.md#updating-a-rig).
+- **Where to call from.** For remote connections, the rig's firewall accepts the control port only
+  from the rig's `api_allow_from`. The appliance image sets that itself, to the IPv4 address of the
+  pool host the rig was set up with, so run the commands below on that machine. The call cannot be
+  made on a rig whose pool you cannot log in to, such as a public pool, or whose pool has no IPv4
+  address (control is then off). Update that rig from USB too.
+- **The network.** The token grants writes and travels in plain HTTP, and the firewall rule does not
+  hide it from other devices on the path. Make the call only over a mining LAN that is
+  [isolated from untrusted devices](../SECURITY.md#what-rigforge-exposes-and-what-it-doesnt).
+  In the commands, `-q` makes `curl` ignore your `~/.curlrc` and `--noproxy '*'` keeps it from
+  sending the token through a proxy set in your environment.
+- **The token.** Use the rig's `ACCESS_TOKEN`, which the appliance setup page shows once, on the
+  rig card. A derived read token is refused.
+
+1. Read the token into your shell. Run this line on its own, then paste the token and press Enter;
+   nothing is echoed and it stays out of your shell history:
+
+   ```bash
+   unset TOKEN; read -rs TOKEN
+   ```
+
+2. Start the update. Replace `<rig-ip>` with the rig's address before you run the block. An empty
+   object asks for the latest OS release. The token reaches `curl` on standard input, so it does not
+   show in the process list. The last line printed is the HTTP status code:
+
+   ```bash
+   RIG='<rig-ip>'
+   printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -q --noproxy '*' -sS -w '\n%{http_code}\n' \
+     -X POST "http://$RIG:8082/update" -H @- -H 'Content-Type: application/json' -d '{}'
+   ```
+
+   The reply is `202` with a `change_id`. To name a release, send `{"tag": "vX.Y.Z"}` instead. On
+   an appliance the tag is the OS release the image updater installs, not a RigForge release.
+
+3. Poll that change until its `status` is final. Replace `<change-id>` with the `change_id` from the
+   reply:
+
+   ```bash
+   ID='<change-id>'
+   printf 'Authorization: Bearer %s\n' "$TOKEN" | curl -q --noproxy '*' -sS -w '\n%{http_code}\n' \
+     "http://$RIG:8082/status?change_id=$ID" -H @-
+   ```
+
+   Wait at least 10 seconds between polls. The route answers `404` until the rig picks the request
+   up, and the connection fails while the rig reboots, so keep polling through both. `started` is
+   not final. `applied` means the new image is running; `rejected`, `failed` and `rolled_back` come
+   with a `reason`.
+
+   Stop and look at the rig itself if the answer is still `404` after ten minutes, if it stays
+   `started` for more than three hours, or if the rig does not come back from its reboot. Do not
+   send the update again until you know what happened.
+
+4. Run `unset TOKEN` when you are done, so the token does not stay in the shell.
+
+`GET :8082/update/status` answers with the rig's latest shared result, which a later update or check
+replaces, so do not use it to follow one request. The other answers, the request limits and every
+status value are described under [Writable control path](#writable-control-path-opt-in).

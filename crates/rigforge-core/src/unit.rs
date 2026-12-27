@@ -6,7 +6,7 @@ const fn is_continue(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-pub const UNITS: [(&str, &[&str]); 15] = [
+pub const UNITS: [(&str, &[&str]); 17] = [
     (
         "rigforge-api-refresh.service.template",
         &["RIGFORGE_OPERATOR", "SCRIPT_DIR"],
@@ -42,6 +42,16 @@ pub const UNITS: [(&str, &[&str]); 15] = [
             "SYSTEMD_DIR",
         ],
     ),
+    ("rigforge-control-update.path.template", &[]),
+    (
+        "rigforge-control-update.service.template",
+        &[
+            "RIGFORGE_OPERATOR",
+            "RIGFORGE_APPLIANCE",
+            "SCRIPT_DIR",
+            "SYSTEMD_DIR",
+        ],
+    ),
     ("rigforge-control-upgrade.path.template", &[]),
     (
         "rigforge-control-upgrade.service.template",
@@ -58,6 +68,7 @@ pub const UNITS: [(&str, &[&str]); 15] = [
             "SYSTEMD_DIR",
             "NFT_PATH",
             "RIGFORGE_APPLIANCE",
+            "RIGFORGE_VERSION",
         ],
     ),
     (
