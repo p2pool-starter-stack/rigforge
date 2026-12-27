@@ -77,9 +77,9 @@ phase_control() {
     started=$SECONDS
     while [ "$((SECONDS - started))" -lt 300 ]; do
         refresh_profile_state || bad "miner or refresh-state observation failed"
-        body=$(_control_curl "$tok" -fsS --max-time 5 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null || true)
+        body=$(_control_curl "$tok" -fsS --max-time 5 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null) || body=''
         st=$(printf '%s' "$body" | jq -r '.status // empty' 2>/dev/null || true)
-        body=$(_control_curl "$tok" -fsS --max-time 5 "http://127.0.0.1:$api_port/1/summary" 2>/dev/null || true)
+        body=$(_control_curl "$tok" -fsS --max-time 5 "http://127.0.0.1:$api_port/1/summary" 2>/dev/null) || body=''
         feed_temp=$(printf '%s' "$body" | jq -r '.rigforge.watchdog.max_temp_c // empty' 2>/dev/null || true)
         feed_stamp=$(printf '%s' "$body" | jq -r '.generated_at // empty' 2>/dev/null || true)
         printf 'refresh-window: elapsed_s=%s status=%s max_temp_c=%s generated_at=%s\n' "$((SECONDS - started))" "${st:-unknown}" "${feed_temp:-missing}" "${feed_stamp:-missing}"
@@ -142,7 +142,7 @@ appliance_pool_refusal() (
     rm -f "$response"
     [ "$code" = 202 ] && [[ "$cid" =~ ^[0-9a-f]{16}$ ]] || bad "appliance pool request was not staged"
     while [ "$waited" -lt 30 ]; do
-        body=$(_control_curl "$tok" -fsS --max-time 3 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null || true)
+        body=$(_control_curl "$tok" -fsS --max-time 3 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null) || body=''
         st=$(printf '%s' "$body" | jq -r '.status // empty' 2>/dev/null || true)
         case "$st" in applied | rejected | rolled_back | failed) break ;; esac
         sleep 1
@@ -174,7 +174,7 @@ control_restart_leg() (
     esac
     while [ "$waited" -lt 300 ]; do
         st=$(_control_curl "$tok" -fsS --max-time 5 "http://127.0.0.1:$port/status?change_id=$cid" 2>/dev/null |
-            jq -r '.status // empty' 2>/dev/null || true)
+            jq -r '.status // empty' 2>/dev/null) || st=''
         case "$st" in applied | rejected | failed) break ;; esac
         sleep 5
         waited=$((waited + 5))

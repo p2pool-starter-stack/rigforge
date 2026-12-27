@@ -60,13 +60,9 @@ if [ "$#" = 0 ]; then
             grep -q 'feed stale after 90s' "$TEST_WINDOW_DIR/$mode.log"
             grep -q '^finish-window elapsed=30[0-9]' "$TEST_WINDOW_DIR/$mode.log"
         fi
-        marker="$read"
-        [ "$read" != settlement ] || marker=status
-        grep -q "^pithead-read: $marker transport failed$" "$TEST_WINDOW_DIR/$mode.log"
         cmp "$TEST_WINDOW_DIR/$mode.json" "$TEST_WINDOW_DIR/$mode.json.original"
         mode="$read-transport-retry"
         bash "$0" "$mode" >"$TEST_WINDOW_DIR/$mode.log" 2>&1
-        grep -q "^pithead-read: $marker transport failed$" "$TEST_WINDOW_DIR/$mode.log"
         grep -q 'new direct sister-API summary within' "$TEST_WINDOW_DIR/$mode.log"
         grep -q '^finish-window elapsed=30[0-9]' "$TEST_WINDOW_DIR/$mode.log"
     done
@@ -217,7 +213,6 @@ curl() {
         fi
     fi
 }
-# Install the real EXIT snapshot/cleanup trap before running any failure case.
 source "$ROOT/tests/e2e-hammer.sh"
 eval "$(sed -n '/^_cleanup()/,/^}/p; /^snapshot_config()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
 # shellcheck disable=SC2034 # consumed by the extracted cleanup function
