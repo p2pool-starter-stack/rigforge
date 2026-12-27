@@ -13,6 +13,7 @@ source "$ROOT/tests/e2e-effective-payout.sh"
 PASS=0 FAIL=0
 phase() { :; }
 ok() { printf 'ok %s\n' "$1" >>"$D/rows"; }
+skip() { printf 'skip %s\n' "$1" >>"$D/rows"; }
 bad() {
     printf 'bad %s\n' "$1" >>"$D/rows"
     return 1
@@ -149,6 +150,7 @@ expect pass ok 'overwrote the hand-enabled watcher'
 expect pass ok 'reconciles the miner watchdog off'
 [ "$(jq -r '.watchdog' "$CFG")" = disabled ] && PASS=$((PASS + 1)) || FAIL=$((FAIL + 1))
 expect pass ok 'watchdog stands restored to its original disabled'
+expect pass skip 'E2E_ALT_POOL_URL not set'
 [ "$(grep -c '^bad' "$D/rows")" = 0 ] && PASS=$((PASS + 1)) || {
     FAIL=$((FAIL + 1))
     cat "$D/rows" >&2
@@ -184,7 +186,7 @@ run_case alt
 expect alt ok 'moved the miner off the payout pool'
 expect alt ok 'edit hot-reloaded into'
 expect alt ok 'did not reach the running miner'
-[ "$(grep -c '^bad' "$D/rows")" = 0 ] && PASS=$((PASS + 1)) || {
+[ "$(grep -Ec '^(bad|skip)' "$D/rows")" = 0 ] && PASS=$((PASS + 1)) || {
     FAIL=$((FAIL + 1))
     cat "$D/rows" >&2
 }

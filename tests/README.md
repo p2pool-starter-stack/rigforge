@@ -269,7 +269,7 @@ Only `stratum-auth` and `dashboard` skip cleanly when their input is absent; eve
 | `access-tokens` | A named `ACCESS_TOKENS` entry authenticates and is refused after revocation. | none |
 | `thread-profile` | Outside `all`: XMRig thread profiles against the actual `/2/backends` threads. | none |
 | `config-ownership` | Outside `all`: the generated config stays byte-identical while mining and a hand edit waits for a restart. | `E2E_LIVE_TIMEOUT`, `E2E_AUTOSAVE_WINDOW`, `E2E_RELOAD_WINDOW` |
-| `effective-payout` | Outside `all`: the miner's own summary shows that a payout pool change reached it, with the config watcher off and on. | `E2E_ALT_POOL_URL`, `E2E_ALT_POOL_PASS`, `E2E_LIVE_TIMEOUT`, `E2E_RELOAD_WINDOW` |
+| `effective-payout` | Outside `all`: the miner's own summary shows that a payout pool change reached it, with the config watcher off and on. Without a second pool it reports the hashing checks as skipped. | `E2E_ALT_POOL_URL`, `E2E_ALT_POOL_PASS`, `E2E_LIVE_TIMEOUT`, `E2E_RELOAD_WINDOW` |
 | `selftest` | Outside `all`: the real `bench` and `stress`. | `E2E_STRESS_MINUTES` (default 1) |
 | `shared-host` | Outside `all`: [shared-host](../docs/shared-host.md) behaviour. | `E2E_SHARED_SHARE_TIMEOUT` (default 600) |
 | `control-replay-thermal`, `control-replay-pools` | Outside `all`: replay of the thermal and pools control sequences. Exits 2 unless the replay inputs are supplied. | required: `E2E_PITHEAD_CONTROL_FIXTURE=pithead-control`, `E2E_PITHEAD_CONTROL_CONTEXT`, `IT_RIG_POOLS_PROBE`, and `E2E_RIG_LOCK_UNIT` naming an active systemd unit that matches `bench-ci-riglock-<name>-<n>`; a clean clone cannot satisfy the last two until #734/#735 land |

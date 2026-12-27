@@ -100,7 +100,9 @@ _ep_body() {
         bad "the miner's main PID cannot be read from systemd, so the PID-stability checks would pass vacuously (#656)" || true
         return 0
     fi
-    if [ -n "${E2E_ALT_POOL_URL:-}" ] && ! _ep_hashing; then
+    if [ -z "${E2E_ALT_POOL_URL:-}" ]; then
+        skip "E2E_ALT_POOL_URL not set: whether the miner hashes on either pool is not checked (#656)"
+    elif ! _ep_hashing; then
         bad "miner is not hashing on the payout pool before the switch (#656)" || true
     fi
     ok "miner's own summary reports the live connection to the applied pool — the comparison reads the miner, not the file (#656)"
