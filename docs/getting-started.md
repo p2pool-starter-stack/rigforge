@@ -149,8 +149,13 @@ mkdir -p "$(brew --prefix)/var/rigforge" &&
   cp "$(brew --prefix)/opt/rigforge/libexec/config.json" "$(brew --prefix)/var/rigforge/" &&
   rigforge backup &&
   cp "$(brew --prefix)/opt/rigforge/libexec/backups/"rigforge-backup-*.tar.gz ~/ &&
-  brew update && brew upgrade rigforge &&
-  rigforge restore ~/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz &&
+  brew update && brew upgrade rigforge
+```
+
+Then restore, with `YYYYMMDD-HHMMSS` replaced by the name `backup` printed:
+
+```bash
+rigforge restore ~/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz &&
   sudo "$(command -v rigforge)" setup &&
   rigforge start
 ```
