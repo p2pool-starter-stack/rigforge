@@ -51,6 +51,64 @@ if grep -nE 'git pull *&&' "$ROOT/README.md" "$ROOT/docs/operations.md" >&2; the
 else
     printf 'PASS: upgrade recipe does not rely on git pull\n'
 fi
+if grep -qx 'Version: @VERSION@' "$ROOT/packaging/debian/control"; then
+    printf 'PASS: the deb control file takes its version from VERSION\n'
+else
+    echo 'FAIL: packaging/debian/control hardcodes a package version instead of @VERSION@' >&2
+    fail=1
+fi
+for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUMS' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.gpg' 'gpg --homedir "$tmp" --batch --quiet --import' 'gpg --homedir "$tmp" --batch --export "$PINNED" >"$tmp/rigforge.gpg"' 'gpg --show-keys --with-colons "$tmp/rigforge.gpg"' 'sudo install -m 0644 "$tmp/rigforge.gpg" /etc/apt/keyrings/rigforge.gpg' \
+    'A first install does nothing until you run `sudo rigforge setup`' 'a first install does nothing until you run `rigforge setup`' \
+    'The feed is not live yet' 'sudo rm /etc/apt/keyrings/rigforge.gpg' \
+    'git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch' 'git config http.proxy socks5h://127.0.0.1:9050' 'export ALL_PROXY=socks5h://127.0.0.1:9050' \
+    'From the first release after v1.19.0' 'brew --prefix)/opt/rigforge/libexec/backups/' 'rigforge restore ~/rigforge-backup-' 'cp /path/to/old/config.json .' 'create `config.json` yourself first' '"socks5": "127.0.0.1:9050"}], "tor_socks5"' '--no-same-owner' \
+    '`sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge`' 'sudo ./rigforge.sh restore /path/to/old/backups/'; do
+    if grep -qF -- "$want" "$ROOT/docs/getting-started.md"; then printf 'PASS: getting-started documents %s\n' "$want"; else
+        printf 'FAIL: getting-started does not document %s\n' "$want" >&2
+        fail=1
+    fi
+done
+key_check=$(sed -n "s/^ *awk -F: -v want=\"\$PINNED\" '\(.*\)' &&\$/\1/p" "$ROOT/docs/getting-started.md")
+pin=0123456789ABCDEF0123456789ABCDEF01234567
+other=FEDCBA9876543210FEDCBA9876543210FEDCBA98
+key() { printf '%s:-:255:22:\nfpr:::::::::%s:\n' "$1" "$2"; }
+expect_key() {
+    local got status=0
+    got=$(printf '%s\n' "$2" | awk -F: -v want="$pin" "$key_check") || status=$?
+    if [ "$got:$status" = "$3:$4" ]; then printf 'PASS: %s\n' "$1"; else
+        printf 'FAIL: %s (got %s, status %s)\n' "$1" "$got" "$status" >&2
+        fail=1
+    fi
+}
+expect_key "documented key check accepts the pinned key alone" "$(key pub $pin)" MATCH 0
+expect_key "documented key check rejects an extra key after the pinned one" "$(key pub $pin && key pub $other)" MISMATCH 1
+expect_key "documented key check rejects an extra key before the pinned one" "$(key pub $other && key pub $pin)" MISMATCH 1
+expect_key "documented key check rejects an extra secret key" "$(key pub $pin && key sec $other)" MISMATCH 1
+expect_key "documented key check rejects another key" "$(key pub $other)" MISMATCH 1
+expect_key "documented key check rejects an empty key file" "" MISMATCH 1
+remove_row=$(grep '^| Remove |' "$ROOT/docs/getting-started.md" || true)
+for col in 4 5; do
+    cell=$(printf '%s' "$remove_row" | cut -d'|' -f"$col")
+    if [[ $cell == *'rigforge disable`'*'stop`'* || $cell == *'rigforge.sh disable`'*'stop`'* ]]; then
+        printf 'PASS: Remove column %s stops the macOS miner\n' "$col"
+    else
+        printf 'FAIL: Remove column %s gives macOS no disable and stop step\n' "$col" >&2
+        fail=1
+    fi
+done
+stubs='run() { echo "ran $*" >&2; [[ "$*" != $BROKEN* ]]; }
+for c in curl sha256sum tar cd cp mkdir sudo brew rigforge; do eval "$c() { run $c \"\$@\"; }"; done'
+expect_stop() {
+    local block got
+    block=$(awk -v m="$2" '/^```bash$/{f=1; b=""; next} f && /^```$/{if (index(b, m)) printf "%s", b; f=0; next} f{b = b $0 "\n"}' "$ROOT/docs/getting-started.md")
+    got=$(BROKEN=$3 bash -c "$stubs"$'\n'"$block" 2>&1 || true)
+    if [[ $got == *"ran $3"* && ! $got =~ $4 ]]; then printf 'PASS: %s\n' "$1"; else
+        printf 'FAIL: %s\n' "$1" >&2
+        fail=1
+    fi
+}
+expect_stop "a failed checksum stops the tarball upgrade" 'tar -xzf' 'sha256sum -c' 'ran (tar|cd|cp|sudo) '
+expect_stop "a failed backup stops the brew upgrade" 'brew upgrade rigforge' 'rigforge backup' 'ran (brew upgrade|rigforge restore|sudo)'
 [ "$n" -gt 0 ] || {
     echo 'FAIL: no documented clone found; the lint would pass vacuously' >&2
     fail=1

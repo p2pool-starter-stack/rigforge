@@ -47,7 +47,7 @@ The pithead #3459 ruling of 2026-11-01 (offline key, never a CI secret) is **sup
 
 - **Backup:** export the key pair at generation and after every rotation, protect it with a strong passphrase, and store it in both offline locations (owner's machine and NAS). The passphrase is kept separately from the backups.
 - **Restore:** import into a throwaway GNUPGHOME, verify the import reports the fingerprint pinned in the repo, then sign only through the protected environment. A restore that cannot prove the pinned fingerprint publishes nothing.
-- **Rotation:** generate a new key; publish the new public key and fingerprint **in a release** (pinned file, README, SECURITY.md); move the secret and the variable; users re-import the key into `/etc/apt/keyrings` (new keyring file, then `apt-get update`). Old releases stay verifiable with the old public key.
+- **Rotation:** generate a new key; publish the new public key and fingerprint **in a release** (pinned file, README, SECURITY.md); move the secret and the variable; users re-import the key into `/etc/apt/keyrings` (new keyring file, then `apt-get update`). Feeds signed with the old key leave the published archive; only already saved copies stay verifiable with the old public key.
 - **Revocation / compromise:** revoke the old key with its stored certificate, rotate the secret, publish the new fingerprint through SECURITY.md, and never sign anything new with the compromised key. The pinned fingerprint change is itself the announcement channel users watch.
 
 ### D5. Signing scope
