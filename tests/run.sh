@@ -8862,6 +8862,7 @@ assert_eq "the recorded rollback backup really exists on disk (#435)" "$([ -f "$
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-upgrade.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-restart.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-update.sh"
+PATH="$STUBS:$PATH" source "$ROOT/tests/test-rigforge-lib-root.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-fetch-proxy.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-package-mode.sh"
 source "$ROOT/tests/test-log-redact.sh"
