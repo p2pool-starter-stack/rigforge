@@ -7,6 +7,70 @@ All notable changes to RigForge are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-29
+
+### Upgrade notes
+
+- **A new install refuses a code folder that a normal user can write to (#783, #827).**
+  On Linux, `setup` and `upgrade` install units that run as root from the RigForge folder. They now stop when a non-root user could change that code, and name the first path that fails. Make the folder root-owned, or pass `--no-root-guard` to accept it. An existing git install keeps working: it is allowed once with a warning, the allowance is recorded in `/etc/rigforge-root-guard`, and its remote upgrades continue. See [Operations › Privileges](docs/operations.md#privileges).
+- **`xmrig.randomx.mode: "auto"` picks light mode below about 2080 MiB of available memory (#683, #801).** The default stays `fast`.
+- **Environment overrides for paths and pins need `RIGFORGE_TEST_OVERRIDES=1` (#895).** They exist for the test suite. The settings documented for operators are unchanged.
+
+### Added
+
+- **Update an appliance rig over the control port (#699, #955, #956, #957).**
+  `POST :8082/update` hands a verified operating-system update to the appliance's own updater, and `GET :8082/update/status` answers with the outcome, also after the reboot. Only `ACCESS_TOKEN` and the names in the new `ACCESS_TOKENS_UPDATE` list may use them. Requests are rate-limited, a second update is refused while one runs, and a rig that is not an appliance refuses with a pointer to its git upgrade path.
+- **Restart the miner over the control port (#874, #921).**
+  `POST :8082/restart` restarts the miner, for `ACCESS_TOKEN` and the names in the new `ACCESS_TOKENS_RESTART` list. It has a cooldown and is refused during a thermal hold.
+- **Release a rig from its Pithead (#681, #954).**
+  `POST :8082/release` gives the rig a new token, revokes the old one and drops the requests the old token had staged.
+- **Package routes for Debian, Ubuntu and Homebrew (#731, #732, #782, #785, #795, #805, #806, #808, #833).**
+  The release carries a `.deb`, and a Homebrew tap is available on macOS. Installing changes nothing until you run `rigforge setup`. `upgrade`, dependency handling and remote upgrades recognize a packaged install. The signed apt feed is not live yet; [Getting Started › Choose an install route](docs/getting-started.md#choose-an-install-route) says what works today.
+- **State can live apart from the code (#780, #781, #826).**
+  `RIGFORGE_LIB` and `RIGFORGE_STATE` name the two folders. Package installs use them; a git checkout behaves as before.
+- **Per-thread CPU pins and topology evidence (#531, #773).**
+  An explicit `cpu.rx` list with one CPU per thread is accepted, and a list longer than the `threads` cap is cut to it. The support bundle includes the hardware topology that XMRig saw.
+- **Changes replaced before they ran are reported as `superseded` (#817, #961).**
+  They used to disappear without a record.
+- **A static Linux program ships in the release bundle (#708, #871).**
+  It is the first part of a port from Bash and is switched off by default. Nothing in a normal install runs it.
+
+### Changed
+
+- **The API refresh starts about a third as many programs (#818, #848)**, and the feed server and the control receiver no longer wake up twice a second (#852, #854). Both leave more of the CPU to the miner.
+- **On a root-owned code folder the worker folder stays root-owned too (#894, #895).**
+  The miner program, its checksum, the tune files and the log are no longer handed to the operator account there. `config.json` stays the operator's.
+- **HugePages boot settings survive Ubuntu cloud images (#914, #917).**
+  `setup` writes a GRUB drop-in when another drop-in would override its settings, and checks the generated boot entry. `uninstall` removes the drop-in and regenerates the boot menu (#915, #926).
+- **`uninstall` removes the control state and leaves wildcard `memlock` lines alone (#825, #835).**
+
+### Security
+
+- **Secrets stay out of program arguments, messages and world-readable files.**
+  Pool settings, the API token and staged pool passwords no longer pass through `jq` arguments (#884, #900). Token and address errors no longer repeat the rejected value (#886, #888). `config.json`, a restored `config.json` and a staged change are readable by their owner only (#837, #838, #900).
+- **The API token is sent only while the miner runs (#838).** It used to go to the local API port every 15 seconds, also with the miner stopped.
+- **A control change to a pool's proxy must send the pool password again (#895).** Otherwise a changed proxy could have received a stored password.
+- **Root no longer trusts names inside folders that another account can write.**
+  The control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config are checked before a privileged step uses them (#837, #883, #887, #900). The API firewall rules live in the root-owned unit folder (#895).
+- **A failed ownership check counts as a refusal (#978).**
+  The check on `RIGFORGE_LIB` and the check on the appliance updater accepted the folder when `id` or `find` itself failed.
+- **A slow client can no longer hold the feed server or the control receiver (#889).** A request must arrive within ten seconds.
+
+### Fixed
+
+- **The thermal watchdog works when something else is wrong (#812, #834).**
+  An unrelated error in `config.json` used to stop it, so a hot miner kept running. A miner started during a hold is now stopped again, and a `max_temp_c` with a leading zero is read correctly.
+- **`tune` and `autotune` no longer overlap, and a killed sweep no longer leaves its last candidate in place (#870).**
+- **Tuning results are compared fairly (#814, #815, #839, #843).**
+  A reading without a power figure is compared on raw hashrate, `autotune` measures a winner a second time before it adopts it, and a plain `tune` keeps the settings that an earlier run pinned.
+- **The `threads` cap respects the CPUs the service may use (#746, #764).** This closes the known issue of 1.19.0.
+- **`TUNE_` and `AUTOTUNE_` settings survive the `sudo` re-run (#823, #832).**
+- **RigForge refuses to edit a GRUB line it cannot parse and keeps the first backup (#813, #830).** The rewrite used to drop kernel parameters from such a line.
+- **A remote upgrade that could not fetch says so, and an unfinished install is run again (#816, #840).** Files that a remote upgrade creates belong to the owner of the checkout (#798, #800).
+- **The control receiver refuses the values that the applier would reject (#821, #942).**
+- **`api-refresh` reports a failed write, and `restore` saves the current `config.json` before it replaces it (#820, #841).**
+- **HugePages are sized correctly when the L3 cache is printed in GiB (#819, #831).**
+
 ## [1.19.0] - 2026-11-19
 
 ### Added

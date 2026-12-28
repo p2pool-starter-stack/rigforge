@@ -6,7 +6,7 @@ whole process, and most of it is automated.
 > **TL;DR**
 >
 > ```bash
-> git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
+> git clone --branch v1.20.0 https://github.com/p2pool-starter-stack/rigforge.git
 > cd rigforge
 > chmod +x rigforge.sh
 > sudo ./rigforge.sh
@@ -132,7 +132,7 @@ caveats print the exact commands), then run `sudo "$(command -v rigforge)" setup
 sudo's `secure_path` may not include the Homebrew prefix). There is no service block, and
 `brew upgrade rigforge` never restarts a running miner. From the first release after v1.19.0,
 `config.json`, backups and data live in `$(brew --prefix)/var/rigforge` and survive an upgrade, which
-replaces only the code. **v1.19.0, which the tap installs today, does not read that directory:** copy
+replaces only the code. **v1.19.0 does not read that directory:** copy
 `config.minimal.json` to `$(brew --prefix)/opt/rigforge/libexec/config.json` instead. Brew cannot do the root tuning (GRUB, HugePages, MSR): on Linux, that is
 `rigforge setup`'s job, and Linuxbrew's user-owned prefix is not a safe place for code that root-run units
 execute, so prefer the apt or git route on a Linux rig.
@@ -215,7 +215,7 @@ own, so each route needs its proxy set by you, and `socks5h` makes the proxy res
   `upgrade --check`, the XMRig clone and the remote-upgrade fetch use it, and a package install's
   `upgrade --check` too ([configuration](configuration.md#configuration-reference)). It does not reach
   the `git` commands you type, so save the proxy in the clone. Either clone with
-  `git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git`,
+  `git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch v1.20.0 https://github.com/p2pool-starter-stack/rigforge.git`,
   or in an existing clone run `git config http.proxy socks5h://127.0.0.1:9050`. Your `git fetch --tags` at
   each upgrade then uses it. For a tarball, add `--proxy socks5h://127.0.0.1:9050` to each `curl`.
 - **Direct download fallback.** Where a package manager cannot be routed, fetch the release tarball and
@@ -243,7 +243,7 @@ against any RandomX Stratum pool without it.
 <!-- docs-replay:clone:begin -->
 
 ```bash
-git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
+git clone --branch v1.20.0 https://github.com/p2pool-starter-stack/rigforge.git
 cd rigforge
 chmod +x rigforge.sh
 ```
