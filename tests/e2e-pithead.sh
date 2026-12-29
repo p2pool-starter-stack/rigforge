@@ -246,19 +246,15 @@ phase_worker_api() {
     else
         bad "custom token: matching Bearer failed"
     fi
-    set_cfg '.ACCESS_TOKEN = ""' && _xmrig_overlay_rows # back to the open default before the next phase
+    set_cfg '.ACCESS_TOKEN = ""' && _xmrig_overlay_rows
 }
+
+_api8081_active() { api8081 --max-time "${1:-5}" http://127.0.0.1:8081/health | jq -es 'length == 1 and .[0].service_active == true'; }
 
 phase_api_impact() {
     phase "api-impact — the sister API must not shave hashrate (#99 perf guard)"
     set_cfg '.api = "enabled"'
-    local body=""
-    for _ in 1 2 3 4 5; do
-        body=$(api8081 http://127.0.0.1:8081/health)
-        [ -n "$body" ] && break
-        sleep 3
-    done
-    if ! printf '%s' "$body" | jq -e '.service_active' >/dev/null 2>&1; then
+    if ! wait_for 40 3 _api8081_active; then
         bad "sister API did not come up on :8081 — cannot measure impact"
         return 0
     fi
@@ -286,7 +282,7 @@ phase_api_impact() {
         # shellcheck disable=SC2086
         printf '%s\n' $vals | awk '{s += $1; n++} END {if (n > 0) printf "%.1f", s / n}'
     }
-    local base loaded tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}" pairs="${E2E_API_IMPACT_PAIRS:-3}" i pair_list=() median
+    local base loaded tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}" pairs="${E2E_API_IMPACT_PAIRS:-3}" i pair_list=() median served
     local htok hauth=()
     htok=$(jq -r '.ACCESS_TOKEN // empty' "$CFG" 2>/dev/null || true)
     [ -n "$htok" ] && hauth=(-H "Authorization: Bearer $htok")
@@ -297,7 +293,12 @@ phase_api_impact() {
         done
         sleep 10
         loaded=$(sample_mean "pair $i loaded" 3 5)
+        served=$(api8081 http://127.0.0.1:8081/2/summary | jq -rs 'if length == 1 then .[0] | type else "nothing" end' 2>/dev/null || true)
         hammer_stop
+        if [ "$served" != object ]; then
+            bad "sister API did not serve /2/summary during load window $i, so nothing was measured"
+            return 0
+        fi
         if [ -z "$base" ] || [ -z "$loaded" ]; then
             bad "could not sample hashrate around load window $i (base='$base' loaded='$loaded')"
             return 0
@@ -311,15 +312,14 @@ phase_api_impact() {
     else
         bad "sister API load shaved hashrate beyond ${tol}%: median of ${pairs} interleaved pairs is ${median}% of baseline (${pair_list[*]})"
     fi
-    # Responsiveness is the OTHER half of the perf contract: the guard that stops the API shaving
-    # hashrate must not starve it either (a v1.2.0 handler took ~51s on a loaded 96-core EPYC).
-    # Bound it WHILE the miner is fully loaded.
-    local t0 t1 elapsed budget="${E2E_API_LATENCY_S:-15}"
+    local t0 t1 elapsed answered=0 budget="${E2E_API_LATENCY_S:-15}"
     t0=$(date +%s)
-    api8081 http://127.0.0.1:8081/health >/dev/null
+    ! _api8081_active "$budget" >/dev/null 2>&1 || answered=1
     t1=$(date +%s)
     elapsed=$((t1 - t0))
-    if [ "$elapsed" -lt "$budget" ]; then
+    if [ "$answered" = 0 ]; then
+        bad "sister API gave no valid /health answer within ${budget}s under load"
+    elif [ "$elapsed" -lt "$budget" ]; then
         ok "sister API answers /health in ${elapsed}s under full mining load (budget ${budget}s)"
     else
         bad "sister API too slow under load: /health took >=${budget}s — handler starved (check Nice / MaxConnections)"

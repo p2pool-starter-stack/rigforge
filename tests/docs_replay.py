@@ -14,6 +14,8 @@ from xml.etree import ElementTree
 
 PROBE_TAG = "v99.99.99"
 ALLOWED_SECOND_SOURCE = "169.254.241.3"
+READER = "docs-reader"
+CLONE = "/opt/rigforge"
 
 
 class ReplayError(Exception):
@@ -154,6 +156,10 @@ def source_commit(root):
     return result.stdout.strip()
 
 
+def as_reader(script):
+    return f"cd /\nrunuser -u {READER} -- bash -se <<'READER'\numask 002\n{script}\nREADER\n"
+
+
 def replay(root, guest, config):
     commands = recipes(root)
     commit = candidate(root)
@@ -166,23 +172,24 @@ def replay(root, guest, config):
         raise PlatformError("disposable guest is not running")
     if ElementTree.fromstring(guest.virsh("dumpxml", guest.domain)).get("type") != "kvm":
         raise PlatformError("docs replay requires a KVM guest")
-    work = guest.run("umask 022; mktemp -d /opt/rigforge-docs.XXXXXX\n", label="create guest scratch directory").strip()
+    work = guest.run(f"umask 022; useradd --create-home {READER}\n"
+                     f"printf '{READER} ALL=(ALL) NOPASSWD: ALL\\n' >/etc/sudoers.d/{READER}\n"
+                     "mktemp -d /opt/rigforge-docs.XXXXXX\n", label="create guest scratch directory").strip()
     if not re.fullmatch(r"/opt/rigforge-docs\.[A-Za-z0-9]+", work):
         raise ReplayError("invalid guest scratch directory")
     quoted = shlex.quote(work)
-    clone = f"{quoted}/rigforge"
     helper = base64.b64encode((root / "tests/e2e-docs-guest.sh").read_bytes()).decode()
     prepared = base64.b64encode(config).decode()
     guest.run(f"chmod 755 {quoted}\ncd {quoted}\nprintf %s {helper} | base64 -d >check.sh\n"
-              f"mkdir -m 700 state\n" + commands["clone"], timeout=300, label="documented clone")
-    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {prepared} | base64 -d >config.json\n", label="write prepared config")
+              f"mkdir -m 700 state\n" + as_reader(commands["clone"]), timeout=300, label="documented clone")
+    guest.run(f"cd {CLONE}\numask 077\nprintf %s {prepared} | base64 -d >config.json\nchown {READER} config.json\n", label="write prepared config")
     check = f"bash {quoted}/check.sh"
-    args = f"{quoted}/rigforge {quoted}/state"
+    args = f"{CLONE} {quoted}/state"
     guest.run(f"{check} baseline {args}\n", label="baseline check")
-    guest.run(f"cd {quoted}/rigforge\n" + commands["dry-run"], label="documented dry run")
+    guest.run(as_reader(f"cd {CLONE}\n" + commands["dry-run"]), label="documented dry run")
     guest.run(f"{check} dry-run-check {args}\n", label="dry-run check")
     print("PASS: documented clone and dry run preserved system state", flush=True)
-    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600, label="documented setup")
+    guest.run(as_reader(f"cd {CLONE}\n" + commands["setup"]), timeout=3600, label="documented setup")
     measured = guest.run(
         f"cd {quoted}\ngit clone -q https://github.com/p2pool-starter-stack/rigforge.git measure 2>&1\n"
         f"git -C measure checkout -q {source_commit(root)} 2>&1\n"
@@ -196,22 +203,22 @@ def replay(root, guest, config):
     guest.run(f"{check} installed {args}\n", timeout=600, label="installed check")
     print("PASS: reboot autostart, donation, pool, shares and read-only API", flush=True)
     guest.run(f"E2E_ALLOWLIST_ALLOWED_SOURCE={ALLOWED_SECOND_SOURCE} {check} allowlist-refuse {args}\n", timeout=300, label="allowlist refuse check")
-    guest.run("cd " + clone + "\njq --arg source " + shlex.quote(ALLOWED_SECOND_SOURCE) +
+    guest.run("cd " + CLONE + "\njq --arg source " + shlex.quote(ALLOWED_SECOND_SOURCE) +
               " '.api_allow_from = $source' config.json >config.tmp && mv config.tmp config.json\n"
               "sudo ./rigforge.sh apply\n", timeout=300, label="apply the second-source allowlist")
     guest.run(f"E2E_ALLOWLIST_ALLOWED_SOURCE={ALLOWED_SECOND_SOURCE} {check} allowlist-accept {args}\n", timeout=180, label="allowlist accept check")
-    guest.run("cd " + clone + "\njq --arg original " + shlex.quote(allow_from) +
+    guest.run("cd " + CLONE + "\njq --arg original " + shlex.quote(allow_from) +
               " '.api_allow_from = $original' config.json >config.tmp && mv config.tmp config.json\n"
               "sudo ./rigforge.sh apply\n", timeout=300, label="restore the allowlist")
     print("PASS: API allowlist refused a second source and accepted an allowed source", flush=True)
-    guest.run("cd " + clone + "\njq --arg token " + shlex.quote(token) +
+    guest.run("cd " + CLONE + "\njq --arg token " + shlex.quote(token) +
               " '.control = \"enabled\" | .control_upgrade = \"enabled\" | .ACCESS_TOKEN = $token'"
               " config.json >config.tmp && mv config.tmp config.json\n"
               "sudo ./rigforge.sh apply\n", timeout=600, label="enable control")
     guest.run(f"E2E_CONTROL_TOKEN={token} {check} control-apply {args}\n", timeout=480, label="control apply check")
     guest.run(f"E2E_CONTROL_TOKEN={token} {check} control-revert {args}\n", timeout=900, label="control rollback check")
     print("PASS: writable control path applied one change and rolled back one failing change", flush=True)
-    guest.run("cd " + clone + "\nprobe=$(git -c user.name=docs-replay -c user.email=docs-replay@localhost"
+    guest.run("cd " + CLONE + "\nprobe=$(git -c user.name=docs-replay -c user.email=docs-replay@localhost"
               " commit-tree 'HEAD^{tree}' -p HEAD -m 'docs replay upgrade probe')\n"
               "git tag " + PROBE_TAG + " \"$probe\"\n", timeout=120, label="tag the upgrade probe")
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=noop E2E_CONTROL_PROBE_TAG={PROBE_TAG} "
@@ -225,33 +232,33 @@ def replay(root, guest, config):
     guest.run(f"{check} mirror-restore {args}\n", timeout=600, label="restore origin")
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} upgraded {args}\n", timeout=900, label="upgraded check")
     print("PASS: remote upgrade from the previous release to the candidate kept shares landing", flush=True)
-    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600, label="candidate setup")
+    guest.run(as_reader(f"cd {CLONE}\n" + commands["setup"]) + "test ! -e /etc/rigforge-root-guard\n", timeout=3600, label="candidate setup")
     guest.reboot(commands["reboot"])
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} reapplied {args}\n", timeout=900, label="reapplied check")
     print("PASS: the candidate's setup re-run reserved HugePages through GRUB and survived a reboot", flush=True)
-    digest = guest.run(f"cd {quoted}/rigforge\nsha256sum config.json | awk '{{print $1}}'\n", label="config digest").strip()
+    digest = guest.run(f"cd {CLONE}\nsha256sum config.json | awk '{{print $1}}'\n", label="config digest").strip()
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ReplayError("config digest is unreadable")
-    archive = guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh backup --yes\n"
+    archive = guest.run(as_reader(f"cd {CLONE}\nsudo ./rigforge.sh backup --yes") + f"cd {CLONE}\n"
                         "ls -1 backups/rigforge-backup-*.tar.gz | sort | tail -1\n",
                         timeout=300, label="backup").strip().splitlines()[-1]
     if not re.fullmatch(r"backups/rigforge-backup-[0-9]{8}-[0-9]{6}\.tar\.gz", archive):
         raise ReplayError("backup archive path is invalid")
-    guest.run(f"cd {quoted}/rigforge\njq '.DONATION = 1' config.json >config.tmp && mv config.tmp config.json\n", label="edit config before restore")
-    guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh restore --yes {shlex.quote(archive)}\n", timeout=300, label="restore")
+    guest.run(f"cd {CLONE}\njq '.DONATION = 1' config.json >config.tmp && mv config.tmp config.json\n", label="edit config before restore")
+    guest.run(as_reader(f"cd {CLONE}\nsudo ./rigforge.sh restore --yes {shlex.quote(archive)}"), timeout=300, label="restore")
     guest.run(f"E2E_RESTORED_CONFIG_SHA256={digest} {check} restored {args}\n", timeout=120, label="restored check")
     print("PASS: backup and restore round-tripped the config", flush=True)
-    guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh uninstall --yes\n", timeout=120, label="documented uninstall")
+    guest.run(as_reader(f"cd {CLONE}\nsudo ./rigforge.sh uninstall --yes"), timeout=120, label="documented uninstall")
     guest.reboot(commands["reboot"])
     guest.run(f"{check} removed {args}\n", label="removed check")
     print("PASS: uninstall remained complete after reboot", flush=True)
     direct = base64.b64encode(json.dumps({**json.loads(config), "tor_socks5": None}).encode()).decode()
-    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {direct} | base64 -d >config.json\n", label="appliance config")
-    guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh\n", timeout=3600,
+    guest.run(f"cd {CLONE}\numask 077\nprintf %s {direct} | base64 -d >config.json\n", label="appliance config")
+    guest.run(f"cd {CLONE}\nsudo env RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh\n", timeout=3600,
               label="appliance setup")
     guest.run(f"{check} appliance {args}\n", timeout=900, label="appliance check")
     print("PASS: appliance mode ran with runtime-only units on the stock systemd guest", flush=True)
-    guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 ./rigforge.sh uninstall --yes\n", timeout=120,
+    guest.run(f"cd {CLONE}\nsudo env RIGFORGE_APPLIANCE=1 ./rigforge.sh uninstall --yes\n", timeout=120,
               label="appliance uninstall")
     guest.run(f"{check} appliance-removed {args}\n", timeout=300, label="appliance removed check")
     print("PASS: appliance uninstall left no units, processes, listeners or firewall table", flush=True)

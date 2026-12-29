@@ -246,6 +246,7 @@ done <<'CASES'
 0|0|/lib|0|refused|root refuses a directory others can write
 0|0||1|refused|root refuses when find fails
 |1||0|refused|a failed id is refused
+0|1||0|refused|an id that prints 0 and fails is refused
 zero|0||0|refused|an id that is not a number is refused
 1000|0|/lib|1|accepted|a non-root run is not checked
 CASES

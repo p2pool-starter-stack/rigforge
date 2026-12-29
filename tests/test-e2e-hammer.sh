@@ -111,7 +111,39 @@ assert_eq "api-impact median: a zero baseline is an error" "$(api_impact_median_
 assert_eq "api-impact median: a dropped pair among valid ones is an error" "$(api_impact_median_pct 3 100:100 0:5 100:100 >/dev/null 2>&1 && echo pass || echo fail)" fail
 assert_eq "api-impact median: an invalid pair prints no median" "$(api_impact_median_pct 3 0:5 2>/dev/null || true)" invalid
 
-PHI2926="$(sed -n '/^phase_api_impact()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
+PHI2926="$(sed -n '/^_api8081_active()/p; /^phase_api_impact()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
+source "$ROOT/tests/e2e-wait.sh"
+phase_api_impact_health() {
+    (
+        eval "$PHI2926"
+        ASKED=$(mktemp) LATE=$1 DOWN=${2:-}
+        phase() { :; }
+        set_cfg() { :; }
+        hammer_start() { :; }
+        hammer_stop() { :; }
+        api8081() {
+            local answers
+            case "$DOWN:$*" in all:* | summary:*/2/summary) return 0 ;; *:*/2/summary) echo '{}' && return 0 ;; esac
+            echo >>"$ASKED"
+            answers=$(wc -l <"$ASKED")
+            [ "$DOWN" != health ] || [ "$answers" -lt 2 ] || return 0
+            printf '{"service_active":%s}' "$([ "$answers" -gt "$LATE" ] && echo true || echo false)"
+        }
+        sleep() { SECONDS=$((SECONDS + $1)); }
+        live_hashrate() { [ -z "$DOWN" ] || echo 100; }
+        ok() { echo "ok: $1"; }
+        bad() { echo "bad: $1"; }
+        phase_api_impact 2>/dev/null
+        rm -f "$ASKED"
+    )
+}
+assert_contains "api-impact phase: a stale first health answer is asked again (#978)" "$(phase_api_impact_health 6)" "ok: sister API serving"
+assert_contains "api-impact phase: a miner that never reads active goes red (#978)" "$(phase_api_impact_health 1000)" "bad: sister API did not come up"
+assert_contains "api-impact phase: an API that never answers goes red (#978)" "$(phase_api_impact_health 0 all)" "bad: sister API did not come up"
+assert_contains "api-impact phase: an API that serves nothing under load goes red (#978)" "$(phase_api_impact_health 0 summary)" "bad: sister API did not serve /2/summary"
+assert_contains "api-impact phase: an API that stops answering under load goes red (#978)" "$(phase_api_impact_health 0 health)" "bad: sister API gave no valid /health answer"
+assert_absent "api-impact phase: an API that answers throughout stays green (#978)" "$(phase_api_impact_health 0 none)" "bad:"
+assert_eq "api-impact phase: the readiness wait and its last request end within 45s (#978)" "$(sed -n 's/.*wait_for \([0-9]*\) 3 _api8081_active.*/\1/p' <<<"$PHI2926")+$(sed -n 's/^_api8081_active.*{1:-\([0-9]*\)}.*/\1/p' <<<"$PHI2926")" "40+5"
 phase_api_impact_run() {
     (
         eval "$PHI2926"
@@ -119,11 +151,6 @@ phase_api_impact_run() {
         phase() { :; }
         set_cfg() { :; }
         api8081() { echo '{"service_active":true}'; }
-        jq() {
-            if [ "$1" = -r ]; then return 0; fi
-            cat >/dev/null
-            return 0
-        }
         sleep() { :; }
         live_hashrate() { awk -v b="$BASE" -v h="$HON" -v s="$SHAVE" 'BEGIN{printf "%.1f", h ? b * (1 - s / 100) : b}'; }
         hammer_start() { HON=1; }
@@ -152,11 +179,6 @@ phase_api_impact_windowed() {
         phase() { :; }
         set_cfg() { :; }
         api8081() { echo '{"service_active":true}'; }
-        jq() {
-            if [ "$1" = -r ]; then return 0; fi
-            cat >/dev/null
-            return 0
-        }
         sleep() { echo $(($(cat "$CLK") + $1)) >"$CLK"; }
         hammer_start() { echo "$(cat "$CLK") open" >>"$IV"; }
         hammer_stop() { echo "$(cat "$CLK") close" >>"$IV"; }

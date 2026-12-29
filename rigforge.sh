@@ -92,15 +92,11 @@ LEGACY_APPLIANCE_UNIT="${RIGFORGE_LEGACY_APPLIANCE_UNIT:-/run/systemd/system/xmr
 CONFIG_META_FILE="${RIGFORGE_CONFIG_META:-$(_state_dir)/.rigforge-config-meta.json}"
 REBOOT_REQUIRED=false
 SERVICE_INSTALLED=false
-# True when the caller owns service restart; install_service then only writes/reloads/enables (#413).
 SERVICE_NO_START=false
-XMRIG_VERSION="${XMRIG_VERSION:-v6.26.0}"
-XMRIG_COMMIT="${XMRIG_COMMIT:-b2ca72480c58d197e18c885d9fc1a0c8d517e60a}"
-# Set to false when the pinned XMRig commit is already built, so a re-run/upgrade skips the (slow)
-# recompile and the service restart — making re-runs idempotent (#4).
+XMRIG_VERSION="${XMRIG_VERSION:-v6.27.0}"
+XMRIG_COMMIT="${XMRIG_COMMIT:-be97bc8f864fdd94b1c336c8ee62136578f0b080}"
 XMRIG_REBUILD=true
 
-# Persist appliance behavior; recognize pre-marker Pithead installs by their runtime-only miner unit.
 RIGFORGE_APPLIANCE="${RIGFORGE_APPLIANCE:-$({ [ -d "$APPLIANCE_MARKER" ] || { [ -f "$LEGACY_APPLIANCE_UNIT" ] && [ ! -e /etc/systemd/system/xmrig.service ]; }; } && printf 1 || printf 0)}"
 if [ "$RIGFORGE_APPLIANCE" = 1 ]; then
     # Preset only — an explicit SYSTEMD_DIR in the environment (the test sandbox) still wins, and
@@ -3446,12 +3442,9 @@ backup() {
     local wr included="config.json" f
     wr=$(_worker_root_from_config)
     STAGE_DIR=$(mktemp -d)
-    # Cleanup is armed the moment the temp dir exists — a set -e abort anywhere below (disk full,
-    # tar failure) must not leak this secret-bearing staging content (config.json, tokens). Same
-    # EXIT-trap treatment tune() got in #135. (#353)
-    trap 'rm -rf "$STAGE_DIR"' EXIT
+    BUNDLE_TMP=""
+    trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     cp "$CONFIG_JSON" "$STAGE_DIR/config.json"
-    # The tuning files live under the worker root; include whichever exist (a fresh worker has none yet).
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
         if [ -n "$wr" ] && [ -f "$wr/$f" ]; then
             cp "$wr/$f" "$STAGE_DIR/$f"
@@ -3465,12 +3458,14 @@ backup() {
     mkdir -p "$(_state_dir)/backups"
     stamp=$(date +%Y%m%d-%H%M%S)
     archive="$(_state_dir)/backups/rigforge-backup-$stamp.tar.gz"
-    (umask 077 && tar -czf "$archive" -C "$STAGE_DIR" .)
-    chmod 600 "$archive" 2>/dev/null || true
+    BUNDLE_TMP=$(mktemp "$(_state_dir)/backups/.rigforge-backup.XXXXXX")
+    (umask 077 && tar -czf - -C "$STAGE_DIR" . >"$BUNDLE_TMP")
+    _bundle_publish "$BUNDLE_TMP" "$archive" || error "Could not create the backup $archive (it may already exist); nothing was overwritten."
+    rm -f "$BUNDLE_TMP"
 
     log "Backed up: $included"
     log "Saved to:  $archive"
-    log "Restore with: $0 restore $archive"
+    log "Restore with: $([ "$(id -u)" != 0 ] || echo "sudo ")$0 restore $archive"
 }
 
 restore() {

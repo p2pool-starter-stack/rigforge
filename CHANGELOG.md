@@ -12,7 +12,9 @@ All notable changes to RigForge are documented here. The format is based on
 ### Upgrade notes
 
 - **A new install refuses a code folder that a normal user can write to (#783, #827).**
-  On Linux, `setup` and `upgrade` install units that run as root from the RigForge folder. They now stop when a non-root user could change that code, and name the first path that fails. Make the folder root-owned, or pass `--no-root-guard` to accept it. An existing git install keeps working: it is allowed once with a warning, the allowance is recorded in `/etc/rigforge-root-guard`, and its remote upgrades continue. See [Operations › Privileges](docs/operations.md#privileges).
+  On Linux, `setup` and `upgrade` install units that run as root from the RigForge folder. They now stop when a non-root user could change that code, and name the first path that fails. Clone with `sudo` into `/opt`, as [Getting Started](docs/getting-started.md) now shows, or pass `--no-root-guard` to accept the folder as it is. An existing git install keeps working: it is allowed once with a warning, the allowance is recorded in `/etc/rigforge-root-guard`, and its remote upgrades continue. See [Operations › Privileges](docs/operations.md#privileges).
+- **Homebrew: save your configuration before you upgrade from 1.19.0 or older.**
+  Those releases keep `config.json` and the backups inside the folder that `brew upgrade` replaces. The steps are in [Getting Started › Upgrading brew](docs/getting-started.md#upgrading-brew-from-v1190-or-older). From this release on, both survive an upgrade.
 - **`xmrig.randomx.mode: "auto"` picks light mode below about 2080 MiB of available memory (#683, #801).** The default stays `fast`.
 - **Environment overrides for paths and pins need `RIGFORGE_TEST_OVERRIDES=1` (#895).** They exist for the test suite. The settings documented for operators are unchanged.
 
@@ -37,6 +39,8 @@ All notable changes to RigForge are documented here. The format is based on
 
 ### Changed
 
+- **XMRig 6.27.0 (#982, #983).**
+  `setup` and `upgrade` build it from source. It switches to Monero's next RandomX version by itself when the network does. Hashrate on an AMD EPYC test rig is the same as with 6.26.0. Solo mining with `daemon-zmq-port` is not tested with this version.
 - **The API refresh starts about a third as many programs (#818, #848)**, and the feed server and the control receiver no longer wake up twice a second (#852, #854). Both leave more of the CPU to the miner.
 - **On a root-owned code folder the worker folder stays root-owned too (#894, #895).**
   The miner program, its checksum, the tune files and the log are no longer handed to the operator account there. `config.json` stays the operator's.
@@ -51,7 +55,7 @@ All notable changes to RigForge are documented here. The format is based on
 - **The API token is sent only while the miner runs (#838).** It used to go to the local API port every 15 seconds, also with the miner stopped.
 - **A control change to a pool's proxy must send the pool password again (#895).** Otherwise a changed proxy could have received a stored password.
 - **Root no longer trusts names inside folders that another account can write.**
-  The control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config are checked before a privileged step uses them (#837, #883, #887, #900). The API firewall rules live in the root-owned unit folder (#895).
+  The control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config are checked before a privileged step uses them (#837, #883, #887, #900). `backup`, `restore` and `support-bundle` can be run with `sudo` for the same reason: they do not replace an existing archive or write through a link (#978, #981). The API firewall rules live in the root-owned unit folder (#895).
 - **A failed ownership check counts as a refusal (#978).**
   The check on `RIGFORGE_LIB` and the check on the appliance updater accepted the folder when `id` or `find` itself failed.
 - **A slow client can no longer hold the feed server or the control receiver (#889).** A request must arrive within ten seconds.

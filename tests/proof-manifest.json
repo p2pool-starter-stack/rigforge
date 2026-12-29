@@ -1277,7 +1277,7 @@
             "make -j\"$(nproc)\" >/dev/null",
             "bash scripts/xmrig-bump.sh prepare \"$branch\" \"$CURRENT\" \"$TAG\" \"$COMMIT\""
           ],
-          "digest": "89c7f413ab96b14c4a2e33f73fca3081cd04ddd9a58162aaaf419453a76b64b4",
+          "digest": "c7f4fd163705011fb348e323e1e4cf38aeb7d36fde2e77e44a7f8cc5528ed31c",
           "files": [
             "scripts/file-security-issue.sh",
             "scripts/xmrig-bump.sh"
@@ -1666,6 +1666,7 @@
       "tests/test-proof-manifest.sh",
       "tests/test-randomx-mode.sh",
       "tests/test-release-bundle.sh",
+      "tests/test-restore-write.sh",
       "tests/test-revision-key.sh",
       "tests/test-root-guard.sh",
       "tests/test-root-input-hardening.sh",
