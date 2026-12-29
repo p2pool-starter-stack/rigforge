@@ -1776,8 +1776,6 @@ assert_rc "prune is set -e safe with no archives" "$?" "0"
 bash "$ROOT/tests/test-root-input-hardening.sh" "$SCRIPT" >/dev/null 2>&1 && ok "swap marker, restore archive and benchmark config inputs are validated" || bad "swap marker, restore archive and benchmark config inputs are validated" "regression failed"
 bash "$ROOT/tests/test-restore-write.sh" "$SCRIPT" >/dev/null 2>&1 && ok "restore and backup never write through a link" || bad "restore and backup never write through a link" "regression failed"
 
-# Idempotent re-runs / upgrade (#4): a build already at the pinned commit is detected and the slow
-# recompile + restart are skipped, so re-running is a fast no-op and `upgrade` only acts on a bump.
 echo "== unit: xmrig_already_built detection (#4) =="
 b="$(mktemp -d "$SANDBOX/built.XXXXXX")"
 mkdir -p "$b/xmrig/build"

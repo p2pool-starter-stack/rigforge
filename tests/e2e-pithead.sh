@@ -246,7 +246,7 @@ phase_worker_api() {
     else
         bad "custom token: matching Bearer failed"
     fi
-    set_cfg '.ACCESS_TOKEN = ""' && _xmrig_overlay_rows # back to the open default before the next phase
+    set_cfg '.ACCESS_TOKEN = ""' && _xmrig_overlay_rows
 }
 
 _api8081_active() { api8081 --max-time "${1:-5}" http://127.0.0.1:8081/health | jq -es 'length == 1 and .[0].service_active == true'; }
