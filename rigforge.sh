@@ -3447,10 +3447,8 @@ backup() {
     wr=$(_worker_root_from_config)
     STAGE_DIR=$(mktemp -d)
     BUNDLE_TMP=""
-    # Armed at once, so an abort below never leaves the staged secrets behind (#353).
     trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     cp "$CONFIG_JSON" "$STAGE_DIR/config.json"
-    # The tuning files live under the worker root; include whichever exist (a fresh worker has none yet).
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
         if [ -n "$wr" ] && [ -f "$wr/$f" ]; then
             cp "$wr/$f" "$STAGE_DIR/$f"

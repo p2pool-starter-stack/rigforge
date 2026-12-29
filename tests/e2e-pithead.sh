@@ -312,9 +312,6 @@ phase_api_impact() {
     else
         bad "sister API load shaved hashrate beyond ${tol}%: median of ${pairs} interleaved pairs is ${median}% of baseline (${pair_list[*]})"
     fi
-    # Responsiveness is the OTHER half of the perf contract: the guard that stops the API shaving
-    # hashrate must not starve it either (a v1.2.0 handler took ~51s on a loaded 96-core EPYC).
-    # Bound it WHILE the miner is fully loaded.
     local t0 t1 elapsed answered=0 budget="${E2E_API_LATENCY_S:-15}"
     t0=$(date +%s)
     ! _api8081_active "$budget" >/dev/null 2>&1 || answered=1

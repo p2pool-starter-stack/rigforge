@@ -169,7 +169,10 @@ mkdir -p "$wr/xmrig/build"
 topo() { (
     source "$SCRIPT"
     id() { echo "${TOPO_UID-1000}"; }
-    [ -z "${TOPO_SAFE:-}" ] || _rg_chain_unsafe() { [ "$TOPO_SAFE" = no ]; }
+    [ -z "${TOPO_SAFE:-}" ] || _rg_chain_unsafe() {
+        printf '%s\n' "$1" >>"$TMP/topology-paths"
+        [ "$TOPO_SAFE" = no ]
+    }
     _bundle_topology "$wr" "$TMP/topology.xml"
 ); }
 rm -f "$TMP/topology.xml"
@@ -187,6 +190,7 @@ eq 'a miner that exports nothing is not collected' "$?" 1
 eq 'a miner that exports nothing is named' "$out" export-failed
 cat >"$wr/xmrig/build/xmrig" <<'XMRIG'
 #!/bin/sh
+printf '%s\n' "$0" >>"${TOPO_RAN:-/dev/null}"
 [ "$1" = --help ] && echo "  --export-topology" && exit 0
 out="$(cd "$(dirname "$0")" && pwd)/topology.xml"
 echo "<topology/>" >"$out"
@@ -206,6 +210,11 @@ done
 rm -f "$TMP/topology.xml"
 out="$(TOPO_UID=0 TOPO_SAFE=yes topo)"
 eq 'a root bundle collects from a root-only miner' "$?:$(cat "$TMP/topology.xml" 2>/dev/null)" '0:<topology/>'
+mv "$wr/xmrig/build" "$TMP/linked-build" && ln -s "$TMP/linked-build" "$wr/xmrig/build"
+rm -f "$TMP/topology-paths"
+TOPO_UID=0 TOPO_SAFE=yes TOPO_RAN="$TMP/topology-paths" topo >/dev/null
+eq 'a root bundle checks and runs a linked build at its real path' "$(sort -u "$TMP/topology-paths")" "$(cd -P "$TMP/linked-build" && pwd)/xmrig"
+rm "$wr/xmrig/build" && mv "$TMP/linked-build" "$wr/xmrig/build"
 mv "$wr/xmrig/build/xmrig" "$wr/xmrig/real" && ln -s "$wr/xmrig/real" "$wr/xmrig/build/xmrig"
 out="$(TOPO_UID=0 TOPO_SAFE=yes topo)"
 eq 'a root bundle skips a miner that is a link' "$?:$out" 1:miner-not-root-owned

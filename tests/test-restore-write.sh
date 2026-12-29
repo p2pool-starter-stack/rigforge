@@ -35,13 +35,14 @@ put_case() {
         REAL_USER=$2 KEEPS=$3 PUT_UID=$4
         id() { printf '%s\n' "$PUT_UID"; }
         _rg_keeps_root() { [ "$KEEPS" = yes ]; }
+        [ "$1" != link-returns ] || rm() { :; }
         sudo() {
             if [ "$1" = -u ]; then printf 'as-%s ' "$2" && shift 2; else printf 'as-root '; fi
             "$@"
         }
         rc=0
         _restore_put "$pc/src" "$pc/worker" tune-overrides.json || rc=$?
-        printf 'rc=%s' "$rc"
+        printf 'rc=%s' "$((rc != 0))"
     )
     PUT_FILE=$([ -L "$pc/worker/tune-overrides.json" ] && echo link || jq -r .cpu.rx "$pc/worker/tune-overrides.json")
     [ "$(cat "$pc/outside")" = keep ] || bad "put-$1: the restore wrote through a link"
@@ -55,6 +56,7 @@ expect_put sudo-only rfop yes 1000 'as-root as-root as-root as-root rc=0|4'
 expect_put operator rfop no 1000 'rc=0|4'
 expect_put root-elsewhere rfop no 0 'as-rfop as-rfop as-rfop as-rfop rc=0|4'
 expect_put root-login root no 0 'rc=0|4'
+expect_put link-returns root no 0 'rc=1|link'
 
 backup_link() {
     local fr="$TEST_DIR/fr-backup"
