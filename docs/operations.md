@@ -13,14 +13,14 @@ reference](#commands) is below.
 | I want to… | Command | What happens |
 |---|---|---|
 | Change a setting (pool, rig name, TLS, failover) | edit `config.json`, then `sudo ./rigforge.sh apply` | Regenerates the live config and restarts. No rebuild. A miner that is deliberately stopped stays stopped. |
-| Upgrade to a new release | `sudo git fetch --tags && sudo git checkout vX.Y.Z && sudo ./rigforge.sh upgrade` | Regenerates the live config, reinstalls the units and restarts (and re-tunes); rebuilds XMRig for a changed pin, a missing/nonzero compiled-minimum marker, or a failed binary checksum. See [the note below](#upgrading-xmrig-check-out-the-new-release-and-redeploy). |
+| Upgrade to a new release | `sudo git fetch --tags && sudo git checkout vX.Y.Z && sudo ./rigforge.sh upgrade` | In a clone that belongs to you, leave out `sudo` before `git`. Regenerates the live config, reinstalls the units and restarts (and re-tunes); rebuilds XMRig for a changed pin, a missing/nonzero compiled-minimum marker, or a failed binary checksum. See [the note below](#upgrading-xmrig-check-out-the-new-release-and-redeploy). |
 | Run a live tune now | `sudo ./rigforge.sh tune --now` | One live pass against the running miner; keeps the best prefetch mode if it wins. Linux only. |
 | Check the worker is healthy | `sudo ./rigforge.sh doctor` | HugePages, MSR, governor, service, pool connection, with a fix hint for anything off. |
 | Watch it mining | `./rigforge.sh logs` | Live logs, no root needed; `Ctrl-C` stops following (the miner keeps running). |
 | Stop / start / restart | `sudo ./rigforge.sh stop` · `start` · `restart` | Control the miner service. |
 | Quick correctness and speed check | `sudo ./rigforge.sh bench` | Offline benchmark; requires a verified hash and reports H/s. |
 | Confirm BIOS stability | `sudo ./rigforge.sh stress --minutes 30` | Linux offline load test; reports pass/fail and peak temperature. |
-| Save config + tuning | `./rigforge.sh backup` | Snapshots the only hard-to-recreate state to `./backups`. No root needed. |
+| Save config + tuning | `sudo ./rigforge.sh backup` | Snapshots the only hard-to-recreate state to `./backups`. In a clone that belongs to you, leave out `sudo`. |
 
 > On macOS, drop the `sudo` (the privileged steps are Linux-only) and run `./rigforge.sh restart` after
 > `apply` to pick up changes. `doctor` and the live re-tunes (`tune --now`, `tune --live`) are Linux-only.
@@ -497,7 +497,7 @@ Everything else works anywhere: `setup`, `apply`, `bench`, the offline `tune`, `
 `sudo ./rigforge.sh support-bundle` (without `sudo` in a clone that belongs to you) collects what a maintainer needs — `doctor` output,
 version, both configs (structurally redacted: token and pool password removed, pool user/wallet
 masked to first-4…last-4), the five logging values in effect (`xmrig-logging.json`), a 500-line miner-log tail, tuning files, unit files, hardware basics, and
-XMRig's hwloc topology (`xmrig-topology.xml`, from `xmrig --export-topology`, which XMRig writes next to its binary; RigForge moves it into the bundle and leaves nothing in the build directory. When the miner is not built, the flag is missing or the export fails, for example without hwloc or without write access to the build directory, the reason is listed under `not_collected` in `manifest.json`) —
+XMRig's hwloc topology (`xmrig-topology.xml`, from `xmrig --export-topology`, which XMRig writes next to its binary; RigForge moves it into the bundle and leaves nothing in the build directory. When the miner is not built, the flag is missing or the export fails, for example without hwloc or without write access to the build directory, or when it runs as root and someone else could change the miner, the reason is listed under `not_collected` in `manifest.json`) —
 into a mode-600 tarball next to the script. The tarball is written to a private temporary file and linked to its final name only when complete, so an existing file of the same name (two bundles in the same second) is never overwritten or made readable: the command stops and says so. A tuning file or miner log that is a symbolic link is not followed; it is listed under `not_collected` as `<name>(not-regular-file)`. It never collects the journal, shell history, or
 unredacted configs, and never uploads anything. Extract and review it before attaching to a
 public issue.
@@ -667,14 +667,15 @@ manifest (RigForge version + source host). Back up after first-run setup and aga
 `restore` puts it back. Point it at an archive:
 
 ```bash
-./rigforge.sh restore ./backups/rigforge-backup-20260101-120000.tar.gz   # prompts; -y to skip
+sudo ./rigforge.sh restore ./backups/rigforge-backup-20260101-120000.tar.gz   # prompts; -y to skip; no sudo in a clone that belongs to you
 sudo ./rigforge.sh setup            # rebuild + apply (or 'apply' if XMRig is already built)
 ```
 
 Restore overwrites `config.json` and the tuning on the current machine (so it prompts first), then tells
 you to run `setup`/`apply` to put the restored config into effect. Before it overwrites, restore saves the
 current config to `config-backups/`, the same folder the control path uses, and the newest 20 files are
-kept. Restore therefore needs to be able to write next to `config.json`.
+kept. Restore therefore needs to be able to write next to `config.json`. It writes the tuning as root only
+into a worker folder that only root can change, and with your own rights into any other.
 
 ### Two reasons to use it
 

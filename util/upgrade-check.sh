@@ -1,6 +1,22 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 
+_upgrade_git_recipe() {
+    local dir git=git owner reason=""
+    dir=$(_lib_dir)
+    if ! owner=$(find -H "$dir" -maxdepth 0 -user root 2>/dev/null); then
+        reason="the owner of $dir cannot be read"
+    elif [ -n "$owner" ]; then
+        git="sudo git"
+        [ "$OS_TYPE" != Linux ] || reason=$(_rg_tree_unsafe "$dir") || reason=""
+    fi
+    if [ -n "$reason" ]; then
+        warn "Update: $reason, so do not run git as root in $dir. Fix the ownership first (docs/operations.md, Privileges), then run '$0 upgrade --check' again."
+        return 0
+    fi
+    log "Update: cd $dir && $git fetch --tags && $git checkout v$1 && sudo $0 upgrade  (development checkouts on a branch: $git pull && sudo $0 upgrade)"
+}
+
 _upgrade_check() {
     local local_v remote_v url body highest via=""
     local_v=$(tr -d '[:space:]' <"$(_lib_dir)/VERSION" 2>/dev/null || true)
@@ -35,9 +51,7 @@ _upgrade_check() {
         if _package_install; then
             log "Update: $(_package_upgrade_cmd)"
         else
-            local git=git
-            [ -z "$(find -H "$(_lib_dir)" -maxdepth 0 -user root 2>/dev/null)" ] || git="sudo git"
-            log "Update: cd $(_lib_dir) && $git fetch --tags && $git checkout v$remote_v && sudo $0 upgrade  (development checkouts on a branch: git pull && sudo $0 upgrade)"
+            _upgrade_git_recipe "$remote_v"
         fi
     else
         log "RigForge $local_v is ahead of the latest release ($remote_v) — development build."

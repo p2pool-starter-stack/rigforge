@@ -6,8 +6,8 @@ whole process, and most of it is automated.
 > **TL;DR**
 >
 > ```bash
-> cd /opt
-> sudo git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
+> cd /opt &&
+> sudo git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git &&
 > cd rigforge
 > sudo ./rigforge.sh
 > ```
@@ -46,7 +46,7 @@ You don't need to install build dependencies yourself. RigForge installs the too
 |---|---|---|---|
 | Install | key and source below, then `sudo apt install rigforge` | tap and install below | [section 2](#2-get-the-code) |
 | First run | `sudo rigforge setup` | `sudo "$(command -v rigforge)" setup` | `sudo ./rigforge.sh` |
-| Upgrade | `sudo apt update && sudo apt upgrade rigforge` | `brew update && brew upgrade rigforge`; from v1.19.0 or older, [back up first](#upgrading-brew-from-v1190-or-older) | git: `sudo git fetch --tags && sudo git checkout vX.Y.Z`, then `sudo ./rigforge.sh upgrade`. Tarball: [these steps](#upgrading-a-tarball-tree) |
+| Upgrade | `sudo apt update && sudo apt upgrade rigforge` | `brew update && brew upgrade rigforge`; from v1.19.0 or older, [back up first](#upgrading-brew-from-v1190-or-older) | git: `sudo git fetch --tags && sudo git checkout vX.Y.Z`, then `sudo ./rigforge.sh upgrade` (no `sudo` before `git` in a clone that belongs to you). Tarball: [these steps](#upgrading-a-tarball-tree) |
 | Hold | `sudo apt-mark hold rigforge` (undo: `unhold`) | `brew pin rigforge` (undo: `unpin`) | stay on your tag |
 | Remove | `sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge` | macOS: `rigforge disable`, then `rigforge stop`. Linux after setup: `sudo "$(command -v rigforge)" uninstall`. Then `brew uninstall rigforge` | Linux: `sudo ./rigforge.sh uninstall`. macOS: `./rigforge.sh disable`, then `./rigforge.sh stop` |
 | Purge | `sudo rigforge uninstall` if you ran setup, then `sudo apt purge rigforge` | remove, then `brew untap p2pool-starter-stack/rigforge` and `rm -rf "$(brew --prefix)/var/rigforge"` | remove, then delete the directory, which takes `config.json` with it |
@@ -204,7 +204,8 @@ own, so each route needs its proxy set by you, and `socks5h` makes the proxy res
   `socks5` sends the miner's own connection there; leave `socks5` out only for a pool on your own LAN
   ([configuration](configuration.md#configuration-reference)). The exception is `jq`, which `setup` installs
   before it can read the file, so install it through the proxy first (on Linux, with the apt file below in
-  place, `sudo apt update && sudo apt install jq`).
+  place, `sudo apt update && sudo apt install jq`). In a clone that belongs to root, make the file yours
+  first with `sudo install -m 600 -o "$USER" /dev/null config.json`, then edit it without `sudo`.
 - **apt.** Write `/etc/apt/apt.conf.d/90rigforge-tor` with the two lines
   `Acquire::http::Proxy "socks5h://127.0.0.1:9050/";` and `Acquire::https::Proxy "socks5h://127.0.0.1:9050/";`,
   then run the key `curl` above with `--proxy socks5h://127.0.0.1:9050`. apt fails when the proxy is down;
@@ -215,9 +216,9 @@ own, so each route needs its proxy set by you, and `socks5h` makes the proxy res
   `upgrade --check`, the XMRig clone and the remote-upgrade fetch use it, and a package install's
   `upgrade --check` too ([configuration](configuration.md#configuration-reference)). It does not reach
   the `git` commands you type, so save the proxy in the clone. Either clone with
-  `sudo git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git`,
+  `cd /opt && sudo git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git`,
   or in an existing clone run `sudo git config http.proxy socks5h://127.0.0.1:9050`. Your `sudo git fetch --tags` at
-  each upgrade then uses it. For a tarball, add `--proxy socks5h://127.0.0.1:9050` to each `curl`.
+  each upgrade then uses it. In a clone that belongs to you, leave out `sudo` in both. For a tarball, add `--proxy socks5h://127.0.0.1:9050` to each `curl`.
 - **Direct download fallback.** Where a package manager cannot be routed, fetch the release tarball and
   `SHA256SUMS` from the [releases page](https://github.com/p2pool-starter-stack/rigforge/releases) through
   the proxy (`curl --proxy socks5h://127.0.0.1:9050 -LO <url>`), then verify with
@@ -243,16 +244,16 @@ against any RandomX Stratum pool without it.
 <!-- docs-replay:clone:begin -->
 
 ```bash
-cd /opt
-sudo git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
+cd /opt &&
+sudo git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git &&
 cd rigforge
 ```
 
 <!-- docs-replay:clone:end -->
 
 On Linux, clone with `sudo` into a folder that only root can change, such as `/opt`. `setup` installs
-services that run this code as root, so it refuses a clone in your home folder and names the first path
-that fails ([Privileges](operations.md#privileges)). The clone belongs to root, so use `sudo` for `git`,
+services that run this code as root, so from v1.20.0 on it refuses a clone in your home folder and names
+the first path that fails ([Privileges](operations.md#privileges)). The clone belongs to root, so use `sudo` for `git`,
 `backup`, `restore` and `support-bundle`. `setup` gives `config.json` to you, so you can edit it without
 `sudo`. On macOS, clone into your home folder and leave out `sudo` before `git`.
 

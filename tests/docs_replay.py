@@ -239,13 +239,13 @@ def replay(root, guest, config):
     digest = guest.run(f"cd {CLONE}\nsha256sum config.json | awk '{{print $1}}'\n", label="config digest").strip()
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ReplayError("config digest is unreadable")
-    archive = guest.run(f"cd {CLONE}\nsudo ./rigforge.sh backup --yes\n"
+    archive = guest.run(as_reader(f"cd {CLONE}\nsudo ./rigforge.sh backup --yes") + f"cd {CLONE}\n"
                         "ls -1 backups/rigforge-backup-*.tar.gz | sort | tail -1\n",
                         timeout=300, label="backup").strip().splitlines()[-1]
     if not re.fullmatch(r"backups/rigforge-backup-[0-9]{8}-[0-9]{6}\.tar\.gz", archive):
         raise ReplayError("backup archive path is invalid")
     guest.run(f"cd {CLONE}\njq '.DONATION = 1' config.json >config.tmp && mv config.tmp config.json\n", label="edit config before restore")
-    guest.run(f"cd {CLONE}\nsudo ./rigforge.sh restore --yes {shlex.quote(archive)}\n", timeout=300, label="restore")
+    guest.run(as_reader(f"cd {CLONE}\nsudo ./rigforge.sh restore --yes {shlex.quote(archive)}"), timeout=300, label="restore")
     guest.run(f"E2E_RESTORED_CONFIG_SHA256={digest} {check} restored {args}\n", timeout=120, label="restored check")
     print("PASS: backup and restore round-tripped the config", flush=True)
     guest.run(as_reader(f"cd {CLONE}\nsudo ./rigforge.sh uninstall --yes"), timeout=120, label="documented uninstall")

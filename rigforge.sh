@@ -3446,10 +3446,9 @@ backup() {
     local wr included="config.json" f
     wr=$(_worker_root_from_config)
     STAGE_DIR=$(mktemp -d)
-    # Cleanup is armed the moment the temp dir exists — a set -e abort anywhere below (disk full,
-    # tar failure) must not leak this secret-bearing staging content (config.json, tokens). Same
-    # EXIT-trap treatment tune() got in #135. (#353)
-    trap 'rm -rf "$STAGE_DIR"' EXIT
+    BUNDLE_TMP=""
+    # Armed at once, so an abort below never leaves the staged secrets behind (#353).
+    trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     cp "$CONFIG_JSON" "$STAGE_DIR/config.json"
     # The tuning files live under the worker root; include whichever exist (a fresh worker has none yet).
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
@@ -3465,12 +3464,14 @@ backup() {
     mkdir -p "$(_state_dir)/backups"
     stamp=$(date +%Y%m%d-%H%M%S)
     archive="$(_state_dir)/backups/rigforge-backup-$stamp.tar.gz"
-    (umask 077 && tar -czf "$archive" -C "$STAGE_DIR" .)
-    chmod 600 "$archive" 2>/dev/null || true
+    BUNDLE_TMP=$(mktemp "$(_state_dir)/backups/.rigforge-backup.XXXXXX")
+    (umask 077 && tar -czf - -C "$STAGE_DIR" . >"$BUNDLE_TMP")
+    _bundle_publish "$BUNDLE_TMP" "$archive" || error "Could not create the backup $archive (it may already exist); nothing was overwritten."
+    rm -f "$BUNDLE_TMP"
 
     log "Backed up: $included"
     log "Saved to:  $archive"
-    log "Restore with: $0 restore $archive"
+    log "Restore with: $([ "$(id -u)" != 0 ] || echo "sudo ")$0 restore $archive"
 }
 
 restore() {

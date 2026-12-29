@@ -168,6 +168,8 @@ wr="$TMP/bundle-wr"
 mkdir -p "$wr/xmrig/build"
 topo() { (
     source "$SCRIPT"
+    id() { echo "${TOPO_UID-1000}"; }
+    [ -z "${TOPO_SAFE:-}" ] || _rg_chain_unsafe() { [ "$TOPO_SAFE" = no ]; }
     _bundle_topology "$wr" "$TMP/topology.xml"
 ); }
 rm -f "$TMP/topology.xml"
@@ -196,6 +198,17 @@ out="$(cd "$TMP" && topo)"
 eq 'a topology written next to the miner is collected' "$?" 0
 eq 'the collected topology is the fresh export, not a stale file' "$(cat "$TMP/topology.xml")" '<topology/>'
 if [ ! -e "$wr/xmrig/build/topology.xml" ]; then ok 'the export leaves no file in the build tree'; else bad 'the export leaves no file in the build tree' 'topology.xml remains'; fi
+
+for uid in 0 ''; do
+    out="$(TOPO_UID=$uid TOPO_SAFE=no topo)"
+    eq "a root bundle skips a miner others can change (uid '$uid')" "$?:$out" 1:miner-not-root-owned
+done
+rm -f "$TMP/topology.xml"
+out="$(TOPO_UID=0 TOPO_SAFE=yes topo)"
+eq 'a root bundle collects from a root-only miner' "$?:$(cat "$TMP/topology.xml" 2>/dev/null)" '0:<topology/>'
+mv "$wr/xmrig/build/xmrig" "$wr/xmrig/real" && ln -s "$wr/xmrig/real" "$wr/xmrig/build/xmrig"
+out="$(TOPO_UID=0 TOPO_SAFE=yes topo)"
+eq 'a root bundle skips a miner that is a link' "$?:$out" 1:miner-not-root-owned
 
 printf 'thread placement regressions: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

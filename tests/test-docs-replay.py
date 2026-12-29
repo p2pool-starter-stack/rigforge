@@ -266,11 +266,16 @@ class Sequence(unittest.TestCase):
         self.assertEqual(len(scripts), 37)
         self.assertIn("mktemp -d /opt/rigforge-docs.XXXXXX", scripts[0])
         self.assertNotIn("/tmp", scripts[0])
-        self.assertTrue(scripts[1].endswith(docs_replay.as_reader(commands["clone"])))
+        def as_operator(script):
+            return f"cd /\nrunuser -u docs-reader -- bash -se <<'READER'\numask 002\n{script}\nREADER\n"
+        self.assertTrue(scripts[1].endswith(as_operator(commands["clone"])))
+        self.assertEqual(scripts[4], as_operator("cd /opt/rigforge\n" + commands["dry-run"]))
+        self.assertTrue(scripts[26].startswith(as_operator("cd /opt/rigforge\nsudo ./rigforge.sh backup --yes")))
+        self.assertIn(as_operator("cd /opt/rigforge\nsudo ./rigforge.sh restore --yes backups/rigforge-backup-20261117-010203.tar.gz"), scripts[28])
         self.assertIn("test ! -e /etc/rigforge-root-guard", scripts[23])
         for index in (6, 23):
-            self.assertIn(docs_replay.as_reader("cd /opt/rigforge\n" + commands["setup"]), scripts[index])
-        self.assertEqual(scripts[30], docs_replay.as_reader("cd /opt/rigforge\nsudo ./rigforge.sh uninstall --yes"))
+            self.assertIn(as_operator("cd /opt/rigforge\n" + commands["setup"]), scripts[index])
+        self.assertEqual(scripts[30], as_operator("cd /opt/rigforge\nsudo ./rigforge.sh uninstall --yes"))
         self.assertIn("config.json", scripts[2])
         for index, marker in ((3, " baseline "), (4, commands["dry-run"]), (5, " dry-run-check "),
                               (6, commands["setup"]), (7, "measure-refresh-baseline.sh"),

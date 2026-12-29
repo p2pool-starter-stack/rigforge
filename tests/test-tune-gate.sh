@@ -212,10 +212,7 @@ printf 'CANDIDATE\n' >"$D/home/worker/tune-overrides.json"
 (
     stub_env
     cd "$D"
-    cp() {
-        case "$2" in */home/worker/*) return 1 ;; esac
-        command cp "$@"
-    }
+    sh() { return 1; }
     set -e
     restore -y "$D/backup.tar.gz" </dev/null >"$D/restore.out" 2>&1
 )

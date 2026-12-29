@@ -1666,6 +1666,7 @@
       "tests/test-proof-manifest.sh",
       "tests/test-randomx-mode.sh",
       "tests/test-release-bundle.sh",
+      "tests/test-restore-write.sh",
       "tests/test-revision-key.sh",
       "tests/test-root-guard.sh",
       "tests/test-root-input-hardening.sh",

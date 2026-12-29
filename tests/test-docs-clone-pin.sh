@@ -17,6 +17,11 @@ clone_pin_problem() {
     fi
 }
 
+clone_sudo_problem() {
+    local line="${1%%#*}"
+    [[ ${line//sudo git clone/} != *"git clone"* ]] || echo "not cloned with sudo, so setup refuses it on Linux"
+}
+
 fail=0
 expect() { # <label> <line> <version> <want-problem: yes|no>
     local got=no
@@ -34,13 +39,24 @@ expect "checker accepts a tag pin" "git clone --branch v1.18.0 $U" 1.18.0 no
 expect "checker accepts an older tag" "git clone --branch v1.9.0 $U" 1.18.0 no
 expect "checker rejects a tag newer than VERSION" "git clone --branch v1.19.0 $U" 1.18.0 yes
 expect "checker compares versions numerically" "git clone --branch v1.9.0 $U" 1.10.0 no
+expect_sudo() {
+    if [ "$([ -z "$(clone_sudo_problem "$2")" ] || echo refused)" = "$3" ]; then printf 'PASS: %s\n' "$1"; else
+        printf 'FAIL: %s\n' "$1" >&2
+        fail=1
+    fi
+}
+expect_sudo "sudo checker accepts a root clone" "sudo git clone --branch v1.18.0 $U &&" ""
+expect_sudo "sudo checker rejects a plain clone" "git clone --branch v1.18.0 $U" refused
+expect_sudo "sudo checker ignores a comment" "git clone --branch v1.18.0 $U # or sudo git clone" refused
+expect_sudo "sudo checker rejects one plain clone of two" "sudo git clone $U a; git clone $U b" refused
 
 n=0
 while IFS= read -r line; do
     [ -n "$line" ] || continue
     n=$((n + 1))
     problem=$(clone_pin_problem "$line" "$VER")
-    case "$line" in *"sudo git clone "*) ;; *) problem="${problem:+$problem; }not cloned with sudo, so setup refuses it on Linux" ;; esac
+    problem="$problem${problem:+; }$(clone_sudo_problem "${line#*:*:}")"
+    problem="${problem%; }"
     if [ -z "$problem" ]; then printf 'PASS: pinned clone: %s\n' "${line#"$ROOT/"}"; else
         printf 'FAIL: %s: %s\n' "$problem" "${line#"$ROOT/"}" >&2
         fail=1

@@ -250,7 +250,10 @@ reown_log() {
         OS_TYPE=Linux
         REAL_USER=rfop
         id() { printf '0\n'; }
-        sudo() { "$@"; }
+        sudo() {
+            [ "$1" != -u ] || { printf '[as] %s %s\n' "$2" "$3" >>"$fr/chown.log" && shift 2; }
+            "$@"
+        }
         chown() { printf '[chown] %s\n' "$*" >>"$fr/chown.log"; }
         _rg_claim_worker() { return 1; }
         _rg_worker_kept() { return 1; }
@@ -258,10 +261,12 @@ reown_log() {
     ) >/dev/null 2>&1 || bad "own-$1: restore failed"
     cat "$fr/chown.log"
 }
-w="$TEST_DIR/fr-own-new/data/worker"
-reown_log new | grep -Fxq "[chown] -R rfop:rfop $TEST_DIR/fr-own-new/config.json $w $w/tune-overrides.json" || bad "restore into a new worker folder did not re-own exactly what it wrote"
-w="$TEST_DIR/fr-own-old/data/worker"
-reown_log old keep | grep -Fxq "[chown] -R rfop:rfop $TEST_DIR/fr-own-old/config.json $w/tune-overrides.json" || bad "restore into an existing worker folder did not re-own exactly the restored files"
+for own in "new" "old keep"; do
+    # shellcheck disable=SC2086
+    log=$(reown_log $own)
+    [ "$(grep '^\[chown\]' <<<"$log" | grep -v '/config-backups$' | sed 's/^\[chown\] -R /[chown] /' | sort -u)" = "[chown] rfop:rfop $TEST_DIR/fr-own-${own%% *}/config.json" ] || bad "own-$own: root restore re-owned more than config.json: $log"
+    [ "$(sort -u <<<"$log" | grep '^\[as\]' | tr '\n' ' ')" = '[as] rfop mkdir [as] rfop rm [as] rfop sh ' ] || bad "own-$own: root restore did not write the tuning as the operator: $log"
+done
 
 BENCH_DIR="$TEST_DIR/bench"
 mkdir -p "$BENCH_DIR"

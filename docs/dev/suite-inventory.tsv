@@ -71,8 +71,9 @@ section	unit: compile_xmrig pinned-commit verification (#18)	run.sh	unit: compil
 section	unit: compute_build_jobs caps -j by RAM (#9)	run.sh	unit: compute_build_jobs caps -j by RAM (#9)	6	-
 section	unit: on_err reports the failing step (#9)	run.sh	unit: on_err reports the failing step (#9)	2	-
 section	black-box: on_err names the running verb, not the stale setup default (#353)	run.sh	black-box: on_err names the running verb, not the stale setup default (#353)	2	-
-section	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	run.sh	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	6	-
+section	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	run.sh	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	7	-
 chained	tests/test-root-input-hardening.sh	run.sh	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	-	-
+chained	tests/test-restore-write.sh	run.sh	unit: staged rebuild swaps in and prunes old build archives (#4, #612)	-	-
 section	unit: xmrig_already_built detection (#4)	run.sh	unit: xmrig_already_built detection (#4)	6	-
 section	unit: compile_xmrig honours XMRIG_REBUILD (#4)	run.sh	unit: compile_xmrig honours XMRIG_REBUILD (#4)	3	-
 section	black-box: upgrade / help / unknown command (#4)	run.sh	black-box: upgrade / help / unknown command (#4)	13	-
