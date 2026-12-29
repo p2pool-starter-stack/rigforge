@@ -92,15 +92,11 @@ LEGACY_APPLIANCE_UNIT="${RIGFORGE_LEGACY_APPLIANCE_UNIT:-/run/systemd/system/xmr
 CONFIG_META_FILE="${RIGFORGE_CONFIG_META:-$(_state_dir)/.rigforge-config-meta.json}"
 REBOOT_REQUIRED=false
 SERVICE_INSTALLED=false
-# True when the caller owns service restart; install_service then only writes/reloads/enables (#413).
 SERVICE_NO_START=false
-XMRIG_VERSION="${XMRIG_VERSION:-v6.26.0}"
-XMRIG_COMMIT="${XMRIG_COMMIT:-b2ca72480c58d197e18c885d9fc1a0c8d517e60a}"
-# Set to false when the pinned XMRig commit is already built, so a re-run/upgrade skips the (slow)
-# recompile and the service restart — making re-runs idempotent (#4).
+XMRIG_VERSION="${XMRIG_VERSION:-v6.27.0}"
+XMRIG_COMMIT="${XMRIG_COMMIT:-be97bc8f864fdd94b1c336c8ee62136578f0b080}"
 XMRIG_REBUILD=true
 
-# Persist appliance behavior; recognize pre-marker Pithead installs by their runtime-only miner unit.
 RIGFORGE_APPLIANCE="${RIGFORGE_APPLIANCE:-$({ [ -d "$APPLIANCE_MARKER" ] || { [ -f "$LEGACY_APPLIANCE_UNIT" ] && [ ! -e /etc/systemd/system/xmrig.service ]; }; } && printf 1 || printf 0)}"
 if [ "$RIGFORGE_APPLIANCE" = 1 ]; then
     # Preset only — an explicit SYSTEMD_DIR in the environment (the test sandbox) still wins, and

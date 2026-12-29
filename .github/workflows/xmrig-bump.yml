@@ -34,9 +34,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # zizmor: artipacked — never persist the token in .git/config; the push step below
-          # authenticates explicitly with the job token instead.
           persist-credentials: false
+          fetch-depth: 0
       - name: Detect a newer upstream release
         id: detect
         env:
