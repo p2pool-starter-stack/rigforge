@@ -1277,7 +1277,7 @@
             "make -j\"$(nproc)\" >/dev/null",
             "bash scripts/xmrig-bump.sh prepare \"$branch\" \"$CURRENT\" \"$TAG\" \"$COMMIT\""
           ],
-          "digest": "c7f4fd163705011fb348e323e1e4cf38aeb7d36fde2e77e44a7f8cc5528ed31c",
+          "digest": "a0c222aff8a9711f757ead180cfaf7839d6e5510a9006c506e8b490bcd9c2255",
           "files": [
             "scripts/file-security-issue.sh",
             "scripts/xmrig-bump.sh"

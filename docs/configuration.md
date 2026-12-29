@@ -298,7 +298,7 @@ RigForge's default machine label is intended for Stratum workers.
 Integral decimal and exponent values are written in integer notation for XMRig. Timer values
 are limited to 9007199254740991 milliseconds so they stay exact across supported platforms.
 
-RigForge refuses `socks5` and `tls-fingerprint` for daemon pools. Its daemon HTTPS transport encrypts traffic without authenticating the peer;
+RigForge refuses `socks5` and `tls-fingerprint` for daemon pools. XMRig's daemon HTTPS transport encrypts traffic without authenticating the peer;
 use a trusted network or an authenticated tunnel. Doctor's HTTPS RPC check uses curl's normal CA
 verification, so a certificate curl does not trust produces a warning even if the miner connects.
 

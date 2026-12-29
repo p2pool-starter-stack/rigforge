@@ -140,9 +140,11 @@ jobs:
             printf 'Deploys via the normal path after merge: upgrade rebuilds only where the pin changed.\n'
             printf 'Changelog gets its line at release curation, like every pin bump.\n'
           } >/tmp/pr-body.md
-          gh pr create --base develop --head "$branch" "${labels[@]}" \
+          if ! gh pr create --base develop --head "$branch" "${labels[@]}" \
             --title "chore: bump the XMRig pin to ${TAG} (bot, build-verified)" \
-            --body-file /tmp/pr-body.md
+            --body-file /tmp/pr-body.md; then
+            echo "::warning::GitHub refused the pull request. The branch ${branch} is built and ready: open it by hand."
+          fi
           # A token-created PR does not trigger `on: pull_request` — dispatch the two required
           # workflows onto the branch head so the checks actually run and the PR is mergeable.
           gh workflow run ci.yml --ref "$branch"
