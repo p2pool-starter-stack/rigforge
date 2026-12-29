@@ -1,6 +1,6 @@
 # ADR 0004: How the Rust binary reaches rigs and the appliance
 
-- **Status:** Accepted. Records the owner's ruling of 2026-11-17 (delivery channels; x86_64 required, aarch64 best effort), the decision #707 was waiting on, and Pithead's answer to the paired issue #710. The release-side half shipped in #708; per-channel implementation stays with #731 (apt), the ports #711–#713 and #718, and pithead#4212. ADR 0003 took the 0003 number after #707 was filed, so this record is 0004.
+- **Status:** Accepted. Records the owner's ruling of 2026-11-17 (delivery channels; x86_64 required, aarch64 best effort), the decision #707 was waiting on, and Pithead's answer to the paired issue #710. The release-side half was built in #708; releases leave the binaries out while Bash is the default (owner's decision of 2026-12-19), until #709 delivers them; per-channel implementation stays with #731 (apt), the ports #711–#713 and #718, and pithead#4212. ADR 0003 took the 0003 number after #707 was filed, so this record is 0004.
 - **Date:** 2026-11-29
 - **Deciders:** RigForge owner + maintainer; appliance delivery decided with Pithead (pithead#4212).
 
@@ -16,7 +16,7 @@ Three things moved since the issue was filed. The release workflow now builds st
 
 | Channel | How the binary arrives | Trust path |
 |---|---|---|
-| Release `.zip`/`.tar.gz` (#708, shipped) | Inside the bundle: `bin/rigforge-<tag>-<arch>-unknown-linux-musl` under a `bin/` dir at the top of the deploy tree | `sha256sum -c SHA256SUMS`, the same checksums-only posture as the bundle itself (SECURITY.md) |
+| Release `.zip`/`.tar.gz` (#708, off until #709) | Inside the bundle: `bin/rigforge-<tag>-<arch>-unknown-linux-musl` under a `bin/` dir at the top of the deploy tree | `sha256sum -c SHA256SUMS`, the same checksums-only posture as the bundle itself (SECURITY.md) |
 | apt (#731) | Inside the `.deb` | The signed feed with the pinned fingerprint (ADR 0003 D3–D6); apt refuses to install from an index not signed by that fingerprint |
 | Homebrew (#732, shipped) | The formula installs the release tarball — the bundle above — whose tree carries `bin/` from the first tag cut after #708 (the formula's currently pinned tag predates it) | The formula pins the tarball's SHA256, generated from `SHA256SUMS`; on macOS the binary plays no role (D7) |
 | git clone / remote upgrade | Not in the tree. Setup or upgrade fetches the tag's release asset and verifies it against that release's `SHA256SUMS` before first use (option b) | GitHub over TLS — ADR 0002 D5 — plus the binding and pairing rules of D2 |

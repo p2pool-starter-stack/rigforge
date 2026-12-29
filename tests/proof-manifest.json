@@ -628,57 +628,14 @@
     },
     "release.yml": {
       "jobs": {
-        "build-aarch64": {
-          "commands": [
-            "make rust-musl MUSL_TARGET=aarch64-unknown-linux-musl",
-            "make rust-version MUSL_TARGET=aarch64-unknown-linux-musl"
-          ],
-          "digest": "769945201335af8061d09ea4fc320742a57b731f7bca34c78f43bbec720648ff",
-          "files": [],
-          "make_targets": [
-            "rust-musl",
-            "rust-version"
-          ],
-          "name": "Build the aarch64 release binary (best effort)",
-          "platforms": [
-            "ubuntu-24.04-arm"
-          ],
-          "settings": [
-            "continue-on-error=true",
-            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            "uses=actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-          ],
-          "variants": []
-        },
-        "build-x86_64": {
-          "commands": [
-            "make rust-musl",
-            "make rust-version"
-          ],
-          "digest": "16687c785b94c49a1c178552aef880ff249a05f0ef5bf1a1c232113e266301ee",
-          "files": [],
-          "make_targets": [
-            "rust-musl",
-            "rust-version"
-          ],
-          "name": "Build the x86_64 release binary",
-          "platforms": [
-            "ubuntu-24.04"
-          ],
-          "settings": [
-            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            "uses=actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-          ],
-          "variants": []
-        },
         "release": {
           "commands": [
-            "bash scripts/build-release-bundle.sh \"$TAG\" relbin/rigforge-\"$TAG\"-*-unknown-linux-musl",
+            "bash scripts/build-release-bundle.sh \"$TAG\"",
             "bash scripts/build-homebrew-formula.sh \"$TAG\" SHA256SUMS rigforge.rb \"rigforge-$TAG.tar.gz\"",
             "bash scripts/verify-apt-channel.sh local \"rigforge_${TAG#v}_all.deb\" ${prev:+\"$prev\"}",
             "bash scripts/verify-brew-channel.sh local \"$TAG\" SHA256SUMS \"rigforge-$TAG.tar.gz\""
           ],
-          "digest": "31ac546f896844e49e075bb2c184da19e404e5fcd1bccac45441b72290671b96",
+          "digest": "8d119e6e3e985ecaf81543db1cd70d0b2746e7049b8a3757124c77d728a5cbe6",
           "files": [
             "scripts/build-deb.sh",
             "scripts/build-homebrew-formula.sh",
@@ -692,7 +649,6 @@
             "ubuntu-24.04"
           ],
           "settings": [
-            "if=${{ !cancelled() && needs.build-x86_64.result == 'success' }}",
             "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
           ],
           "variants": []

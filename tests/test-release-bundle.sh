@@ -61,9 +61,6 @@ rm -rf dl
 rm -f "$x86" rigforge-v1.2.3.* SHA256SUMS
 
 rc=0
-bash "$BUILD" v1.2.3 2>/dev/null || rc=$?
-[[ $rc != 0 ]] || fail "a bundle without binaries was accepted"
-rc=0
 printf 'x\n' >"$x86"
 chmod -x "$x86"
 bash "$BUILD" v1.2.3 "$x86" 2>/dev/null || rc=$?
@@ -82,12 +79,9 @@ printf 'x\n' >"b/$x86"
 chmod +x "a/$x86" "b/$x86"
 bash "$BUILD" v1.2.3 "a/$x86" "b/$x86" 2>/dev/null || rc=$?
 [[ $rc = 1 ]] || fail "duplicate binary names were accepted"
-printf 'PASS: missing, non-executable, misnamed and duplicate binaries fail\n'
+printf 'PASS: non-executable, misnamed and duplicate binaries fail\n'
 
 arm9=rigforge-v9.9.9-aarch64-unknown-linux-musl
-rc=0
-bash "$BUILD" v9.9.9 >/dev/null 2>&1 || rc=$?
-[[ $rc != 0 ]] || fail "a bare tag with no binaries was accepted"
 printf 'arm9-binary\n' >"$arm9"
 chmod +x "$arm9"
 bash "$BUILD" v9.9.9 "$arm9" >/dev/null || fail "an aarch64-only bundle failed"
@@ -97,5 +91,17 @@ grep -qx "rigforge-v9.9.9/bin/$arm9" <<<"$tarlist" ||
 grep -q "x86_64" <<<"$tarlist" &&
     fail "aarch64-only bundle shipped an x86_64 binary"
 printf 'PASS: an aarch64-only bundle ships just the aarch64 binary\n'
+
+rm -f SHA256SUMS
+bash "$BUILD" v3.2.1 >/dev/null || fail "a bundle without binaries failed"
+tarlist=$(tar -tzf rigforge-v3.2.1.tar.gz)
+grep -qx "rigforge-v3.2.1/rigforge.sh" <<<"$tarlist" || fail "the bundle without binaries lost the deploy tree"
+grep -q "^rigforge-v3.2.1/bin" <<<"$tarlist" && fail "the bundle without binaries has a bin/"
+[ "$(cut -d' ' -f3 SHA256SUMS | tr '\n' ' ')" = "rigforge-v3.2.1.zip rigforge-v3.2.1.tar.gz " ] ||
+    fail "SHA256SUMS lists more than the two archives"
+printf 'PASS: a bundle without binaries ships the deploy tree alone\n'
+
+grep -Eq 'rust|musl' "$ROOT/.github/workflows/release.yml" && fail "the release ships a Rust binary before #709"
+printf 'PASS: the release workflow ships no Rust binary\n'
 
 printf 'PASS: all release-bundle checks passed\n'

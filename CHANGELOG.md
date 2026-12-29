@@ -12,10 +12,13 @@ All notable changes to RigForge are documented here. The format is based on
 ### Upgrade notes
 
 - **A new install refuses a code folder that a normal user can write to (#783, #827).**
-  On Linux, `setup` and `upgrade` install units that run as root from the RigForge folder. They now stop when a non-root user could change that code, and name the first path that fails. Clone with `sudo` into `/opt`, as [Getting Started](docs/getting-started.md) now shows, or pass `--no-root-guard` to accept the folder as it is. An existing git install keeps working: it is allowed once with a warning, the allowance is recorded in `/etc/rigforge-root-guard`, and its remote upgrades continue. See [Operations › Privileges](docs/operations.md#privileges).
+  On Linux, `setup` and `upgrade` install units that run as root from the RigForge folder. They now stop when a non-root user could change that code, and name the first path that fails. Clone with `sudo` into `/opt`, as [Getting Started](docs/getting-started.md) now shows, or pass `--no-root-guard` to accept the folder as it is. An existing git install keeps working: it is allowed once with a warning, the allowance is recorded in `/etc/rigforge-root-guard`, and its remote upgrades continue. An install without `.git`, for example from the release archive, gets no such allowance: make its folder root-owned or pass `--no-root-guard`. See [Operations › Privileges](docs/operations.md#privileges).
 - **Homebrew: save your configuration before you upgrade from 1.19.0 or older.**
   Those releases keep `config.json` and the backups inside the folder that `brew upgrade` replaces. The steps are in [Getting Started › Upgrading brew](docs/getting-started.md#upgrading-brew-from-v1190-or-older). From this release on, both survive an upgrade.
 - **`xmrig.randomx.mode: "auto"` picks light mode below about 2080 MiB of available memory (#683, #801).** The default stays `fast`.
+- **`restore` no longer takes `HOME_DIR` from the backup (#900).**
+  It keeps the value this install has, warns when the backup's was different, and puts the tuning files in this install's worker folder. If a rebuilt rig needs its own `HOME_DIR`, run `setup` with it before you restore.
+- **An invalid `xmrig.cpu.rx` is refused (#531, #773).** Examples are an empty list or a CPU number the machine does not have. Such a value used to reach XMRig unchecked.
 - **Environment overrides for paths and pins need `RIGFORGE_TEST_OVERRIDES=1` (#895).** They exist for the test suite. The settings documented for operators are unchanged.
 
 ### Added
@@ -25,17 +28,16 @@ All notable changes to RigForge are documented here. The format is based on
 - **Restart the miner over the control port (#874, #921).**
   `POST :8082/restart` restarts the miner, for `ACCESS_TOKEN` and the names in the new `ACCESS_TOKENS_RESTART` list. It has a cooldown and is refused during a thermal hold.
 - **Release a rig from its Pithead (#681, #954).**
-  `POST :8082/release` gives the rig a new token, revokes the old one and drops the requests the old token had staged.
+  `POST :8082/release` gives the rig a new token, revokes the old one and drops the requests the old token had staged. It also turns off `control` and `control_upgrade` and clears `api_allow_from`, so the control port stays closed until you turn `control` on again on the rig. The new token is in the file `released-token` on the rig.
 - **Package routes for Debian, Ubuntu and Homebrew (#731, #732, #782, #785, #795, #805, #806, #808, #833).**
-  The release carries a `.deb`, and a Homebrew tap is available on macOS. Installing changes nothing until you run `rigforge setup`. `upgrade`, dependency handling and remote upgrades recognize a packaged install. The signed apt feed is not live yet; [Getting Started › Choose an install route](docs/getting-started.md#choose-an-install-route) says what works today.
+  The release carries a `.deb`, and a Homebrew tap is available on macOS. Installing changes nothing until you run `rigforge setup`. A later update of the `.deb` runs the RigForge upgrade by itself, which can rebuild and restart the miner. `upgrade`, dependency handling and remote upgrades recognize a packaged install. The signed apt feed is not live yet; [Getting Started › Choose an install route](docs/getting-started.md#choose-an-install-route) says what works today.
 - **State can live apart from the code (#780, #781, #826).**
   `RIGFORGE_LIB` and `RIGFORGE_STATE` name the two folders. Package installs use them; a git checkout behaves as before.
 - **Per-thread CPU pins and topology evidence (#531, #773).**
   An explicit `cpu.rx` list with one CPU per thread is accepted, and a list longer than the `threads` cap is cut to it. The support bundle includes the hardware topology that XMRig saw.
 - **Changes replaced before they ran are reported as `superseded` (#817, #961).**
   They used to disappear without a record.
-- **A static Linux program ships in the release bundle (#708, #871).**
-  It is the first part of a port from Bash and is switched off by default. Nothing in a normal install runs it.
+- **`doctor` shows which CPUs the miner's threads run on (#531, #773)**, and warns when other accounts can read `config.json` (#838).
 
 ### Changed
 
@@ -43,21 +45,21 @@ All notable changes to RigForge are documented here. The format is based on
   `setup` and `upgrade` build it from source. It switches to Monero's next RandomX version by itself when the network does. Hashrate on an AMD EPYC test rig is the same as with 6.26.0. Solo mining with `daemon-zmq-port` is not tested with this version.
 - **The API refresh starts about a third as many programs (#818, #848)**, and the feed server and the control receiver no longer wake up twice a second (#852, #854). Both leave more of the CPU to the miner.
 - **On a root-owned code folder the worker folder stays root-owned too (#894, #895).**
-  The miner program, its checksum, the tune files and the log are no longer handed to the operator account there. `config.json` stays the operator's.
+  The miner program, its checksum, the tune files and the log are no longer handed to the operator account there. Symbolic links inside the worker folder are removed with a warning, and a miner program that root does not own is rebuilt. `config.json` stays the operator's.
 - **HugePages boot settings survive Ubuntu cloud images (#914, #917).**
   `setup` writes a GRUB drop-in when another drop-in would override its settings, and checks the generated boot entry. `uninstall` removes the drop-in and regenerates the boot menu (#915, #926).
+- **`stress` and the benchmarks use only XMRig settings that RigForge knows (#900).** Other settings, such as a custom `wrmsr` list, are left out, and GPU mining is off, so results can differ from earlier runs.
 - **`uninstall` removes the control state and leaves wildcard `memlock` lines alone (#825, #835).**
 
 ### Security
 
 - **Secrets stay out of program arguments, messages and world-readable files.**
-  Pool settings, the API token and staged pool passwords no longer pass through `jq` arguments (#884, #900). Token and address errors no longer repeat the rejected value (#886, #888). `config.json`, a restored `config.json` and a staged change are readable by their owner only (#837, #838, #900).
+  Pool settings, the API token and staged pool passwords no longer pass through `jq` arguments (#884, #900). A rejected token, or an address that contains a user name or password, is no longer repeated in the error (#886, #888). `config.json`, a restored `config.json` and a staged change are readable by their owner only (#837, #838, #900).
 - **The API token is sent only while the miner runs (#838).** It used to go to the local API port every 15 seconds, also with the miner stopped.
 - **A control change to a pool's proxy must send the pool password again (#895).** Otherwise a changed proxy could have received a stored password.
 - **Root no longer trusts names inside folders that another account can write.**
-  The control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config are checked before a privileged step uses them (#837, #883, #887, #900). `backup`, `restore` and `support-bundle` can be run with `sudo` for the same reason: they do not replace an existing archive or write through a link (#978, #981), and a support bundle leaves out a file that is a link (#948). The API firewall rules live in the root-owned unit folder (#895).
-- **A failed ownership check counts as a refusal (#978).**
-  The check on `RIGFORGE_LIB` and the check on the appliance updater accepted the folder when `id` or `find` itself failed.
+  The control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config are checked before a privileged step uses them (#837, #883, #887, #900). `backup`, `restore` and `support-bundle` can be run with `sudo` for the same reason: they do not replace an existing archive or write through a link (#978, #981), and a support bundle leaves out a miner log or tuning file that is a link (#948). The API firewall rules live in the root-owned unit folder (#895).
+- **The control port blocks an address after ten wrong tokens in a minute (#699).** It then answers 429 to every request from that address, also with the right token, until the minute has passed.
 - **A slow client can no longer hold the feed server or the control receiver (#889).** A request must arrive within ten seconds.
 
 ### Fixed

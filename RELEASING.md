@@ -193,18 +193,11 @@ Pushing the tag triggers the release pipeline
 ([`.github/workflows/release.yml`](./.github/workflows/release.yml)), which:
 
 - verifies the tagged commit is on `main` and that the tag matches `VERSION` (the build fails otherwise),
-- builds the release binaries with `make rust-musl` from the pinned toolchain: `--locked` release
-  builds of `x86_64-unknown-linux-musl` (required) and `aarch64-unknown-linux-musl` (a separate
-  non-required job, shipped only if it builds), each statically linked, stripped, and reporting
-  `--version` equal to `VERSION` (#708). CI also runs the static binary inside the pinned e2e
-  image and proves two builds of one commit are byte-identical (the
-  `Rust musl x86_64 static build` check),
 - packages the deploy bundle (`rigforge.sh`, `util/`, `systemd/`, `config.minimal.json`,
-  `config.reference.json`, `README.md`, `docs/`, `images/`, `LICENSE`, `VERSION`, plus every built
-  binary under `bin/`) as `rigforge-vX.Y.Z.zip` and `.tar.gz` (`tests/`, `.github/`, and other dev
-  files are excluded),
-- generates `SHA256SUMS` for every release asset — both archives and each attached binary —
-  (`scripts/build-release-bundle.sh`),
+  `config.reference.json`, `README.md`, `docs/`, `images/`, `LICENSE`, `VERSION`) as
+  `rigforge-vX.Y.Z.zip` and `.tar.gz` (`tests/`, `.github/`, and other dev files are excluded). The Rust
+  binary stays out until #709 delivers it,
+- generates `SHA256SUMS` for both archives (`scripts/build-release-bundle.sh`),
 - renders `rigforge.rb` for the Homebrew formula (`scripts/build-homebrew-formula.sh`), builds
   `rigforge_X.Y.Z_all.deb` from the tarball (`scripts/build-deb.sh`, which fails when its package version
   differs from `VERSION`; `tests/test-build-deb.sh` checks the built control file), and adds the `.deb`
