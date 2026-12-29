@@ -23,7 +23,7 @@ clone_sudo_problem() {
 }
 
 fail=0
-expect() { # <label> <line> <version> <want-problem: yes|no>
+expect() {
     local got=no
     [ -z "$(clone_pin_problem "$2" "$3")" ] || got=yes
     if [ "$got" = "$4" ]; then printf 'PASS: %s\n' "$1"; else
