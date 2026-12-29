@@ -133,7 +133,11 @@ control_restart() {
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-release.sh"
 
 _control_update_trusted() {
-    [ "$(id -u)" != 0 ] || [ -z "$(find -H "$@" -maxdepth 0 \( ! -user "${RIGFORGE_TRUST_USER:-root}" -o -perm -020 -o -perm -002 \) 2>/dev/null)" ]
+    local uid bad
+    uid=$(id -u) || return 1
+    [[ "$uid" =~ ^[0-9]+$ ]] || return 1
+    [ "$uid" -eq 0 ] || return 0
+    bad=$(find -H "$@" -maxdepth 0 \( ! -user "${RIGFORGE_TRUST_USER:-root}" -o -perm -020 -o -perm -002 \) 2>/dev/null) && [ -z "$bad" ]
 }
 
 _control_update_marker() { printf '%s/update-settle' "${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}"; }

@@ -66,7 +66,7 @@ _pkg_marker="${RIGFORGE_PACKAGE_MARKER:-$(_script_dir)/.rigforge-package}"
     [ "$_pkg_marker" != apt ] || export RIGFORGE_LIB="${RIGFORGE_LIB:-$(_script_dir)}" RIGFORGE_STATE=/var/lib/rigforge
 }
 for _v in RIGFORGE_LIB RIGFORGE_STATE; do [ -z "${!_v:-}" ] || [[ ${!_v} =~ ^/[A-Za-z0-9._/-]+$ ]] || exit "$(echo "rigforge: $_v must be a clean absolute path" >&2 && echo 1)"; done
-[ -z "${RIGFORGE_LIB:-}" ] || [ "$(id -u)" != 0 ] || [ -z "$(find -H "$RIGFORGE_LIB" -maxdepth 0 \( ! -user root -o -perm -020 -o -perm -002 \) 2>/dev/null)" ] || exit "$(echo "rigforge: RIGFORGE_LIB must be root-owned and not group/world-writable" >&2 && echo 1)"
+[ -z "${RIGFORGE_LIB:-}" ] || { _v=$(id -u) && [[ $_v =~ ^[0-9]+$ ]] && { [ "$_v" -ne 0 ] || { _v=$(find -H "$RIGFORGE_LIB" -maxdepth 0 \( ! -user root -o -perm -020 -o -perm -002 \) 2>/dev/null) && [ -z "$_v" ]; }; }; } || exit "$(echo "rigforge: RIGFORGE_LIB must be root-owned and not group/world-writable" >&2 && echo 1)"
 [ "${RIGFORGE_TEST_OVERRIDES:-0}" = 1 ] || unset XMRIG_VERSION XMRIG_COMMIT API_CMD DMIDECODE RDMSR_BIN SERVICE_NAME LOGROTATE_DIR GRUB_DEFAULT GRUB_DROPIN_DIR GRUB_CFG FSTAB LIMITS_CONF MODULES_LOAD_DIR MODULES_FILE SYSTEMD_DIR HUGEPAGES_1G_DIR BIN_DIR MEMINFO CPUINFO MSR_MODULE_DIR GOVERNOR_FILE HUGEPAGES_1G_NR NR_HUGEPAGES_FILE CPUFREQ_MAX CPU_SYSFS DMI_DIR SMT_CONTROL LOCKDOWN_FILE RIGFORGE_APPLIANCE_MARKER RIGFORGE_LEGACY_APPLIANCE_UNIT RIGFORGE_BIN RIGFORGE_PITHEAD_DIR RIGFORGE_BOOT_ID_FILE RIGFORGE_TRUST_USER
 # shellcheck source=util/config-apply-state.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/config-apply-state.sh"
@@ -3442,12 +3442,9 @@ backup() {
     local wr included="config.json" f
     wr=$(_worker_root_from_config)
     STAGE_DIR=$(mktemp -d)
-    # Cleanup is armed the moment the temp dir exists — a set -e abort anywhere below (disk full,
-    # tar failure) must not leak this secret-bearing staging content (config.json, tokens). Same
-    # EXIT-trap treatment tune() got in #135. (#353)
-    trap 'rm -rf "$STAGE_DIR"' EXIT
+    BUNDLE_TMP=""
+    trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     cp "$CONFIG_JSON" "$STAGE_DIR/config.json"
-    # The tuning files live under the worker root; include whichever exist (a fresh worker has none yet).
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
         if [ -n "$wr" ] && [ -f "$wr/$f" ]; then
             cp "$wr/$f" "$STAGE_DIR/$f"
@@ -3461,12 +3458,14 @@ backup() {
     mkdir -p "$(_state_dir)/backups"
     stamp=$(date +%Y%m%d-%H%M%S)
     archive="$(_state_dir)/backups/rigforge-backup-$stamp.tar.gz"
-    (umask 077 && tar -czf "$archive" -C "$STAGE_DIR" .)
-    chmod 600 "$archive" 2>/dev/null || true
+    BUNDLE_TMP=$(mktemp "$(_state_dir)/backups/.rigforge-backup.XXXXXX")
+    (umask 077 && tar -czf - -C "$STAGE_DIR" . >"$BUNDLE_TMP")
+    _bundle_publish "$BUNDLE_TMP" "$archive" || error "Could not create the backup $archive (it may already exist); nothing was overwritten."
+    rm -f "$BUNDLE_TMP"
 
     log "Backed up: $included"
     log "Saved to:  $archive"
-    log "Restore with: $0 restore $archive"
+    log "Restore with: $([ "$(id -u)" != 0 ] || echo "sudo ")$0 restore $archive"
 }
 
 restore() {
