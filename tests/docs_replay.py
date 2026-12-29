@@ -12,6 +12,10 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 
+PROBE_TAG = "v99.99.99"
+ALLOWED_SECOND_SOURCE = "169.254.241.3"
+
+
 class ReplayError(Exception):
     pass
 
@@ -40,8 +44,10 @@ def recipes(root):
 
 
 class Guest:
-    def __init__(self, domain):
+    def __init__(self, domain, redactions=()):
         self.domain = str(uuid.UUID(domain))
+        self.redactions = sorted(((value, placeholder) for value, placeholder in redactions if value),
+                                 key=lambda pair: len(pair[0]), reverse=True)
 
     def virsh(self, *args):
         try:
@@ -65,22 +71,50 @@ class Guest:
                           **{"input-data": base64.b64encode(script.encode()).decode(),
                              "capture-output": True})["pid"]
 
-    def run(self, script, timeout=60):
-        pid = self.start(script)
+    def run(self, script, timeout=60, label="guest command"):
         deadline = time.monotonic() + timeout
+        try:
+            pid = self.start(script)
+            status = self.wait(pid, deadline)
+        except PlatformError as error:
+            raise PlatformError(f"{label}: {error}") from error
+        if status is not None:
+            if status.get("exitcode") != 0 or "signal" in status:
+                outcome = f"exit {status['exitcode']}" if "exitcode" in status else f"signal {status['signal']}"
+                raise ReplayError(f"{label} failed ({outcome}):\n{self._diagnostic(self._output(status))}")
+            if status.get("out-truncated"):
+                raise ReplayError(f"{label} output was truncated:\n{self._diagnostic(self._output(status))}")
+            return base64.b64decode(status.get("out-data", "")).decode()
+        raise ReplayError(f"{label} timed out; discard the disposable VM")
+
+    def wait(self, pid, deadline):
         while time.monotonic() < deadline:
             status = self.agent("guest-exec-status", pid=pid)
             if status["exited"]:
-                if status.get("exitcode") != 0:
-                    raise ReplayError("guest check or documented command failed")
-                if status.get("out-truncated"):
-                    raise ReplayError("guest command output was truncated")
-                return base64.b64decode(status.get("out-data", "")).decode()
+                return status
             time.sleep(1)
-        raise ReplayError("guest command timed out; discard the disposable VM")
+        return None
+
+    def _output(self, status):
+        parts = []
+        for key in ("out-data", "err-data"):
+            if status.get(key):
+                try:
+                    parts.append(base64.b64decode(status[key]).decode(errors="replace"))
+                except ValueError:
+                    parts.append("<undecodable guest output>")
+        return "".join(parts)
+
+    def _diagnostic(self, text):
+        for value, placeholder in self.redactions:
+            text = text.replace(value, placeholder)
+        text = text.rstrip()
+        if len(text) > 4000:
+            text = "...<truncated>...\n" + text[-4000:]
+        return text or "<no guest output>"
 
     def boot_id(self):
-        value = self.run("cat /proc/sys/kernel/random/boot_id\n").strip()
+        value = self.run("cat /proc/sys/kernel/random/boot_id\n", label="read boot ID").strip()
         return str(uuid.UUID(value))
 
     def reboot(self, script, timeout=300):
@@ -103,8 +137,28 @@ class Guest:
         raise PlatformError("guest failed to return with a new boot ID")
 
 
+def candidate(root):
+    result = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
+                            capture_output=True, text=True)
+    sha = result.stdout.strip()
+    if result.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ReplayError("candidate commit of the driver checkout is unavailable")
+    return sha
+
+
+def source_commit(root):
+    result = subprocess.run(["git", "-c", f"safe.directory={root}", "-C", str(root), "rev-parse", "HEAD"],
+                            capture_output=True, text=True, timeout=20)
+    if result.returncode or not re.fullmatch(r"[0-9a-f]{40}", result.stdout.strip()):
+        raise ReplayError("cannot resolve the commit under test")
+    return result.stdout.strip()
+
+
 def replay(root, guest, config):
     commands = recipes(root)
+    commit = candidate(root)
+    allow_from = json.loads(config)["api_allow_from"]
+    token = uuid.uuid4().hex
     info = guest.virsh("dominfo", guest.domain)
     if not re.search(r"^Persistent:\s+no\s*$", info, re.MULTILINE):
         raise ReplayError("docs replay requires a transient disposable domain")
@@ -112,29 +166,95 @@ def replay(root, guest, config):
         raise PlatformError("disposable guest is not running")
     if ElementTree.fromstring(guest.virsh("dumpxml", guest.domain)).get("type") != "kvm":
         raise PlatformError("docs replay requires a KVM guest")
-    work = guest.run("umask 022; mktemp -d /var/tmp/rigforge-docs.XXXXXX\n").strip()
-    if not re.fullmatch(r"/var/tmp/rigforge-docs\.[A-Za-z0-9]+", work):
+    work = guest.run("umask 022; mktemp -d /opt/rigforge-docs.XXXXXX\n", label="create guest scratch directory").strip()
+    if not re.fullmatch(r"/opt/rigforge-docs\.[A-Za-z0-9]+", work):
         raise ReplayError("invalid guest scratch directory")
     quoted = shlex.quote(work)
+    clone = f"{quoted}/rigforge"
     helper = base64.b64encode((root / "tests/e2e-docs-guest.sh").read_bytes()).decode()
     prepared = base64.b64encode(config).decode()
     guest.run(f"chmod 755 {quoted}\ncd {quoted}\nprintf %s {helper} | base64 -d >check.sh\n"
-              f"mkdir -m 700 state\n" + commands["clone"], timeout=300)
-    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {prepared} | base64 -d >config.json\n")
+              f"mkdir -m 700 state\n" + commands["clone"], timeout=300, label="documented clone")
+    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {prepared} | base64 -d >config.json\n", label="write prepared config")
     check = f"bash {quoted}/check.sh"
     args = f"{quoted}/rigforge {quoted}/state"
-    guest.run(f"{check} baseline {args}\n")
-    guest.run(f"cd {quoted}/rigforge\n" + commands["dry-run"])
-    guest.run(f"{check} dry-run-check {args}\n")
+    guest.run(f"{check} baseline {args}\n", label="baseline check")
+    guest.run(f"cd {quoted}/rigforge\n" + commands["dry-run"], label="documented dry run")
+    guest.run(f"{check} dry-run-check {args}\n", label="dry-run check")
     print("PASS: documented clone and dry run preserved system state", flush=True)
-    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600)
+    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600, label="documented setup")
+    measured = guest.run(
+        f"cd {quoted}\ngit clone -q https://github.com/p2pool-starter-stack/rigforge.git measure 2>&1\n"
+        f"git -C measure checkout -q {source_commit(root)} 2>&1\n"
+        "rc=0\nbash measure/tests/measure-refresh-baseline.sh --reps 5 --warmup 1 --label kvm-guest 2>&1 || rc=$?\n"
+        "echo measure-rc=$rc\n", timeout=600, label="refresh baseline")
+    print(measured, flush=True)
+    if not measured.rstrip().endswith("measure-rc=0"):
+        raise ReplayError("refresh baseline measurement failed in the guest")
+    print("PASS: refresh baseline measured in the KVM guest", flush=True)
     guest.reboot(commands["reboot"])
-    guest.run(f"{check} installed {args}\n", timeout=600)
+    guest.run(f"{check} installed {args}\n", timeout=600, label="installed check")
     print("PASS: reboot autostart, donation, pool, shares and read-only API", flush=True)
-    guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh uninstall --yes\n", timeout=120)
+    guest.run(f"E2E_ALLOWLIST_ALLOWED_SOURCE={ALLOWED_SECOND_SOURCE} {check} allowlist-refuse {args}\n", timeout=300, label="allowlist refuse check")
+    guest.run("cd " + clone + "\njq --arg source " + shlex.quote(ALLOWED_SECOND_SOURCE) +
+              " '.api_allow_from = $source' config.json >config.tmp && mv config.tmp config.json\n"
+              "sudo ./rigforge.sh apply\n", timeout=300, label="apply the second-source allowlist")
+    guest.run(f"E2E_ALLOWLIST_ALLOWED_SOURCE={ALLOWED_SECOND_SOURCE} {check} allowlist-accept {args}\n", timeout=180, label="allowlist accept check")
+    guest.run("cd " + clone + "\njq --arg original " + shlex.quote(allow_from) +
+              " '.api_allow_from = $original' config.json >config.tmp && mv config.tmp config.json\n"
+              "sudo ./rigforge.sh apply\n", timeout=300, label="restore the allowlist")
+    print("PASS: API allowlist refused a second source and accepted an allowed source", flush=True)
+    guest.run("cd " + clone + "\njq --arg token " + shlex.quote(token) +
+              " '.control = \"enabled\" | .control_upgrade = \"enabled\" | .ACCESS_TOKEN = $token'"
+              " config.json >config.tmp && mv config.tmp config.json\n"
+              "sudo ./rigforge.sh apply\n", timeout=600, label="enable control")
+    guest.run(f"E2E_CONTROL_TOKEN={token} {check} control-apply {args}\n", timeout=480, label="control apply check")
+    guest.run(f"E2E_CONTROL_TOKEN={token} {check} control-revert {args}\n", timeout=900, label="control rollback check")
+    print("PASS: writable control path applied one change and rolled back one failing change", flush=True)
+    guest.run("cd " + clone + "\nprobe=$(git -c user.name=docs-replay -c user.email=docs-replay@localhost"
+              " commit-tree 'HEAD^{tree}' -p HEAD -m 'docs replay upgrade probe')\n"
+              "git tag " + PROBE_TAG + " \"$probe\"\n", timeout=120, label="tag the upgrade probe")
+    guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=noop E2E_CONTROL_PROBE_TAG={PROBE_TAG} "
+              f"{check} upgrade-leg {args}\n", timeout=480, label="upgrade noop leg")
+    guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=refused E2E_CONTROL_PROBE_TAG={PROBE_TAG} "
+              f"{check} upgrade-leg {args}\n", timeout=900, label="upgrade refused leg")
+    print("PASS: remote-upgrade chain reached noop and refused a forged tag with the checkout intact", flush=True)
+    guest.run(f"E2E_EXPECTED_HEAD={commit} {check} mirror-setup {args}\n", timeout=600, label="local upgrade mirror")
+    guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=forward E2E_EXPECTED_HEAD={commit} E2E_CONTROL_TIMEOUT=900 "
+              f"{check} upgrade-leg {args}\n", timeout=1200, label="remote upgrade to the candidate")
+    guest.run(f"{check} mirror-restore {args}\n", timeout=600, label="restore origin")
+    guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} upgraded {args}\n", timeout=900, label="upgraded check")
+    print("PASS: remote upgrade from the previous release to the candidate kept shares landing", flush=True)
+    guest.run(f"cd {quoted}/rigforge\n" + commands["setup"], timeout=3600, label="candidate setup")
     guest.reboot(commands["reboot"])
-    guest.run(f"{check} removed {args}\n")
+    guest.run(f"E2E_CONTROL_TOKEN={token} E2E_EXPECTED_HEAD={commit} {check} reapplied {args}\n", timeout=900, label="reapplied check")
+    print("PASS: the candidate's setup re-run reserved HugePages through GRUB and survived a reboot", flush=True)
+    digest = guest.run(f"cd {quoted}/rigforge\nsha256sum config.json | awk '{{print $1}}'\n", label="config digest").strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ReplayError("config digest is unreadable")
+    archive = guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh backup --yes\n"
+                        "ls -1 backups/rigforge-backup-*.tar.gz | sort | tail -1\n",
+                        timeout=300, label="backup").strip().splitlines()[-1]
+    if not re.fullmatch(r"backups/rigforge-backup-[0-9]{8}-[0-9]{6}\.tar\.gz", archive):
+        raise ReplayError("backup archive path is invalid")
+    guest.run(f"cd {quoted}/rigforge\njq '.DONATION = 1' config.json >config.tmp && mv config.tmp config.json\n", label="edit config before restore")
+    guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh restore --yes {shlex.quote(archive)}\n", timeout=300, label="restore")
+    guest.run(f"E2E_RESTORED_CONFIG_SHA256={digest} {check} restored {args}\n", timeout=120, label="restored check")
+    print("PASS: backup and restore round-tripped the config", flush=True)
+    guest.run(f"cd {quoted}/rigforge\nsudo ./rigforge.sh uninstall --yes\n", timeout=120, label="documented uninstall")
+    guest.reboot(commands["reboot"])
+    guest.run(f"{check} removed {args}\n", label="removed check")
     print("PASS: uninstall remained complete after reboot", flush=True)
+    direct = base64.b64encode(json.dumps({**json.loads(config), "tor_socks5": None}).encode()).decode()
+    guest.run(f"cd {quoted}/rigforge\numask 077\nprintf %s {direct} | base64 -d >config.json\n", label="appliance config")
+    guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 LC_ALL=C ./rigforge.sh\n", timeout=3600,
+              label="appliance setup")
+    guest.run(f"{check} appliance {args}\n", timeout=900, label="appliance check")
+    print("PASS: appliance mode ran with runtime-only units on the stock systemd guest", flush=True)
+    guest.run(f"cd {quoted}/rigforge\nsudo env RIGFORGE_APPLIANCE=1 ./rigforge.sh uninstall --yes\n", timeout=120,
+              label="appliance uninstall")
+    guest.run(f"{check} appliance-removed {args}\n", timeout=300, label="appliance removed check")
+    print("PASS: appliance uninstall left no units, processes, listeners or firewall table", flush=True)
 
 
 def check_config(config):
@@ -154,12 +274,26 @@ def check_config(config):
             or pools[0].get("user", "docs-replay") != "docs-replay"
             or pools[0].get("pass", "x") not in ("", "x")):
         raise ReplayError("prepared config needs one throwaway pool, donation zero and an API allowlist")
-    ipaddress.ip_network(data["api_allow_from"], strict=False)
+    try:
+        ipaddress.ip_network(data["api_allow_from"], strict=False)
+    except ValueError:
+        raise ReplayError("prepared config api_allow_from must be one valid address or network") from None
     endpoint = urlsplit("//" + pools[0]["url"])
     if (not endpoint.hostname or not endpoint.port or endpoint.username is not None
             or endpoint.password is not None or endpoint.path or endpoint.query or endpoint.fragment
             or any(c.isspace() for c in pools[0]["url"])):
         raise ReplayError("prepared pool must be a plain endpoint without credentials")
+
+
+def _host(url):
+    return url[1:url.index("]")] if url.startswith("[") else url.split(":", 1)[0]
+
+
+def redactions(config):
+    data = json.loads(config)
+    url = data["pools"][0]["url"]
+    return ((url, "<pool-url>"), (_host(url), "<pool-host>"),
+            (data.get("api_allow_from", ""), "<api-allow-from>"))
 
 
 def main():
@@ -169,7 +303,7 @@ def main():
     domain = os.environ.get("E2E_DOCS_VM_UUID", "")
     config = Path(os.environ["E2E_DOCS_CONFIG"]).read_bytes()
     check_config(config)
-    replay(root, Guest(domain), config)
+    replay(root, Guest(domain, redactions(config)), config)
 
 
 if __name__ == "__main__":

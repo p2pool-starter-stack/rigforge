@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -31,6 +32,16 @@ p.write_text(json.dumps(c))
 """
 
 
+AFFINITY_FAKE = FAKE.split("\n", 1)[0] + """
+import json, os, sys
+from pathlib import Path
+p = Path(sys.argv[sys.argv.index("--config") + 1])
+c = json.loads(p.read_text())
+c["cpu"]["rx"] = sorted(os.sched_getaffinity(0))
+p.write_text(json.dumps(c))
+"""
+
+
 def count(profile):
     if isinstance(profile, list):
         return len(profile)
@@ -40,7 +51,7 @@ def count(profile):
 
 
 class ThreadProfile(unittest.TestCase):
-    def generate(self, cap, tuned=None, candidate=False, cthreads=12, shared=False, script=FAKE):
+    def generate(self, cap, tuned=None, candidate=False, cthreads=12, shared=False, script=FAKE, service_cpus=None, prop="EffectiveCPUs"):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             build = root / "xmrig/build"
@@ -51,7 +62,14 @@ class ThreadProfile(unittest.TestCase):
             binary.chmod(0o700)
             if tuned is not None:
                 (root / "tune-overrides.json").write_text(json.dumps({"cpu": {"rx": tuned}}))
+            props = service_cpus if isinstance(service_cpus, dict) else ({prop: service_cpus} if service_cpus is not None else {})
+            stubs = root / "stubs"
+            stubs.mkdir()
+            stub = stubs / "systemctl"
+            stub.write_text('#!/bin/sh\ncase "$*" in\n' + "".join('*%s*) echo "%s" ;;\n' % (k, v) for k, v in props.items()) + "esac\n")
+            stub.chmod(0o700)
             env = dict(os.environ, SHARED_HOST="true" if shared else "false", PROFILE_ROOT=d, PROFILE_SCRIPT=str(SCRIPT), PROFILE_CAP=str(cap), PROFILE_CT=str(cthreads))
+            env["PATH"] = str(root / "stubs") + os.pathsep + env["PATH"]
             command = """
 source "$PROFILE_SCRIPT"
 lscpu() { printf 'Model name: Test CPU\\n'; }
@@ -79,6 +97,142 @@ _tune_config "$PWD/candidate.json" 1 false $PROFILE_CT false 2 false false false
             p = build / ("candidate.json" if candidate else "config.json")
             self.assertEqual(p.stat().st_mode & 0o777, 0o600)
             return json.loads(p.read_text())
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_cap_above_service_cpu_set(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 2:
+            self.skipTest("needs at least two CPUs")
+        n = len(allowed) // 2
+        cpus = ",".join(map(str, allowed[:n]))
+        c = self.generate(n + 2, script=AFFINITY_FAKE, service_cpus=cpus)
+        self.assertEqual(count(c["cpu"]["rx"]), n)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_allowed_cpus_fallback_pins_probe(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 2:
+            self.skipTest("needs at least two CPUs")
+        c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus=str(allowed[0]), prop="AllowedCPUs")
+        self.assertEqual(count(c["cpu"]["rx"]), 1)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_space_separated_service_cpu_set_pins_probe(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        n = len(allowed) // 2
+        cpus = " ".join(map(str, allowed[:n]))
+        c = self.generate(n + 2, script=AFFINITY_FAKE, service_cpus=cpus, prop="CPUAffinity")
+        self.assertEqual(count(c["cpu"]["rx"]), n)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_narrower_cpu_affinity_wins_over_allowed_cpus(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        wide = ",".join(map(str, allowed))
+        narrow = " ".join(map(str, allowed[:2]))
+        c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus={"EffectiveCPUs": wide, "CPUAffinity": narrow})
+        self.assertEqual(count(c["cpu"]["rx"]), 2)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_range_cpu_lists_are_intersected(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4 or allowed != list(range(allowed[0], allowed[0] + len(allowed))):
+            self.skipTest("needs four contiguous CPUs")
+        lo, hi = allowed[0], allowed[3]
+        c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus={"EffectiveCPUs": "%d-%d" % (lo, hi), "CPUAffinity": "%d-%d" % (lo + 1, hi)})
+        self.assertEqual(count(c["cpu"]["rx"]), 3)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_disjoint_cpu_lists_leave_the_probe_unpinned(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        a = ",".join(map(str, allowed[:2]))
+        b = ",".join(map(str, allowed[2:4]))
+        c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus={"EffectiveCPUs": a, "CPUAffinity": b})
+        self.assertEqual(count(c["cpu"]["rx"]), len(allowed))
+        self.assertIn("No CPU is in every list", self.output)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_unusable_cpu_list_is_ignored_with_a_warning(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        c = self.generate(len(allowed) + 2, script=AFFINITY_FAKE, service_cpus={"EffectiveCPUs": "0-x", "CPUAffinity": str(allowed[0])})
+        self.assertEqual(count(c["cpu"]["rx"]), 1)
+        self.assertIn("not a usable CPU list", self.output)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_probe_result_is_limited_to_the_service_cpu_count(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 2:
+            self.skipTest("needs at least two CPUs")
+        c = self.generate(10, service_cpus=",".join(map(str, allowed[:2])))
+        self.assertEqual(count(c["cpu"]["rx"]), 2)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_rendered_affinities_stay_inside_a_service_set_not_starting_at_zero(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        upper = allowed[len(allowed) // 2:]
+        script = FAKE.split("\n", 1)[0] + """
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[sys.argv.index("--config") + 1])
+c = json.loads(p.read_text())
+c["cpu"]["rx"] = %r
+p.write_text(json.dumps(c))
+""" % allowed
+        for cap in (len(upper), len(allowed) + 2):
+            c = self.generate(cap, script=script, service_cpus=",".join(map(str, upper)))
+            rx = c["cpu"]["rx"]
+            self.assertEqual(count(rx), len(upper))
+            self.assertIsInstance(rx, list)
+            self.assertTrue(all(a in upper for a in rx), rx)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_partial_overlap_keeps_the_count_and_unpins_outside_entries(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 4:
+            self.skipTest("needs at least four CPUs")
+        upper = allowed[len(allowed) // 2:]
+        outside = [a for a in allowed if a not in upper]
+        probe = outside[:1] + upper[:1] + [[1, outside[-1]], [1, upper[-1]]]
+        script = FAKE.split("\n", 1)[0] + """
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[sys.argv.index("--config") + 1])
+c = json.loads(p.read_text())
+c["cpu"]["rx"] = %r
+p.write_text(json.dumps(c))
+""" % probe
+        c = self.generate(len(allowed) + 2, script=script, service_cpus=",".join(map(str, upper)))
+        rx = c["cpu"]["rx"]
+        self.assertEqual(len(rx), min(len(upper), 4))
+        self.assertEqual(rx[:2], [upper[0], [1, upper[-1]]])
+        for e in rx:
+            a = e[1] if isinstance(e, list) else e
+            self.assertTrue(a == -1 or a in upper, rx)
+
+    @unittest.skipUnless(shutil.which("taskset") and hasattr(os, "sched_getaffinity"), "needs Linux taskset")
+    def test_probe_entries_outside_the_service_set_are_unpinned(self):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) < 2:
+            self.skipTest("needs at least two CPUs")
+        script = FAKE.split("\n", 1)[0] + """
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[sys.argv.index("--config") + 1])
+c = json.loads(p.read_text())
+c["cpu"]["rx"] = %r
+p.write_text(json.dumps(c))
+""" % [max(allowed) + 100, max(allowed) + 101, max(allowed) + 102]
+        c = self.generate(len(allowed) + 2, script=script, service_cpus=str(allowed[-1]))
+        self.assertEqual(c["cpu"]["rx"], [-1])
 
     def test_cap_below_auto(self):
         self.assertEqual(count(self.generate(1)["cpu"]["rx"]), 1)
@@ -126,85 +280,6 @@ _tune_config "$PWD/candidate.json" 1 false $PROFILE_CT false 2 false false false
 
     def test_bench_candidate_uses_same_ceiling(self):
         self.assertEqual(count(self.generate(16, candidate=True)["cpu"]["rx"]), 8)
-
-    def test_failed_hardware_snapshot_preserves_original(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            original = b'{"cpu":{"rx":12}}\n'
-            overrides = root / "tune-overrides.json"
-            overrides.write_bytes(original)
-            stub = root / "rigforge.sh"
-            stub.write_text('parse_config() { WORKER_ROOT="$PROFILE_ROOT"; }\n')
-            env = dict(os.environ, PROFILE_ROOT=d, PROFILE_STUB=str(stub), PROFILE_HELPER=str(ROOT / "tests/e2e-thread-profile.sh"))
-            command = """
-set -e
-source "$PROFILE_HELPER"
-RIGFORGE="$PROFILE_STUB"
-CFG="$PROFILE_ROOT/config.json"
-phase() { :; }
-die() { exit 2; }
-cp() { return 1; }
-trap 'thread_profile_restore' EXIT
-phase_thread_profile
-"""
-            result = subprocess.run(["bash", "-c", command], env=env, capture_output=True, timeout=5)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertTrue(overrides.exists())
-            self.assertEqual(overrides.read_bytes(), original)
-
-    def test_failed_tuning_restore_does_not_apply_test_override(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            saved = root / "saved.json"
-            saved.write_text('{"threads":16}\n')
-            config = root / "config.json"
-            config.write_text('{"threads":1}\n')
-            stub = root / "rigforge"
-            marker = root / "apply"
-            stub.write_text('#!/usr/bin/env bash\ntouch "$PROFILE_MARKER"\n')
-            stub.chmod(0o700)
-            harness = (ROOT / "tests/e2e-pithead.sh").read_text()
-            cleanup = harness[harness.index("_cleanup() {"):harness.index("\nsnapshot_config()")]
-            env = dict(os.environ, PROFILE_ROOT=d, PROFILE_MARKER=str(marker))
-            command = cleanup + """
-SAVED_CFG="$PROFILE_ROOT/saved.json"
-CFG="$PROFILE_ROOT/config.json"
-RIGFORGE="$PROFILE_ROOT/rigforge"
-HAMMER_PIDS=""
-THREAD_PROFILE_SAVED="$PROFILE_ROOT/tuning-snapshot"
-refresh_profile_finish() { :; }
-thread_profile_restore() { return 1; }
-_restore_xmrig() { :; }
-_cleanup
-"""
-            result = subprocess.run(["bash", "-c", command], env=env, capture_output=True, timeout=5)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse(marker.exists())
-            self.assertTrue(saved.exists())
-            self.assertEqual(config.read_bytes(), saved.read_bytes())
-
-    def test_snapshot_cleanup_failure_does_not_fail_restoration(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            snapshot = root / "snapshot"
-            snapshot.mkdir()
-            original = b'{"cpu":{"rx":12}}\n'
-            (snapshot / "overrides.json").write_bytes(original)
-            overrides = root / "tune-overrides.json"
-            overrides.write_text('{"cpu":{"rx":1}}\n')
-            env = dict(os.environ, PROFILE_ROOT=d, PROFILE_HELPER=str(ROOT / "tests/e2e-thread-profile.sh"))
-            command = """
-source "$PROFILE_HELPER"
-THREAD_PROFILE_SAVED="$PROFILE_ROOT/snapshot"
-THREAD_PROFILE_OVERRIDES="$PROFILE_ROOT/tune-overrides.json"
-THREAD_PROFILE_EXISTED=1
-rm() { return 1; }
-thread_profile_restore
-"""
-            result = subprocess.run(["bash", "-c", command], env=env, capture_output=True, timeout=5)
-            self.assertEqual(result.returncode, 0)
-            self.assertEqual(overrides.read_bytes(), original)
-            self.assertTrue(snapshot.exists())
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ Git-clone and appliance installs keep today's behaviour unchanged, with no marke
 - An apt upgrade of an already-configured host queues the real upgrade **outside dpkg**: postinst writes an upgrade-pending marker under `/var/lib/rigforge` and starts the one-shot `rigforge upgrade` unit via `systemctl start --no-block` (#785). A first install (no config) is inert.
 - The miner **restarts automatically, but only after a successful upgrade** (owner, 2026-11-20). On failure the previous build keeps running, the marker and failure stay visible in `status`/`doctor`, postinst still exits 0 so dpkg never half-configures the package, and retry is one documented `rigforge upgrade` command. `apt-mark hold` defers.
 - `brew upgrade` never restarts a running miner — it prints a hint; the auto-restart ruling applies to apt only (#787).
-- **Purge** removes `/etc/rigforge` and `/var/lib/rigforge` but **never reverts system tuning** — not GRUB, hugepages, MSR or sysctl. Only `rigforge uninstall` undoes tuning (#784). Remove keeps config and state.
+- **Purge** deletes `/var/lib/rigforge` (`config.json` included; since #780 it is state that `setup` creates, never a shipped conffile) and any `/etc/rigforge` directory the package owns, and **never reverts system tuning** — not GRUB, hugepages, MSR or sysctl. Only `rigforge uninstall` undoes tuning (#784). Remove keeps config and state.
 
 ### D3. Signing-key custody (owner, 2026-11-20 — supersedes pithead #3459)
 
@@ -47,7 +47,7 @@ The pithead #3459 ruling of 2026-11-01 (offline key, never a CI secret) is **sup
 
 - **Backup:** export the key pair at generation and after every rotation, protect it with a strong passphrase, and store it in both offline locations (owner's machine and NAS). The passphrase is kept separately from the backups.
 - **Restore:** import into a throwaway GNUPGHOME, verify the import reports the fingerprint pinned in the repo, then sign only through the protected environment. A restore that cannot prove the pinned fingerprint publishes nothing.
-- **Rotation:** generate a new key; publish the new public key and fingerprint **in a release** (pinned file, README, SECURITY.md); move the secret and the variable; users re-import the key into `/etc/apt/keyrings` (new keyring file, then `apt-get update`). Old releases stay verifiable with the old public key.
+- **Rotation:** generate a new key; publish the new public key and fingerprint **in a release** (pinned file, README, SECURITY.md); move the secret and the variable; users re-import the key into `/etc/apt/keyrings` (new keyring file, then `apt-get update`). Feeds signed with the old key leave the published archive; only already saved copies stay verifiable with the old public key.
 - **Revocation / compromise:** revoke the old key with its stored certificate, rotate the secret, publish the new fingerprint through SECURITY.md, and never sign anything new with the compromised key. The pinned fingerprint change is itself the announcement channel users watch.
 
 ### D5. Signing scope
