@@ -270,6 +270,7 @@ class Sequence(unittest.TestCase):
         self.assertIn("test ! -e /etc/rigforge-root-guard", scripts[23])
         for index in (6, 23):
             self.assertIn(docs_replay.as_reader("cd /opt/rigforge\n" + commands["setup"]), scripts[index])
+        self.assertEqual(scripts[30], docs_replay.as_reader("cd /opt/rigforge\nsudo ./rigforge.sh uninstall --yes"))
         self.assertIn("config.json", scripts[2])
         for index, marker in ((3, " baseline "), (4, commands["dry-run"]), (5, " dry-run-check "),
                               (6, commands["setup"]), (7, "measure-refresh-baseline.sh"),

@@ -248,7 +248,7 @@ def replay(root, guest, config):
     guest.run(f"cd {CLONE}\nsudo ./rigforge.sh restore --yes {shlex.quote(archive)}\n", timeout=300, label="restore")
     guest.run(f"E2E_RESTORED_CONFIG_SHA256={digest} {check} restored {args}\n", timeout=120, label="restored check")
     print("PASS: backup and restore round-tripped the config", flush=True)
-    guest.run(f"cd {CLONE}\nsudo ./rigforge.sh uninstall --yes\n", timeout=120, label="documented uninstall")
+    guest.run(as_reader(f"cd {CLONE}\nsudo ./rigforge.sh uninstall --yes"), timeout=120, label="documented uninstall")
     guest.reboot(commands["reboot"])
     guest.run(f"{check} removed {args}\n", label="removed check")
     print("PASS: uninstall remained complete after reboot", flush=True)
