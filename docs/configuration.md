@@ -213,8 +213,8 @@ you care about:
 
 Absent or `null` `rig-id`, `nicehash`, `algo`, `coin`, and `sni` values are omitted from the generated config.
 For `nicehash` and `sni`, an explicit `false` is preserved while `null` means unset. The algorithm and
-coin allowlists are pinned to XMRig v6.26.0's `src/base/crypto/Algorithm.cpp` and
-`src/base/crypto/Coin.cpp` at commit `b2ca72480c58d197e18c885d9fc1a0c8d517e60a`.
+coin allowlists are pinned to XMRig v6.27.0's `src/base/crypto/Algorithm.cpp` and
+`src/base/crypto/Coin.cpp` at commit `be97bc8f864fdd94b1c336c8ee62136578f0b080`.
 
 XMRig defers to the pool when it supports algorithm negotiation, ignoring `algo` and `coin`.
 Avoid `coin` with NiceHash, where the pool controls which coin is mined.
@@ -298,8 +298,7 @@ RigForge's default machine label is intended for Stratum workers.
 Integral decimal and exponent values are written in integer notation for XMRig. Timer values
 are limited to 9007199254740991 milliseconds so they stay exact across supported platforms.
 
-The pinned miner ignores `socks5` and `tls-fingerprint` for daemon pools, so RigForge refuses
-those combinations. Its daemon HTTPS transport encrypts traffic without authenticating the peer;
+RigForge refuses `socks5` and `tls-fingerprint` for daemon pools. Its daemon HTTPS transport encrypts traffic without authenticating the peer;
 use a trusted network or an authenticated tunnel. Doctor's HTTPS RPC check uses curl's normal CA
 verification, so a certificate curl does not trust produces a warning even if the miner connects.
 
