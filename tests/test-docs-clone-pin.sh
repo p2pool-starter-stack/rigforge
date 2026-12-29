@@ -40,6 +40,7 @@ while IFS= read -r line; do
     [ -n "$line" ] || continue
     n=$((n + 1))
     problem=$(clone_pin_problem "$line" "$VER")
+    case "$line" in *"sudo git clone "*) ;; *) problem="${problem:+$problem; }not cloned with sudo, so setup refuses it on Linux" ;; esac
     if [ -z "$problem" ]; then printf 'PASS: pinned clone: %s\n' "${line#"$ROOT/"}"; else
         printf 'FAIL: %s: %s\n' "$problem" "${line#"$ROOT/"}" >&2
         fail=1

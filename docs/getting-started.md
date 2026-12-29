@@ -6,9 +6,9 @@ whole process, and most of it is automated.
 > **TL;DR**
 >
 > ```bash
-> git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
+> cd /opt
+> sudo git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
 > cd rigforge
-> chmod +x rigforge.sh
 > sudo ./rigforge.sh
 > ```
 >
@@ -24,7 +24,7 @@ whole process, and most of it is automated.
 | **Operating system** | **Ubuntu 24.04 is fully supported** (Ubuntu 22.04+ and Debian 12 also work). **macOS is best effort**: most of it works and some features are degraded (see [Running on macOS](operations.md#running-on-macos)); other Linux distros are courtesy. |
 | **CPU** | 64-bit x86 with **AVX2** is strongly recommended for RandomX performance. More and faster cores mean more hashrate. |
 | **RAM** | **~2.3 GB free** for RandomX fast mode (a 2080 MB dataset + 256 MB cache), plus ~2 MB of L3 cache per mining thread. **4 GB+** recommended. |
-| **Privileges** | `root` for `setup` (it installs packages and tunes the kernel, so run it with `sudo`). Looking is free: `status`, `logs`, and `backup` never need root. |
+| **Privileges** | `root` for `setup` (it installs packages and tunes the kernel, so run it with `sudo`). Looking is free: `status` and `logs` never need root. |
 | **Network** | The worker must reach your pool / stack host on its Stratum port (Pithead uses **3333**). LAN pools need no Tor; an `.onion` pool needs a Tor SOCKS proxy that you install and run yourself. |
 
 > 📐 Full sizing guidance, including minimum vs. recommended specs and the per-CPU tuning profiles,
@@ -46,7 +46,7 @@ You don't need to install build dependencies yourself. RigForge installs the too
 |---|---|---|---|
 | Install | key and source below, then `sudo apt install rigforge` | tap and install below | [section 2](#2-get-the-code) |
 | First run | `sudo rigforge setup` | `sudo "$(command -v rigforge)" setup` | `sudo ./rigforge.sh` |
-| Upgrade | `sudo apt update && sudo apt upgrade rigforge` | `brew update && brew upgrade rigforge`; from v1.19.0 or older, [back up first](#upgrading-brew-from-v1190-or-older) | git: `git fetch --tags && git checkout vX.Y.Z`, then `sudo ./rigforge.sh upgrade`. Tarball: [these steps](#upgrading-a-tarball-tree) |
+| Upgrade | `sudo apt update && sudo apt upgrade rigforge` | `brew update && brew upgrade rigforge`; from v1.19.0 or older, [back up first](#upgrading-brew-from-v1190-or-older) | git: `sudo git fetch --tags && sudo git checkout vX.Y.Z`, then `sudo ./rigforge.sh upgrade`. Tarball: [these steps](#upgrading-a-tarball-tree) |
 | Hold | `sudo apt-mark hold rigforge` (undo: `unhold`) | `brew pin rigforge` (undo: `unpin`) | stay on your tag |
 | Remove | `sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge` | macOS: `rigforge disable`, then `rigforge stop`. Linux after setup: `sudo "$(command -v rigforge)" uninstall`. Then `brew uninstall rigforge` | Linux: `sudo ./rigforge.sh uninstall`. macOS: `./rigforge.sh disable`, then `./rigforge.sh stop` |
 | Purge | `sudo rigforge uninstall` if you ran setup, then `sudo apt purge rigforge` | remove, then `brew untap p2pool-starter-stack/rigforge` and `rm -rf "$(brew --prefix)/var/rigforge"` | remove, then delete the directory, which takes `config.json` with it |
@@ -215,8 +215,8 @@ own, so each route needs its proxy set by you, and `socks5h` makes the proxy res
   `upgrade --check`, the XMRig clone and the remote-upgrade fetch use it, and a package install's
   `upgrade --check` too ([configuration](configuration.md#configuration-reference)). It does not reach
   the `git` commands you type, so save the proxy in the clone. Either clone with
-  `git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git`,
-  or in an existing clone run `git config http.proxy socks5h://127.0.0.1:9050`. Your `git fetch --tags` at
+  `sudo git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git`,
+  or in an existing clone run `sudo git config http.proxy socks5h://127.0.0.1:9050`. Your `sudo git fetch --tags` at
   each upgrade then uses it. For a tarball, add `--proxy socks5h://127.0.0.1:9050` to each `curl`.
 - **Direct download fallback.** Where a package manager cannot be routed, fetch the release tarball and
   `SHA256SUMS` from the [releases page](https://github.com/p2pool-starter-stack/rigforge/releases) through
@@ -243,15 +243,21 @@ against any RandomX Stratum pool without it.
 <!-- docs-replay:clone:begin -->
 
 ```bash
-git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
+cd /opt
+sudo git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
 cd rigforge
-chmod +x rigforge.sh
 ```
 
 <!-- docs-replay:clone:end -->
 
-Clone into a normal directory such as your home. The miner's unit sets `PrivateTmp=true`, which
-hides `/tmp` and `/var/tmp` from the service, so with the default `HOME_DIR` (the worker lives
+On Linux, clone with `sudo` into a folder that only root can change, such as `/opt`. `setup` installs
+services that run this code as root, so it refuses a clone in your home folder and names the first path
+that fails ([Privileges](operations.md#privileges)). The clone belongs to root, so use `sudo` for `git`,
+`backup`, `restore` and `support-bundle`. `setup` gives `config.json` to you, so you can edit it without
+`sudo`. On macOS, clone into your home folder and leave out `sudo` before `git`.
+
+Do not clone into `/tmp` or `/var/tmp`. The miner's unit sets `PrivateTmp=true`, which
+hides both from the service, so with the default `HOME_DIR` (the worker lives
 inside the checkout) a checkout under either path leaves `xmrig.service` unable to start
 (systemd reports `226/NAMESPACE`).
 

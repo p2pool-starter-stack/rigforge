@@ -249,16 +249,13 @@ phase_worker_api() {
     set_cfg '.ACCESS_TOKEN = ""' && _xmrig_overlay_rows # back to the open default before the next phase
 }
 
+_api8081_active() { api8081 http://127.0.0.1:8081/health | jq -e .service_active; }
+
 phase_api_impact() {
     phase "api-impact — the sister API must not shave hashrate (#99 perf guard)"
     set_cfg '.api = "enabled"'
-    local body=""
-    for _ in 1 2 3 4 5; do
-        body=$(api8081 http://127.0.0.1:8081/health)
-        [ -n "$body" ] && break
-        sleep 3
-    done
-    if ! printf '%s' "$body" | jq -e '.service_active' >/dev/null 2>&1; then
+    # /health serves a snapshot refreshed every 15s, so the first answer can predate the apply's restart.
+    if ! wait_for 45 3 _api8081_active; then
         bad "sister API did not come up on :8081 — cannot measure impact"
         return 0
     fi

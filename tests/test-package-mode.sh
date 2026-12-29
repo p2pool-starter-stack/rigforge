@@ -66,6 +66,16 @@ pk_out=$(
 )
 assert_contains "no marker: upgrade --check still prints the git recipe (#782)" "$pk_out" "git checkout v9.9.9"
 assert_absent "no marker: upgrade --check prints no channel command (#782)" "$pk_out" "upgrade rigforge"
+for owner in user root; do
+    pk_out=$(
+        source "$SCRIPT"
+        find() { [ "$owner" != root ] || echo "$2"; }
+        SCRIPT_DIR="$PK" PATH="$PK/curlbin:$PATH" _upgrade_check 2>&1
+    )
+    pk_git=git
+    [ "$owner" = user ] || pk_git="sudo git"
+    assert_contains "a clone owned by $owner: upgrade --check prints git steps that owner can run (#978)" "$pk_out" "&& $pk_git fetch --tags && $pk_git checkout v9.9.9 && sudo "
+done
 
 for ch in "" apt; do
     mark "$ch"

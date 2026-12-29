@@ -111,7 +111,28 @@ assert_eq "api-impact median: a zero baseline is an error" "$(api_impact_median_
 assert_eq "api-impact median: a dropped pair among valid ones is an error" "$(api_impact_median_pct 3 100:100 0:5 100:100 >/dev/null 2>&1 && echo pass || echo fail)" fail
 assert_eq "api-impact median: an invalid pair prints no median" "$(api_impact_median_pct 3 0:5 2>/dev/null || true)" invalid
 
-PHI2926="$(sed -n '/^phase_api_impact()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
+PHI2926="$(sed -n '/^_api8081_active()/p; /^phase_api_impact()/,/^}/p' "$ROOT/tests/e2e-pithead.sh")"
+source "$ROOT/tests/e2e-wait.sh"
+phase_api_impact_health() { # <answers before the miner reads active>
+    (
+        eval "$PHI2926"
+        ASKED=$(mktemp) LATE=$1
+        phase() { :; }
+        set_cfg() { :; }
+        api8081() {
+            echo >>"$ASKED"
+            printf '{"service_active":%s}' "$([ "$(wc -l <"$ASKED")" -gt "$LATE" ] && echo true || echo false)"
+        }
+        sleep() { SECONDS=$((SECONDS + $1)); }
+        live_hashrate() { :; }
+        ok() { echo "ok: $1"; }
+        bad() { echo "bad: $1"; }
+        phase_api_impact
+        rm -f "$ASKED"
+    )
+}
+assert_contains "api-impact phase: a stale first health answer is asked again (#978)" "$(phase_api_impact_health 6)" "ok: sister API serving"
+assert_contains "api-impact phase: a miner that never reads active goes red (#978)" "$(phase_api_impact_health 1000)" "bad: sister API did not come up"
 phase_api_impact_run() {
     (
         eval "$PHI2926"

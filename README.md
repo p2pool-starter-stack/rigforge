@@ -97,13 +97,17 @@ On the machine you want to turn into a miner:
 <!-- docs-replay:quick-start:begin -->
 
 ```bash
-git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
+cd /opt
+sudo git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
 cd rigforge
-chmod +x rigforge.sh
 sudo ./rigforge.sh
 ```
 
 <!-- docs-replay:quick-start:end -->
+
+On Linux the clone must belong to root, because `setup` installs services that run this code as root. It
+refuses a clone in your home folder ([why](docs/operations.md#privileges)). On macOS, clone into your home
+folder without `sudo`.
 
 The script needs root to install packages and tune the system. First-run setup asks for your pool URL
 and optional password. For an `.onion` pool it offers a validated SOCKS proxy override, defaulting to
@@ -168,7 +172,7 @@ The everyday tasks, each a single command. There's a task-by-task cheat sheet in
 sudo ./rigforge.sh apply        # regenerate config + restart (no rebuild)
 
 # Upgrade to a new release (your clone is pinned to a tag, so check out the new one):
-git fetch --tags && git checkout vX.Y.Z && sudo ./rigforge.sh upgrade   # apply the release: regenerate config, reinstall units, restart
+sudo git fetch --tags && sudo git checkout vX.Y.Z && sudo ./rigforge.sh upgrade   # apply the release: regenerate config, reinstall units, restart
 
 sudo ./rigforge.sh tune --now   # run a live tune now — keep the best prefetch mode
 sudo ./rigforge.sh doctor       # health check: HugePages, MSR, governor, service, pool connection

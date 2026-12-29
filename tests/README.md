@@ -185,7 +185,7 @@ snapshots remain on disk when cleanup cannot prove the original config bytes and
 ### Documentation replay on a disposable VM
 
 `make e2e-docs-replay` is the VM job entry point for the install-to-uninstall
-battery: the documented install, reboot-persistent autostart, allowlist enforcement
+battery: the documented install, run by an ordinary user with `sudo`, reboot-persistent autostart, allowlist enforcement
 from a second source, one applied and one rolled-back control change, the remote-upgrade
 noop and forged-tag legs, a remote upgrade onto the exact candidate commit, backup/restore,
 the uninstall revert and appliance mode. It runs as the `rigforge`/`tier4-kvm` bench-ci job, and it can also be
