@@ -7,7 +7,7 @@ All notable changes to RigForge are documented here. The format is based on
 
 ## [Unreleased]
 
-## [1.20.0] - 2026-12-29
+## [1.20.0] - 2026-12-30
 
 ### Upgrade notes
 
@@ -55,7 +55,7 @@ All notable changes to RigForge are documented here. The format is based on
 - **The API token is sent only while the miner runs (#838).** It used to go to the local API port every 15 seconds, also with the miner stopped.
 - **A control change to a pool's proxy must send the pool password again (#895).** Otherwise a changed proxy could have received a stored password.
 - **Root no longer trusts names inside folders that another account can write.**
-  The control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config are checked before a privileged step uses them (#837, #883, #887, #900). `backup`, `restore` and `support-bundle` can be run with `sudo` for the same reason: they do not replace an existing archive or write through a link (#978, #981). The API firewall rules live in the root-owned unit folder (#895).
+  The control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config are checked before a privileged step uses them (#837, #883, #887, #900). `backup`, `restore` and `support-bundle` can be run with `sudo` for the same reason: they do not replace an existing archive or write through a link (#978, #981), and a support bundle leaves out a file that is a link (#948). The API firewall rules live in the root-owned unit folder (#895).
 - **A failed ownership check counts as a refusal (#978).**
   The check on `RIGFORGE_LIB` and the check on the appliance updater accepted the folder when `id` or `find` itself failed.
 - **A slow client can no longer hold the feed server or the control receiver (#889).** A request must arrive within ten seconds.
@@ -74,6 +74,8 @@ All notable changes to RigForge are documented here. The format is based on
 - **The control receiver refuses the values that the applier would reject (#821, #942).**
 - **`api-refresh` reports a failed write, and `restore` saves the current `config.json` before it replaces it (#820, #841).**
 - **HugePages are sized correctly when the L3 cache is printed in GiB (#819, #831).**
+- **`uninstall` switches off each service on its own (#663, #742).**
+  One missing unit file used to leave the others enabled, and they showed as not found after a reboot.
 
 ## [1.19.0] - 2026-11-19
 
