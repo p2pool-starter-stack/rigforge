@@ -2,7 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -239,8 +239,17 @@ fn umask() -> u32 {
 }
 
 fn stage_copy(source: &Path, dest: &Path) -> std::io::Result<()> {
-    let mode = fs::metadata(source)?.permissions().mode() & 0o777 & !umask();
-    let mut input = File::open(source)?;
+    let before = fs::symlink_metadata(source)?;
+    if !before.file_type().is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let input = File::open(source)?;
+    let opened = input.metadata()?;
+    if !opened.is_file() || opened.dev() != before.dev() || opened.ino() != before.ino() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mode = opened.permissions().mode() & 0o777 & !umask();
+    let mut input = input;
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -254,25 +263,66 @@ fn version_line(text: &[u8]) -> Vec<u8> {
     text.strip_suffix(b"\n").unwrap_or(text).to_vec()
 }
 
-fn write_archive(stage: &Path, archive: &Path) -> std::io::Result<()> {
-    let out = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(archive)?;
-    let status = Command::new("tar")
-        .arg("-czf")
-        .arg("-")
-        .arg("-C")
-        .arg(stage)
-        .arg(".")
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(Stdio::inherit())
-        .status();
-    if status.is_ok_and(|s| s.success()) {
-        return Ok(());
+fn hidden_temp(dir: &Path) -> std::io::Result<PathBuf> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for attempt in 0..100u32 {
+        let candidate = dir.join(format!(
+            ".rigforge-backup.{}-{nanos}-{attempt}",
+            std::process::id()
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&candidate)
+        {
+            Ok(_) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
     }
-    let _ = fs::remove_file(archive);
-    Err(std::io::Error::other("tar failed"))
+    Err(std::io::Error::other(
+        "could not create a hidden temporary file",
+    ))
+}
+
+fn write_archive(stage: &Path, archive: &Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(archive).is_ok() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "archive already exists",
+        ));
+    }
+    let dir = archive
+        .parent()
+        .ok_or_else(|| std::io::Error::other("archive has no parent directory"))?;
+    let temp = hidden_temp(dir)?;
+    let result = (|| -> std::io::Result<()> {
+        let out = File::options().write(true).open(&temp)?;
+        let status = Command::new("tar")
+            .arg("-czf")
+            .arg("-")
+            .arg("-C")
+            .arg(stage)
+            .arg(".")
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(Stdio::inherit())
+            .status()?;
+        if !status.success() {
+            return Err(std::io::Error::other("tar failed"));
+        }
+        if fs::symlink_metadata(archive).is_ok() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "archive already exists",
+            ));
+        }
+        fs::hard_link(&temp, archive)
+    })();
+    let _ = fs::remove_file(&temp);
+    result
 }
