@@ -246,19 +246,15 @@ phase_worker_api() {
     else
         bad "custom token: matching Bearer failed"
     fi
-    set_cfg '.ACCESS_TOKEN = ""' && _xmrig_overlay_rows # back to the open default before the next phase
+    set_cfg '.ACCESS_TOKEN = ""' && _xmrig_overlay_rows
 }
+
+_api8081_active() { api8081 --max-time "${1:-5}" http://127.0.0.1:8081/health | jq -es 'length == 1 and .[0].service_active == true'; }
 
 phase_api_impact() {
     phase "api-impact — the sister API must not shave hashrate (#99 perf guard)"
     set_cfg '.api = "enabled"'
-    local body=""
-    for _ in 1 2 3 4 5; do
-        body=$(api8081 http://127.0.0.1:8081/health)
-        [ -n "$body" ] && break
-        sleep 3
-    done
-    if ! printf '%s' "$body" | jq -e '.service_active' >/dev/null 2>&1; then
+    if ! wait_for 40 3 _api8081_active; then
         bad "sister API did not come up on :8081 — cannot measure impact"
         return 0
     fi
@@ -286,7 +282,7 @@ phase_api_impact() {
         # shellcheck disable=SC2086
         printf '%s\n' $vals | awk '{s += $1; n++} END {if (n > 0) printf "%.1f", s / n}'
     }
-    local base loaded tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}" pairs="${E2E_API_IMPACT_PAIRS:-3}" i pair_list=() median
+    local base loaded tol="${E2E_API_IMPACT_TOLERANCE_PCT:-3}" pairs="${E2E_API_IMPACT_PAIRS:-3}" i pair_list=() median served
     local htok hauth=()
     htok=$(jq -r '.ACCESS_TOKEN // empty' "$CFG" 2>/dev/null || true)
     [ -n "$htok" ] && hauth=(-H "Authorization: Bearer $htok")
@@ -297,7 +293,12 @@ phase_api_impact() {
         done
         sleep 10
         loaded=$(sample_mean "pair $i loaded" 3 5)
+        served=$(api8081 http://127.0.0.1:8081/2/summary | jq -rs 'if length == 1 then .[0] | type else "nothing" end' 2>/dev/null || true)
         hammer_stop
+        if [ "$served" != object ]; then
+            bad "sister API did not serve /2/summary during load window $i, so nothing was measured"
+            return 0
+        fi
         if [ -z "$base" ] || [ -z "$loaded" ]; then
             bad "could not sample hashrate around load window $i (base='$base' loaded='$loaded')"
             return 0
@@ -311,15 +312,14 @@ phase_api_impact() {
     else
         bad "sister API load shaved hashrate beyond ${tol}%: median of ${pairs} interleaved pairs is ${median}% of baseline (${pair_list[*]})"
     fi
-    # Responsiveness is the OTHER half of the perf contract: the guard that stops the API shaving
-    # hashrate must not starve it either (a v1.2.0 handler took ~51s on a loaded 96-core EPYC).
-    # Bound it WHILE the miner is fully loaded.
-    local t0 t1 elapsed budget="${E2E_API_LATENCY_S:-15}"
+    local t0 t1 elapsed answered=0 budget="${E2E_API_LATENCY_S:-15}"
     t0=$(date +%s)
-    api8081 http://127.0.0.1:8081/health >/dev/null
+    ! _api8081_active "$budget" >/dev/null 2>&1 || answered=1
     t1=$(date +%s)
     elapsed=$((t1 - t0))
-    if [ "$elapsed" -lt "$budget" ]; then
+    if [ "$answered" = 0 ]; then
+        bad "sister API gave no valid /health answer within ${budget}s under load"
+    elif [ "$elapsed" -lt "$budget" ]; then
         ok "sister API answers /health in ${elapsed}s under full mining load (budget ${budget}s)"
     else
         bad "sister API too slow under load: /health took >=${budget}s — handler starved (check Nice / MaxConnections)"
@@ -465,7 +465,7 @@ phase_stratum_auth() {
     fi
 }
 
-source "$(dirname "${BASH_SOURCE[0]}")/e2e-donation.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-config-ownership.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-selftest.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-shared-host.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-donation.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-config-ownership.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-effective-payout.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-selftest.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-shared-host.sh"
 
 summary() {
     printf '\ne2e-pithead: \033[1;32m%d ok\033[0m, ' "$PASS"
@@ -476,9 +476,21 @@ summary() {
     printf '0 failed\n'
 }
 
+phase_refresh_baseline() {
+    phase "refresh-baseline — measure one api-refresh tick and the status, doctor and apply verbs on a fixture (#704)"
+    local out
+    out="$(mktemp -d)/refresh-baseline.tsv"
+    if bash "$HERE/tests/measure-refresh-baseline.sh" --reps 5 --warmup 1 --label control-arm --out "$out"; then
+        ok "refresh baseline measured on this rig-class host"
+    else
+        bad "refresh baseline measured on this rig-class host" "measurement script failed"
+    fi
+    rm -rf "$(dirname "$out")"
+}
+
 proof_preflight "${1:-all}"
 require_preflight "$@"
-[ "${1:-all}" = all ] || declare -F "phase_${1//-/_}" >/dev/null || die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|selftest|all)"
+[ "${1:-all}" = all ] || declare -F "phase_${1//-/_}" >/dev/null || die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|effective-payout|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|refresh-baseline|selftest|all)"
 replay_lock "${1:-all}"
 
 snapshot_config
@@ -491,20 +503,21 @@ network) phase_network ;;
 network-sequence) phase_network_sequence ;;
 stratum-auth) phase_stratum_auth required ;;
 dashboard) phase_dashboard ;;
-dev-fee | selftest) "phase_${1//-/_}" ;;
+dev-fee | selftest | effective-payout) "phase_${1//-/_}" ;;
 config-ownership) phase_config_ownership ;;
 control) phase_control ;;
 control-replay-thermal | control-replay-pools) phase_control_replay "${1##*-}" ;;
 access-tokens) phase_access_tokens ;;
 shared-host) phase_shared_host ;;
 thread-profile) phase_thread_profile ;;
+refresh-baseline) phase_refresh_baseline ;;
 all)
     for run_phase in phase_connect phase_worker_api phase_api_impact phase_network phase_stratum_auth phase_dashboard phase_dev_fee phase_control phase_access_tokens; do
         "$run_phase"
         [ "$FAIL" -eq 0 ] || break
     done
     ;;
-*) die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|selftest|all)" ;;
+*) die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|effective-payout|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|refresh-baseline|selftest|all)" ;;
 esac
 _cleanup || bad "pre-test config/runtime restoration failed; snapshot retained at $SAVED_CFG"
 trap - EXIT

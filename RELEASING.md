@@ -36,12 +36,20 @@ promoted to `main` and tagged. The steps below build the release commit on `deve
    sudo bash tests/e2e-real.sh provision   # real deps + XMRig build + tuning + kernel tuning + service
    sudo reboot                             # HugePages (1G + GRUB cmdline) take effect on boot; reconnect
    sudo bash tests/e2e-real.sh verify      # doctor (HugePages/MSR/governor/service) + bench (real H/s) + a short tune + a live auto-tune pass
-   sudo bash tests/e2e-real.sh control     # the writable control path (#236) against real systemd: enable, POST a change, poll to applied, revert
-   sudo bash tests/e2e-real.sh upgrade     # the remote-upgrade chain (#308/#322) with REAL git: noop + refused-tag rollback legs, plus a mandatory forward leg that auto-derives the previous real release tag -> current and proves it, then reverts (skip with a reason: E2E_UPGRADE_SKIP_REASON="...")
    sudo bash tests/e2e-real.sh watchdog    # the thermal-hold path (#349) against the real sensor and real systemd: lowers max_temp_c below the live reading, runs the verb once, asserts the stop + hold marker + journal evidence, restores on every exit path (skips explicitly when no temperature reading is available)
    sudo E2E_PERF_MODE=gate E2E_PERF_HISTORY=<history.jsonl> bash tests/e2e-real.sh perf   # offline bench; prints JSON keyed by hardware class and fails when the result leaves the history band (report mode without E2E_PERF_MODE=gate)
-   sudo bash tests/e2e-real.sh teardown    # uninstall + assert a clean revert
+   sudo bash tests/e2e-real.sh teardown    # uninstall and leave the rig clean
    ```
+
+   The bench's `rigforge`/`tier4-kvm` job runs `make e2e-docs-replay` on a fresh Ubuntu 24.04
+   guest (tests/README.md › Documentation replay): documented install, reboot-persistent
+   autostart, the API allowlist from a second source, one applied and one rolled-back control
+   change, the remote upgrade from the previous release tag to the candidate (noop, refused-tag
+   and forward legs), the HugePages reservation through GRUB, backup/restore, the uninstall
+   revert and appliance mode. Its green job is the gate evidence for those steps, so this gate no
+   longer runs the script's `control` and `upgrade` phases, and its `teardown` only returns the
+   rig to clean. What stays on real hardware is what no guest can prove: real hashrate, tuning,
+   MSR read-back, RAPL and thermal-sensor checks (`verify`, `watchdog` and `perf`).
 
    When a live Pithead stack is reachable, also run the worker↔stack contract gate (stack on its
    latest release tag — record `pithead version` in the run log). It asserts the mining round-trip,
@@ -197,6 +205,10 @@ Pushing the tag triggers the release pipeline
   files are excluded),
 - generates `SHA256SUMS` for every release asset — both archives and each attached binary —
   (`scripts/build-release-bundle.sh`),
+- renders `rigforge.rb` for the Homebrew formula (`scripts/build-homebrew-formula.sh`), builds
+  `rigforge_X.Y.Z_all.deb` from the tarball (`scripts/build-deb.sh`, which fails when its package version
+  differs from `VERSION`; `tests/test-build-deb.sh` checks the built control file), and adds the `.deb`
+  line to `SHA256SUMS`,
 - pulls that version's section from [`CHANGELOG.md`](./CHANGELOG.md) as the release notes,
 - creates the GitHub Release as a draft. Review the generated notes and bundles, then click
   Publish (pre-1.0 `0.x` tags are marked pre-release; `1.0.0`+ are full releases).
@@ -296,6 +308,23 @@ carries the .deb and its `SHA256SUMS` line (#784), which the job downloads and c
 Until the variable is set the job skips, and until the steps 4 and 5 rules land, a manual run
 from the default branch could sign and deploy without approval while the release-tag run is
 refused at the environment gate.
+
+Key rotation: generate the new key on the owner's machine as in step 1 and back it up in both offline
+places before anything else. Commit the new armored public key and fingerprint under `packaging/apt/`
+via `develop` (README.md and SECURITY.md link to the fingerprint file, so neither needs an edit), and
+ship them in a release so `main` carries the new anchor. Publishing that release starts `Publish APT feed`
+while the secret and variable are still the old ones: reject that run, do not approve it. Then replace
+the `APT_SIGNING_KEY` secret and the `APT_SIGNING_FINGERPRINT` variable, run `Publish APT feed` from the
+default branch with **Run workflow** and that release's tag, and approve that one signing run. Users re-import the key into `/etc/apt/keyrings` (a new keyring
+file, then `apt-get update`). The archived `apt/<version>/` feeds disappear at rotation: the first deploy
+signed with the new key drops every feed signed with the old one (see Rollback). Only copies someone
+already saved stay verifiable with the old public key.
+
+Key loss or exposure: revoke the old key with the stored revocation certificate, never sign anything
+new with it, rotate as above, and announce the new fingerprint through SECURITY.md and a regular
+release. To restore a key from backup, import it into a throwaway keyring directory, confirm the
+import reports the pinned fingerprint, and sign only through the protected environment; a restore that
+cannot show the pinned fingerprint publishes nothing.
 
 Rollback: the feed deploys as `apt/` (the flat feed every apt source points at) plus an archived
 `apt/<version>/` per release. To restore the previous feed, re-run `Publish APT feed` from the

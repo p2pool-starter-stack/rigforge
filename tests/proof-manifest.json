@@ -22,8 +22,10 @@
         "control-replay-thermal",
         "dashboard",
         "dev-fee",
+        "effective-payout",
         "network",
         "network-sequence",
+        "refresh-baseline",
         "selftest",
         "shared-host",
         "stratum-auth",
@@ -34,6 +36,31 @@
         "real-rig"
       ],
       "runner": "tests/e2e-pithead.sh"
+    },
+    "tier4-kvm": {
+      "guest_checks": "tests/e2e-docs-guest.sh",
+      "phases": [
+        "baseline",
+        "dry-run-check",
+        "installed",
+        "allowlist-refuse",
+        "allowlist-accept",
+        "control-apply",
+        "control-revert",
+        "mirror-setup",
+        "upgrade-leg",
+        "mirror-restore",
+        "upgraded",
+        "reapplied",
+        "restored",
+        "appliance",
+        "appliance-removed",
+        "removed"
+      ],
+      "platforms": [
+        "kvm-guest"
+      ],
+      "runner": "tests/docs_replay.py"
     }
   },
   "ci_jobs": {
@@ -361,6 +388,7 @@
             "tests/test-homebrew-formula.sh",
             "tests/test-host-egress-audit.sh",
             "tests/test-impl-dispatch.sh",
+            "tests/test-measure-refresh-baseline.sh",
             "tests/test-osv-file-issue.sh",
             "tests/test-package-upgrade.sh",
             "tests/test-proof-manifest.sh",
@@ -884,6 +912,7 @@
             "tests/test-homebrew-formula.sh",
             "tests/test-host-egress-audit.sh",
             "tests/test-impl-dispatch.sh",
+            "tests/test-measure-refresh-baseline.sh",
             "tests/test-osv-file-issue.sh",
             "tests/test-package-upgrade.sh",
             "tests/test-proof-manifest.sh",
@@ -1250,7 +1279,7 @@
             "make -j\"$(nproc)\" >/dev/null",
             "bash scripts/xmrig-bump.sh prepare \"$branch\" \"$CURRENT\" \"$TAG\" \"$COMMIT\""
           ],
-          "digest": "89c7f413ab96b14c4a2e33f73fca3081cd04ddd9a58162aaaf419453a76b64b4",
+          "digest": "c7f4fd163705011fb348e323e1e4cf38aeb7d36fde2e77e44a7f8cc5528ed31c",
           "files": [
             "scripts/file-security-issue.sh",
             "scripts/xmrig-bump.sh"
@@ -1299,6 +1328,16 @@
       "description": "Measure product Bash coverage via kcov and enforce the committed floor (needs Docker)",
       "files": [
         "tests/coverage.sh"
+      ],
+      "prerequisites": []
+    },
+    "e2e-docs-replay": {
+      "commands": [
+        "python3 tests/docs_replay.py"
+      ],
+      "description": "Replay documented setup and three reboots in an explicitly supplied disposable KVM guest",
+      "files": [
+        "tests/docs_replay.py"
       ],
       "prerequisites": []
     },
@@ -1379,6 +1418,7 @@
         "tests/test-homebrew-formula.sh",
         "tests/test-host-egress-audit.sh",
         "tests/test-impl-dispatch.sh",
+        "tests/test-measure-refresh-baseline.sh",
         "tests/test-osv-file-issue.sh",
         "tests/test-package-upgrade.sh",
         "tests/test-proof-manifest.sh",
@@ -1426,6 +1466,7 @@
         "bash tests/test-contract-credentials.sh",
         "bash tests/test-access-token-readiness.sh",
         "bash tests/test-docs-clone-pin.sh",
+        "bash tests/test-measure-refresh-baseline.sh",
         "bash tests/test-staged-rebuild.sh",
         "bash tests/test-package-upgrade.sh",
         "bash tests/test-dependabot-coverage.sh",
@@ -1491,6 +1532,7 @@
         "tests/test-homebrew-formula.sh",
         "tests/test-host-egress-audit.sh",
         "tests/test-impl-dispatch.sh",
+        "tests/test-measure-refresh-baseline.sh",
         "tests/test-osv-file-issue.sh",
         "tests/test-package-upgrade.sh",
         "tests/test-proof-manifest.sh",
@@ -1621,6 +1663,7 @@
       "tests/test-jq-config-input.sh",
       "tests/test-l3-units.sh",
       "tests/test-log-redact.sh",
+      "tests/test-measure-refresh-baseline.sh",
       "tests/test-osv-file-issue.sh",
       "tests/test-package-mode.sh",
       "tests/test-package-upgrade.sh",
@@ -1629,6 +1672,7 @@
       "tests/test-proof-manifest.sh",
       "tests/test-randomx-mode.sh",
       "tests/test-release-bundle.sh",
+      "tests/test-restore-write.sh",
       "tests/test-revision-key.sh",
       "tests/test-root-guard.sh",
       "tests/test-root-input-hardening.sh",

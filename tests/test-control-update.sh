@@ -81,8 +81,9 @@ cu_run() {
         chmod +x "$d/bin/sleep"
         if [ -n "${CU_ROOT:-}" ]; then
             RIGFORGE_TRUST_USER="$(command id -un)"
-            printf '#!/bin/bash\n[ "$*" = "-u" ] && echo 0 || exec /usr/bin/id "$@"\n' >"$d/bin/id"
-            chmod +x "$d/bin/id"
+            printf '#!/bin/bash\n[ "$*" = "-u" ] || exec /usr/bin/id "$@"\necho "%s"\nexit %s\n' "${CU_ID_OUT:-0}" "${CU_ID_RC:-0}" >"$d/bin/id"
+            [ -z "${CU_BROKEN:-}" ] || printf '#!/bin/sh\nexit 1\n' >"$d/bin/$CU_BROKEN"
+            chmod +x "$d/bin/"*
         fi
         if [ -n "${CU_LOCKED:-}" ]; then
             eval "$(declare -f _control_spool_claim | sed '1s/^_control_spool_claim/_cu_claim_orig/')"
@@ -183,6 +184,14 @@ assert_eq "update: a record that is a symlink is never read, so no verdict is ta
 s="$(CU_ROOT=1 CU_PERM=777 cu_run '{}' pending)"
 assert_eq "update: a root applier refuses an updater directory that others can write, never running it" "$(printf '%s' "$s" | jq -r .status)|$(wc -c <"$SANDBOX/cu-run/args" | tr -d ' ')" "rejected|0"
 assert_contains "update: the untrusted-updater refusal is named" "$s" "not root-owned or is writable by others"
+for tool in id find; do
+    s="$(CU_ROOT=1 CU_BROKEN="$tool" CU_PERM=777 cu_run '{}' pending)"
+    assert_eq "update: a failed $tool while checking the updater's owner refuses it, never running it" "$(printf '%s' "$s" | jq -r .status)|$(wc -c <"$SANDBOX/cu-run/args" | tr -d ' ')" "rejected|0"
+done
+s="$(CU_ROOT=1 CU_ID_RC=1 cu_run '{}' pending)"
+assert_eq "update: an id that prints 0 and fails refuses even a sound updater, never running it" "$(printf '%s' "$s" | jq -r .status)|$(wc -c <"$SANDBOX/cu-run/args" | tr -d ' ')" "rejected|0"
+s="$(CU_ROOT=1 CU_ID_OUT=zero cu_run '{}' pending)"
+assert_eq "update: an id that is not a number refuses even a sound updater, never running it" "$(printf '%s' "$s" | jq -r .status)|$(wc -c <"$SANDBOX/cu-run/args" | tr -d ' ')" "rejected|0"
 if [ -n "$CU_PY" ]; then
     assert_eq "update: the untrusted-updater reason is one the status route serves" "$(cu_view | jq -r '.reason != null')" "true"
 fi

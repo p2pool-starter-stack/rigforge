@@ -177,14 +177,14 @@ commit-verified.
 
 #### The apt feed is signed
 
-The project's apt feed (install route in the README) is a flat repository whose every index ships
+The project's apt feed ([install route](docs/getting-started.md#install-with-apt-debian--ubuntu-on-linux)) is a flat repository whose every index ships
 a clear-signed `InRelease` and a detached `Release.gpg`, produced in the release pipeline by the
 `Publish APT feed` workflow and published only to Pages after the signing job's own
 `gpg --verify` check passes against the fingerprint pinned in this repo. apt refuses to install
 from an index that lacks a valid signature from the key in your keyring, so a tampered package or
 index cannot be installed without also stealing that key. The trust anchor is the pinned
 fingerprint — [`packaging/apt/fingerprint`](packaging/apt/fingerprint) on `main` — which the
-README tells you to compare when you install the keyring; a signature you never pinned proves as
+install steps tell you to check when you install the keyring; a signature you never pinned proves as
 much as the channel that handed you the key.
 
 Key custody (owner ruling, 2026-11-20): the armored private key lives only as the `APT_SIGNING_KEY`
@@ -196,10 +196,11 @@ and two passphrase-protected backups of it are stored offline by the owner, one 
 machine and one on the project NAS. Rotation: generate a new key, commit its fingerprint and
 public key under `packaging/apt/` to `main`, move the secret and the `APT_SIGNING_FINGERPRINT`
 variable, keep the backup discipline of two passphrase-protected offline copies, and approve one
-signing run; users pick the new key up by re-running the README keyring step. Recovery after loss
+signing run; users pick the new key up by re-running the [keyring step](docs/getting-started.md#install-with-apt-debian--ubuntu-on-linux). Recovery after loss
 or exposure: publish a revocation note as a regular release, rotate as above with the new key,
 and have users re-pin the fingerprint — the apt trust boundary never silently follows a new key,
-and old feeds stay verifiable by users who still hold the old one.
+and the first deploy signed with the new key drops the archived feeds signed with the old one, so only
+already saved copies stay verifiable with the old public key.
 
 ## Supported versions
 

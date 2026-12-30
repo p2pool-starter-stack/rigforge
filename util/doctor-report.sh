@@ -32,8 +32,13 @@ _doctor_placement() {
 }
 
 _bundle_topology() {
-    local bin="$1/xmrig/build/xmrig" out="$1/xmrig/build/topology.xml"
-    [ -x "$bin" ] || { echo "miner-not-built" && return 1; }
+    local dir="$1/xmrig/build" bin out
+    [ -x "$dir/xmrig" ] || { echo "miner-not-built" && return 1; }
+    case "$(id -u)" in [1-9]*) ;; *)
+        dir=$(cd -P "$dir" && pwd -P) && [ ! -L "$dir/xmrig" ] && ! _rg_chain_unsafe "$dir/xmrig" >/dev/null || { echo "miner-not-root-owned" && return 1; }
+        ;;
+    esac
+    bin="$dir/xmrig" out="$dir/topology.xml"
     "$bin" --help 2>&1 </dev/null | grep -q -- '--export-topology' || { echo "export-topology-unsupported" && return 1; }
     command -v timeout >/dev/null 2>&1 || { echo "no-timeout-binary" && return 1; }
     rm -f "$out" 2>/dev/null

@@ -28,8 +28,8 @@ prepare)
     branch=$2 current=$3 tag=$4 commit=$5
     tip=$(git ls-remote "$ORIGIN_URL" "refs/heads/${branch}")
     if [ -n "$tip" ]; then
-        git fetch --depth 1 "$ORIGIN_URL" "$branch"
-        changed=$(git diff --name-only HEAD FETCH_HEAD)
+        git fetch "$ORIGIN_URL" "$branch"
+        changed=$(git diff --name-only HEAD...FETCH_HEAD)
         if printf '%s\n' "$changed" | grep -qvx -e rigforge.sh -e ''; then
             echo "branch ${branch} carries changes beyond rigforge.sh; refusing to build on it" >&2
             exit 1

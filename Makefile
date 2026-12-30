@@ -22,6 +22,7 @@ test-suite: ## rigforge test suite: unit + black-box, every CPU/OS profile simul
 	bash tests/test-contract-credentials.sh
 	bash tests/test-access-token-readiness.sh
 	bash tests/test-docs-clone-pin.sh
+	bash tests/test-measure-refresh-baseline.sh
 	bash tests/test-staged-rebuild.sh
 	bash tests/test-package-upgrade.sh
 	bash tests/test-dependabot-coverage.sh
@@ -72,7 +73,7 @@ test-e2e: ## Full end-to-end run in disposable Linux containers (needs Docker)
 	bash tests/e2e/linux.sh
 	bash tests/test-deb-install.sh
 
-e2e-docs-replay: ## Replay documented setup and two reboots in an explicitly supplied disposable KVM guest
+e2e-docs-replay: ## Replay documented setup and three reboots in an explicitly supplied disposable KVM guest
 	python3 tests/docs_replay.py
 
 test-e2e-macos: ## Native macOS e2e: real rigforge.sh (brew/git/cmake stubbed) — BSD sed, launchd, nohup (macOS only, best effort, not run in CI)

@@ -50,6 +50,18 @@
       "needs": []
     },
     {
+      "name": "measure-refresh-baseline",
+      "file": "tests/test-measure-refresh-baseline.sh",
+      "phases": [],
+      "timeout_seconds": 300,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "staged-rebuild",
       "file": "tests/test-staged-rebuild.sh",
       "phases": [],
@@ -575,11 +587,13 @@
         "dashboard",
         "dev-fee",
         "config-ownership",
+        "effective-payout",
         "control",
         "control-replay-thermal",
         "control-replay-pools",
         "access-tokens",
         "thread-profile",
+        "refresh-baseline",
         "shared-host",
         "selftest",
         "all"
@@ -601,6 +615,8 @@
         "E2E_LIVE_TIMEOUT",
         "E2E_AUTOSAVE_WINDOW",
         "E2E_RELOAD_WINDOW",
+        "E2E_ALT_POOL_URL",
+        "E2E_ALT_POOL_PASS",
         "E2E_SHARED_SHARE_TIMEOUT",
         "E2E_API_LATENCY_S"
       ],
@@ -679,7 +695,7 @@
       "name": "docs-replay",
       "file": "tests/docs_replay.py",
       "phases": [],
-      "timeout_seconds": 900,
+      "timeout_seconds": 14400,
       "inputs": [
         "E2E_DOCS_DISPOSABLE",
         "E2E_DOCS_VM_UUID",
