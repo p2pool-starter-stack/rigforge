@@ -48,6 +48,10 @@ esac
 case "$2" in
 pass) true ;;
 direct-fail-token) report_failure 99 ;;
+redirected)
+    broken_cli() { false; }
+    broken_cli >"$TEST_DIR/control-enable.log" 2>&1
+    ;;
 journal)
     capture_journal
     grep -q 'Permission denied' "$TEST_DIR/journal.log"
@@ -149,5 +153,11 @@ grep -qx 'Dec 11 10:00:00 python3\[123\]: PermissionError: \[Errno 13\] Permissi
 ! grep -qF 'fixture-runner-host' "$WORK/journal/stderr" || fail "the report published the journal hostname"
 grep -qx 'journal.log diagnostic: Permission denied' "$WORK/journal/stderr" || fail "the journal marker summary is missing"
 ok "a failed historical journal assertion reports the message without the hostname"
+
+mkdir "$WORK/redirected"
+run_harness "$WORK/redirected" redirected
+[ "$rc" = 1 ] || fail "a command failing inside a log redirection exited $rc, not 1"
+grep -q '^stock-home failure: stage=setup line=[0-9]* ' "$WORK/redirected/stderr" || fail "a command failing inside a log redirection sent the report to that log instead of the job"
+ok "a command failing inside a log redirection still reports to the job"
 
 printf 'stock-home report tests: %s passed, 0 failed\n' "$pass"

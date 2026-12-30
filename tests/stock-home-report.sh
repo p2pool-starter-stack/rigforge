@@ -32,4 +32,5 @@ report_failure() {
     if [ -n "$token" ]; then printf '::%s::\n' "$token" >&2; fi
     systemctl show rigforge-api.service -p ActiveState -p SubState -p Result -p ExecMainStatus >&2 || true
 }
-trap 'report_failure "$LINENO"' ERR
+exec 3>&2
+trap 'report_failure "$LINENO" 2>&3' ERR
