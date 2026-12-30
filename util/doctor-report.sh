@@ -76,7 +76,8 @@ _bundle_reown() {
 _bundle_publish() {
     [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
     ln "$1" "$2" 2>/dev/null && {
-        _bundle_reown "$2"; return 0
+        _bundle_reown "$2"
+        return 0
     }
     [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$1" "$2" 2>/dev/null || return 1
     _bundle_reown "$2"
