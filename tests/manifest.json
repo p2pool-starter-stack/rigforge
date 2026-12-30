@@ -582,6 +582,7 @@
         "access-tokens",
         "thread-profile",
         "refresh-baseline",
+        "log-ring",
         "shared-host",
         "selftest",
         "all"
