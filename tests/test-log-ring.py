@@ -45,9 +45,9 @@ check("file entries have seq/ts/line, seq from 1 (#691)", lambda: (len(entries) 
 check("file entry lines are stored verbatim when clean (#691)", lambda: (entries[0]["line"] == "first line"))
 
 shim = os.path.join(d, "journalctl")
-fd = os.open(shim, os.O_CREAT | os.O_WRONLY, 0o755)
-with os.fdopen(fd, "w", encoding="utf-8") as handle:
+with open(shim, "w", encoding="utf-8") as handle:
     handle.write('#!/bin/sh\nprintf "journal one\\njournal two\\n"\n')
+os.chmod(shim, 0o700)
 jring = os.path.join(d, "journal.jsonl")
 check("journal source fills the ring through a shimmed journalctl (#691)", lambda: (cli("--source", "journal", "--unit", "xmrig", "--journalctl", shim, "--ring", jring, "--max-bytes", "4096", "--drain").returncode == 0))
 check("journal entries are seq-ordered (#691)", lambda: ([e["seq"] for e in read_raw(jring)] == [1, 2]))
