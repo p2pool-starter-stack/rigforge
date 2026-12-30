@@ -28,15 +28,7 @@ if ! docker info >/dev/null 2>&1; then
     exit 1
 fi
 
-IMAGES=""
-for pin in tests/e2e-24/Dockerfile tests/e2e/Dockerfile; do
-    image="$(sed -n 's/^FROM //p' "$ROOT/$pin" 2>/dev/null)"
-    [ -n "$image" ] || {
-        echo "FATAL: cannot read the pinned base image from $pin" >&2
-        exit 1
-    }
-    IMAGES="$IMAGES $image"
-done
+IMAGES="$(bash "$ROOT/tests/e2e/images.sh")" || exit 1
 
 run_pass() {
     local label="$1" image="$2"
@@ -59,7 +51,7 @@ for pass in $PASSES; do
 done
 echo ""
 if [ "$STATUS" = 0 ]; then
-    echo "rigforge e2e ($MODE): passed on$IMAGES"
+    echo "rigforge e2e ($MODE): passed on $IMAGES"
 else
     echo "rigforge e2e ($MODE): FAILED (see the failing pass above)"
 fi

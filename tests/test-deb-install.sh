@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-IMAGE=ubuntu:24.04
 
 doctor_runs() {
     local rc
@@ -120,6 +119,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1 || ! com
     exit 0
 fi
 
+IMAGES=$(bash "$ROOT/tests/e2e/images.sh")
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 A=$(tr -d '[:space:]' <"$ROOT/VERSION")
@@ -133,5 +133,13 @@ for v in "$A" "$B"; do
     tar -czf "$WORK/rigforge-v$v.tar.gz" -C "$WORK" "rigforge-v$v"
     (cd "$WORK/debs" && bash "$ROOT/scripts/build-deb.sh" "$WORK/rigforge-v$v.tar.gz" "v$v" >/dev/null)
 done
-docker run --rm -v "$WORK/debs:/debs:ro" -v "$ROOT/tests/test-deb-install.sh:/t.sh:ro" -v "$ROOT/tests/apt-retry.sh:/apt-retry.sh:ro" "$IMAGE" bash /t.sh --guest "$A" "$B"
-echo "deb install: all checks passed"
+STATUS=0
+for image in $IMAGES; do
+    echo "=================== deb install: $image ==================="
+    docker run --rm -v "$WORK/debs:/debs:ro" -v "$ROOT/tests/test-deb-install.sh:/t.sh:ro" -v "$ROOT/tests/apt-retry.sh:/apt-retry.sh:ro" "$image" bash /t.sh --guest "$A" "$B" || STATUS=1
+done
+[ "$STATUS" = 0 ] || {
+    echo "deb install: FAILED (see the failing image above)"
+    exit 1
+}
+echo "deb install: all checks passed on $IMAGES"

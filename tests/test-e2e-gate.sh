@@ -34,7 +34,7 @@ check 2 "linux.sh rejects an empty mode" env PATH="$BIN" "$BIN/bash" "$ROOT/test
 check 2 "linux.sh rejects extra arguments" env PATH="$BIN" "$BIN/bash" "$ROOT/tests/e2e/linux.sh" deploy extra
 
 mkdir -p "$BIN/live" "$BIN/root/tests/e2e" "$BIN/root/tests/e2e-24"
-cp "$ROOT/tests/e2e/linux.sh" "$BIN/root/tests/e2e/"
+cp "$ROOT/tests/e2e/linux.sh" "$ROOT/tests/e2e/images.sh" "$BIN/root/tests/e2e/"
 echo 'FROM img24' >"$BIN/root/tests/e2e-24/Dockerfile"
 echo 'FROM img26' >"$BIN/root/tests/e2e/Dockerfile"
 printf '#!/bin/sh\necho "isolation@$1"\n[ "$1" != "${FAKE_FAIL-}" ]\n' >"$BIN/root/tests/e2e/isolation.sh"
@@ -76,6 +76,26 @@ echo 'FROM img24' >"$BIN/root/tests/e2e-24/Dockerfile"
 check 1 "linux.sh exits 1 when the 26.04 pin is empty" env PATH="$BIN/live:$BIN" "$BIN/bash" "$BIN/root/tests/e2e/linux.sh" deploy
 check 0 "the 24.04 e2e image is a digest-pinned ubuntu:24.04" grep -qE '^FROM ubuntu:24\.04@sha256:[0-9a-f]{64}$' "$ROOT/tests/e2e-24/Dockerfile"
 check 0 "the 26.04 e2e image is a digest-pinned ubuntu:26.04" grep -qE '^FROM ubuntu:26\.04@sha256:[0-9a-f]{64}$' "$ROOT/tests/e2e/Dockerfile"
+
+mkdir "$BIN/deb"
+printf '#!/bin/sh\nfor out; do :; done\n: >"$out"\n' >"$BIN/deb/dpkg-deb"
+chmod +x "$BIN/deb/dpkg-deb"
+read -r IMG24 IMG26 <<<"$(bash "$ROOT/tests/e2e/images.sh")"
+deb_run() {
+    env FAKE_FAIL="$2" PATH="$BIN/live:$BIN/deb:$PATH" bash "$ROOT/tests/test-deb-install.sh" >"$BIN/deb-$1.log" 2>&1
+    echo "$?" >"$BIN/deb-$1.rc"
+}
+deb_run none "" &
+deb_run img24 "$IMG24" &
+deb_run img26 "$IMG26" &
+wait
+check 0 "the deb install test passes when both images pass" grep -qx 0 "$BIN/deb-none.rc"
+for img in img24 img26; do
+    check 0 "the deb install test fails when only its $img run fails" grep -qx 1 "$BIN/deb-$img.rc"
+done
+for run in none img24; do
+    check 0 "the deb install test runs on 24.04 then 26.04 (failing: $run)" test "$(sed -n 's/^deploy@//p' "$BIN/deb-$run.log" | tr '\n' ' ')" = "$IMG24 $IMG26 "
+done
 
 mkdir "$BIN/iso"
 cat >"$BIN/iso/docker" <<'EOF'
