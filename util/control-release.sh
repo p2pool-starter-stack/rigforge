@@ -4,7 +4,7 @@ RIGFORGE_RELEASED=""
 
 _control_release_drop_staged() {
     local spool="$1"
-    rm -f -- "$spool"/pending-*.json "$spool"/upgrade-*.json "$spool"/restart-*.json "$spool"/release-*.json 2>/dev/null || true
+    rm -f -- "$spool"/pending-*.json "$spool"/upgrade-*.json "$spool"/update-*.json "$spool"/restart-*.json "$spool"/release-*.json 2>/dev/null || true
 }
 
 _control_release_write_token() {
