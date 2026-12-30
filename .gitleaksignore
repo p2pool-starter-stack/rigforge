@@ -8,3 +8,5 @@ ed3a94a2efe0374de76f79fcbe4995019a492967:tests/run.sh:generic-api-key:3193
 f4324823640e70ff9a9fc0506ebcb83a4b47b960:tests/test-donation.sh:generic-api-key:38
 # Empty ACCESS_TOKEN test fixture re-flagged at the squash commit of #603.
 ad1f43254c87006910d62735712658262cf999ca:tests/test-donation.sh:generic-api-key:38
+# Synthetic fixture token in the first redactor-vector commit (#690); the next commit uses a low-entropy label.
+06a43d297ef012f0f7dca16a5dc8725c098edbde:tests/vectors/log-redaction-vectors.json:generic-api-key:6

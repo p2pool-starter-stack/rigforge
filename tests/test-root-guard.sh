@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC1090,SC2034
+# shellcheck disable=SC1090,SC2016,SC2034
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -228,6 +228,28 @@ f0=$FAIL
     done
     [ "$FAIL" -eq "$f0" ]
 ) || FAIL=$((FAIL + 1))
+
+mkdir -p "$R/lib" "$R/stub"
+cp -R "$ROOT/util" "$R/lib/util"
+printf '#!/bin/bash\n[ "$*" = -u ] || exec /usr/bin/id "$@"\nprintf "%%s" "$ID_OUT"\nexit "$ID_RC"\n' >"$R/stub/id"
+printf '#!/bin/bash\ncase "$*" in *-maxdepth*) printf "%%s" "$FIND_OUT"; exit "$FIND_RC" ;; esac\nexec /usr/bin/find "$@"\n' >"$R/stub/find"
+chmod +x "$R/stub/id" "$R/stub/find"
+while IFS='|' read -r uid id_rc hit find_rc want name; do
+    if out=$(ID_OUT=$uid ID_RC=$id_rc FIND_OUT=$hit FIND_RC=$find_rc PATH="$R/stub:$PATH" RIGFORGE_LIB="$R/lib" bash "$SCRIPT" version 2>&1); then
+        got=accepted
+    else
+        case "$out" in *"RIGFORGE_LIB must be root-owned"*) got=refused ;; *) got="other: $out" ;; esac
+    fi
+    assert_eq "$got" "$want" "RIGFORGE_LIB: $name"
+done <<'CASES'
+0|0||0|accepted|root accepts a root-owned directory others cannot write
+0|0|/lib|0|refused|root refuses a directory others can write
+0|0||1|refused|root refuses when find fails
+|1||0|refused|a failed id is refused
+0|1||0|refused|an id that prints 0 and fails is refused
+zero|0||0|refused|an id that is not a number is refused
+1000|0|/lib|1|accepted|a non-root run is not checked
+CASES
 
 echo "root guard: passed $PASS, failed $FAIL"
 [ "$FAIL" -eq 0 ]

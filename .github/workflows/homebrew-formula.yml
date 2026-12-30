@@ -40,7 +40,7 @@ jobs:
             --pattern "rigforge-$RELEASE_TAG.tar.gz" --pattern SHA256SUMS --pattern rigforge.rb
           bash scripts/build-homebrew-formula.sh "$RELEASE_TAG" release/SHA256SUMS formula.rb "release/rigforge-$RELEASE_TAG.tar.gz"
           cmp formula.rb release/rigforge.rb
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app
         with:
           app-id: ${{ vars.FORMULA_BOT_APP_ID }}

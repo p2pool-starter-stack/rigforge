@@ -27,7 +27,7 @@ _validate_pool_url() {
         esac
         for key in socks5 tls-fingerprint; do
             if jq -e --arg k "$key" '.[$k] != null' <<<"$pool" >/dev/null; then
-                error "Pool $key is unsupported for daemon mining by the pinned XMRig build."
+                error "Pool $key is not supported for daemon mining."
             fi
         done
     fi

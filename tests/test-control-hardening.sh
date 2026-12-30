@@ -130,3 +130,40 @@ run_verb control_apply "$D/state-link" >/dev/null
 [ "$(jq -r '.status + ":" + .change_id' "$D/state/status.json")" = applied:fedcba9876543210 ]
 [ "$(cat "$D/outside-keep")" = keep ]
 [ "$(ls "$D/state/spool")" = upgrade-abc123def4567890.json ]
+
+take_case() {
+    TAKE="$D/take-$1"
+    mkdir -p "$TAKE/spool" "$TAKE/pending"
+    rm -f "$D/processing"/*
+    printf '{"max_temp_c":80}' >"$TAKE/spool/pending-1111111111111111.json"
+    touch -t 202001010000 "$TAKE/spool/pending-1111111111111111.json"
+    printf '{"DONATION":8}' >"$TAKE/spool/pending-2222222222222222.json"
+    ${2:-:}
+    (${3:-:} && _control_spool_take "$TAKE/spool" pending "$TAKE" "$TAKE/status.json" '?') >"$TAKE/out" 2>/dev/null
+}
+take_case plain
+[ "$(head -1 "$TAKE/out")" = 2222222222222222 ]
+[ "$(jq -r '.status + .reason' "$TAKE/changes/1111111111111111.json")" = "supersededsuperseded by 2222222222222222" ]
+[ ! -e "$TAKE/changes/2222222222222222.json" ]
+eval "$(declare -f _control_drain_superseded | sed '1s/.*/_real_drain ()/')"
+late_hook() {
+    _control_drain_superseded() {
+        printf '{"DONATION":9}' >"$TAKE/spool/pending-3333333333333333.json"
+        _real_drain "$@"
+    }
+}
+take_case late : late_hook
+[ "$(head -1 "$TAKE/out")" = 2222222222222222 ]
+[ -e "$TAKE/spool/pending-3333333333333333.json" ]
+[ ! -e "$TAKE/changes/3333333333333333.json" ]
+[ ! -e "$TAKE/changes/2222222222222222.json" ]
+forge_seed() {
+    printf '{"DONATION":9}' >"$TAKE/spool/$(printf 'pending-zz\npending-3333333333333333.json')"
+    mkdir "$TAKE/spool/pending-5555555555555555.json"
+    : >"$TAKE/spool/pending-5555555555555555.json/pending-2222222222222222.json"
+    touch -t 202001010000 "$TAKE"/spool/pending-zz* "$TAKE/spool/pending-5555555555555555.json"
+}
+take_case forge forge_seed
+[ "$(head -1 "$TAKE/out")" = 2222222222222222 ]
+[ ! -e "$TAKE/changes/3333333333333333.json" ]
+[ ! -e "$TAKE/changes/2222222222222222.json" ]

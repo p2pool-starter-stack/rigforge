@@ -25,10 +25,35 @@ _tor_socks5() {
     printf '%s\n' "$v"
 }
 
+_fetch_rs() {
+    local sub="$1"
+    shift
+    RIGFORGE_APPLIANCE="${RIGFORGE_APPLIANCE:-0}" "$_IMPL_BIN" fetch "$sub" "$CONFIG_JSON" --require-proxy "$@"
+}
+
+_fetch_binary() {
+    local out sub="$1" choice
+    shift
+    _FETCH_RC=0
+    out=$(_impl_select 2>&1 && printf '\001%s\001%s' "$_IMPL_CHOICE" "$_IMPL_BIN") || {
+        printf '%s\n' "$out" >&2
+        _FETCH_RC=1
+        return 0
+    }
+    out=${out#$'\001'}
+    choice=${out%%$'\001'*}
+    [ "$choice" = rust ] || return 1
+    _IMPL_BIN=${out#*$'\001'}
+    _fetch_rs "$sub" "$@" || _FETCH_RC=$?
+}
+
 _fetch_curl() {
     local s5
     s5=$(_tor_socks5) || return 1
     if [ -n "$s5" ]; then
+        if _fetch_binary curl "$@"; then
+            return "$_FETCH_RC"
+        fi
         env -u NO_PROXY -u no_proxy curl -q --proxy "socks5h://$s5" "$@"
     else
         curl "$@"
@@ -39,6 +64,9 @@ _fetch_git() {
     local s5
     s5=$(_tor_socks5) || return 1
     if [ -n "$s5" ]; then
+        if _fetch_binary git "$@"; then
+            return "$_FETCH_RC"
+        fi
         env -u NO_PROXY -u no_proxy GIT_CONFIG_NOSYSTEM=1 HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent git -c "http.proxy=socks5h://$s5" -c "remote.origin.proxy=socks5h://$s5" -c protocol.allow=never -c protocol.https.allow=always "$@"
     else
         git "$@"

@@ -66,7 +66,9 @@ you like to your stack's single endpoint.
   tarball for bug reports; `completion` prints bash/zsh tab-completion.
 - Running a [Pithead](https://github.com/p2pool-starter-stack/pithead) fleet? An opt-in,
   token-authenticated control port lets the dashboard apply config changes remotely (and, behind a
-  second opt-in, trigger a RigForge upgrade) while `config.json` stays authoritative. See
+  second opt-in, trigger a RigForge upgrade) while `config.json` stays authoritative; a token with
+  the update scope can also read the last update check from `GET /update/status` and stage an update
+  intent with `POST /update` (an appliance rig hands it to its image updater; a DIY rig refuses it). See
   [Pithead Integration](docs/pithead-integration.md).
 - `uninstall` removes the service and reverts every system change it made.
 
@@ -95,13 +97,17 @@ On the machine you want to turn into a miner:
 <!-- docs-replay:quick-start:begin -->
 
 ```bash
-git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git
+cd /opt &&
+sudo git clone --branch v1.19.0 https://github.com/p2pool-starter-stack/rigforge.git &&
 cd rigforge
-chmod +x rigforge.sh
 sudo ./rigforge.sh
 ```
 
 <!-- docs-replay:quick-start:end -->
+
+On Linux the clone must belong to root, because `setup` installs services that run this code as root. From
+v1.20.0 on, `setup` refuses a clone in your home folder ([why](docs/operations.md#privileges)). On macOS,
+clone into your home folder without `sudo`.
 
 The script needs root to install packages and tune the system. First-run setup asks for your pool URL
 and optional password. For an `.onion` pool it offers a validated SOCKS proxy override, defaulting to
@@ -127,27 +133,12 @@ sha256sum -c SHA256SUMS --ignore-missing
 See [SECURITY.md › Release integrity](SECURITY.md#release-integrity) for what this does and
 doesn't prove — deploying from a git checkout at the release tag is the stronger anchor.
 
-**Prefer `apt`?** Ubuntu installs can track releases through the project's signed apt
-repository. Install the signing key and check its printed fingerprint against
-[`packaging/apt/fingerprint`](packaging/apt/fingerprint) in this repository:
-
-```bash
-sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://p2pool-starter-stack.github.io/rigforge/apt/rigforge.asc |
-  sudo tee /etc/apt/keyrings/rigforge.asc >/dev/null
-gpg --show-keys --with-colons /etc/apt/keyrings/rigforge.asc | awk -F: '/^fpr/{print $10; exit}'
-```
-
-The printed fingerprint must match the pinned one. Then add the Deb822 source and install:
-
-```bash
-printf 'Types: deb\nURIs: https://p2pool-starter-stack.github.io/rigforge/apt/\nSuites: ./\nSigned-By: /etc/apt/keyrings/rigforge.asc\n' |
-  sudo tee /etc/apt/sources.list.d/rigforge.sources >/dev/null
-sudo apt update && sudo apt install rigforge
-```
-
-`sudo apt upgrade rigforge` keeps the worker current and first-run setup is unchanged
-(`rigforge --version` confirms the install). An upgrade of a configured host is queued outside dpkg and restarts the miner only after it succeeds; `apt-mark hold rigforge` defers it ([operations](docs/operations.md#upgrading-through-apt)). What the signature proves, and how the key is held,
+**Prefer `apt` or `brew`?** Debian and Ubuntu installs can track releases through the project's signed
+apt repository, and macOS through the Homebrew tap. The route table, the signing-key and tap commands
+(check the key against [`packaging/apt/fingerprint`](packaging/apt/fingerprint)), upgrade,
+hold, remove and purge, the Tor recipes and the support matrix are in
+[Getting Started › Choose an install route](docs/getting-started.md#choose-an-install-route). A first
+install does nothing until you run `rigforge setup`. What the signature proves, and how the key is held,
 is in [SECURITY.md › Release integrity](SECURITY.md#release-integrity). Until the first signed
 release is published the feed URL is not live and the pinned fingerprint file is a placeholder.
 
@@ -180,8 +171,9 @@ The everyday tasks, each a single command. There's a task-by-task cheat sheet in
 # Change a setting — edit config.json first, then:
 sudo ./rigforge.sh apply        # regenerate config + restart (no rebuild)
 
-# Upgrade to a new release (your clone is pinned to a tag, so check out the new one):
-git fetch --tags && git checkout vX.Y.Z && sudo ./rigforge.sh upgrade   # apply the release: regenerate config, reinstall units, restart
+# Upgrade to a new release (your clone is pinned to a tag, so check out the new one).
+# In a clone that belongs to you, leave out sudo before git:
+sudo git fetch --tags && sudo git checkout vX.Y.Z && sudo ./rigforge.sh upgrade   # apply the release: regenerate config, reinstall units, restart
 
 sudo ./rigforge.sh tune --now   # run a live tune now — keep the best prefetch mode
 sudo ./rigforge.sh doctor       # health check: HugePages, MSR, governor, service, pool connection
@@ -252,7 +244,7 @@ No XMRig binary is compiled by the tests; the heavy native build is stubbed. The
 **`make coverage`** measures line coverage of `rigforge.sh` + the shell helpers in `util/` by running the
 suite under [kcov](https://github.com/SimonKagstrom/kcov) (in a digest-pinned container, since kcov is
 Linux/ptrace based). The black-box tests run the *real* script against a sandbox via `RIGFORGE_HOME`
-and the sandbox overrides (system paths, `XMRIG_VERSION`, `XMRIG_COMMIT`, `API_CMD`), which `rigforge.sh`
+and the sandbox overrides (system paths, `XMRIG_VERSION`, `XMRIG_COMMIT`, `API_CMD`, `RIGFORGE_BIN`), which `rigforge.sh`
 honours only with `RIGFORGE_TEST_OVERRIDES=1`; the Makefile exports it, so run a single test file as
 `RIGFORGE_TEST_OVERRIDES=1 bash tests/<file>.sh`. Coverage passes it into the kcov container,
 so both the sourced functions and the command-dispatch paths are credited. CI enforces two gates: a

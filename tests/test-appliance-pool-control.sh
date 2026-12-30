@@ -49,11 +49,12 @@ _control_curl() {
         *)
             [ "$mode" != mutated ] || printf '{} ' >"$CFG"
             printf '{"status":"rejected","reason":"rejected appliance-pools-read-only:change rig.json"}'
+            [ "$mode" != cut ] || return 18
             ;;
         esac
     else return 1; fi
 }
-for mode in success refused applied wrong-reason timeout mutated; do
+for mode in success refused applied wrong-reason timeout mutated cut; do
     printf '{"pools":[{"url":"pool.example:3333"}]}' >"$CFG"
     : >"$D/reloads"
     rc=0
@@ -67,4 +68,46 @@ for mode in success refused applied wrong-reason timeout mutated; do
     [ ! -e "$E2E_APPLIANCE_POLICY_DROPIN" ]
     [ "$(wc -l <"$D/reloads" | tr -d ' ')" = 2 ]
 done
+systemctl() {
+    case "$1" in
+    show) printf x >>"$D/$mode.starts" && wc -c <"$D/$mode.starts" | tr -d ' ' ;;
+    *) return 0 ;;
+    esac
+}
+_control_curl() {
+    if [ "$4" = -o ] || [ "$3" = -o ]; then
+        printf '{"change_id":"0123456789abcdef"}' >"$D/restart-response"
+        cp "$D/restart-response" "$resp"
+        printf x >>"$D/$mode.posts"
+        [ "$(wc -c <"$D/$mode.posts")" -gt 1 ] && printf 409 || printf 202
+        return 0
+    fi
+    printf '{"status":"applied"}'
+    [ "$mode" != restart-cut ] || return 18
+}
+for mode in restart restart-cut; do
+    rc=0
+    (control_restart_leg synthetic 8082) >"$D/$mode.log" 2>&1 || rc=$?
+    [ "$mode" = restart ] && [ "$rc" = 0 ] || grep -q "did not reach 'applied' within 300s" "$D/$mode.log"
+done
+release_token=$(printf '%064d' 7)
+printf '{"ACCESS_TOKEN":"%s","control":"disabled","api_allow_from":""}' "$release_token" >"$CFG"
+systemctl() { [[ "$*" != *control-apply* ]]; }
+stat() { printf 600; }
+cat() { if [[ "$*" == */released-token ]]; then printf '%s' "$release_token"; else command cat "$@"; fi; }
+jq() { if [[ "$*" == *status.json* ]]; then printf applied; else command jq "$@"; fi; }
+_control_curl() {
+    case "$*" in
+    *"-o /dev/null"*"/release"*) printf 401 ;;
+    *"/release"*) printf '{"change_id":"0123456789abcdef"}' >"$resp" && printf 202 ;;
+    *"-w "*) if [ "$1" = "$release_token" ]; then printf 200; else printf 401; fi ;;
+    *) printf '{"hashrate":{"total":[1]}}' && [ "$mode" != release-cut ] || return 18 ;;
+    esac
+}
+api8080() { _control_curl "$release_token" "$@" || true; }
+for mode in release release-cut; do
+    (control_release_leg old-token 8082 8081) >"$D/$mode.log" 2>&1 || true
+done
+grep -q '^the miner is active after the release' "$D/release.log"
+grep -q '^the miner is not active, or :8080' "$D/release-cut.log"
 printf 'appliance pool control harness: PASS\n'
