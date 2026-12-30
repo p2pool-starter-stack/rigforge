@@ -3,7 +3,8 @@ phase_log_ring() {
     phase "log-ring — bounded, redacted ring fills and wraps on this rig (#691)"
     local ring="/run/rigforge-api/log-ring.jsonl" cap=1048576 i
     set_cfg '.logs = "enabled" | .log_ring_mb = 1' soft || {
-        bad "log-ring: enable via config + apply"; return 0
+        bad "log-ring: enable via config + apply"
+        return 0
     }
     if ! wait_for 60 2 systemctl is-active --quiet rigforge-log-ring.service; then
         bad "log-ring: writer unit active within 60s of enabling logs"

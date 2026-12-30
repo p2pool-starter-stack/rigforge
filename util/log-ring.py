@@ -13,6 +13,7 @@ MIB = 1024 * 1024
 
 def _load_redact():
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "log-redact.py")
+    sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("log_redact", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
