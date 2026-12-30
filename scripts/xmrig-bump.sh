@@ -25,7 +25,10 @@ state)
     fi
     ;;
 pushed)
-    [ -n "$(git ls-remote "$ORIGIN_URL" "refs/heads/${2}")" ]
+    [ -n "$(git ls-remote "$ORIGIN_URL" "refs/heads/${2}")" ] || exit 1
+    git fetch -q "$ORIGIN_URL" "$2"
+    pins=$(git show FETCH_HEAD:rigforge.sh)
+    grep -q "XMRIG_VERSION:-${3}}" <<<"$pins" && grep -q "XMRIG_COMMIT:-${4}}" <<<"$pins"
     ;;
 prepare)
     branch=$2 current=$3 tag=$4 commit=$5

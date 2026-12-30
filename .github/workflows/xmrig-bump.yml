@@ -72,24 +72,9 @@ jobs:
             echo "latest=$latest"
             echo "commit=$commit"
           } >>"$GITHUB_OUTPUT"
-          if bash scripts/xmrig-bump.sh pushed "bot/xmrig-${latest}"; then
+          if bash scripts/xmrig-bump.sh pushed "bot/xmrig-${latest}" "$latest" "$commit"; then
             echo "prepared=true" >>"$GITHUB_OUTPUT"
           fi
-      - name: Require the bot app credentials
-        if: steps.detect.outputs.stale == 'true'
-        env:
-          APP_ID: ${{ vars.FORMULA_BOT_APP_ID }}
-        run: |
-          set -euo pipefail
-          [ -n "$APP_ID" ] || { echo "::error::FORMULA_BOT_APP_ID is not set; the app token cannot open the bump PR"; exit 1; }
-      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        id: app
-        if: steps.detect.outputs.stale == 'true'
-        with:
-          app-id: ${{ vars.FORMULA_BOT_APP_ID }}
-          private-key: ${{ secrets.FORMULA_BOT_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
       - name: Flag security wording in the release notes
         id: notes
         if: steps.detect.outputs.stale == 'true' || inputs.notes_tag != ''
@@ -114,6 +99,13 @@ jobs:
             printf '## Possible solutions\n\nMerge the bump PR for %s once its checks pass.\n' "$TAG"
           } >"$RUNNER_TEMP/notes.md"
           bash scripts/file-security-issue.sh open "Security: XMRig ${TAG} release notes mention a security fix" "$RUNNER_TEMP/notes.md" dependencies
+      - name: Require the bot app credentials
+        if: steps.detect.outputs.stale == 'true'
+        env:
+          APP_ID: ${{ vars.FORMULA_BOT_APP_ID }}
+        run: |
+          set -euo pipefail
+          [ -n "$APP_ID" ] || { echo "::error::FORMULA_BOT_APP_ID is not set; the app token cannot open the bump PR"; exit 1; }
       - name: Build-verify the new pin (build only — nothing is executed beyond --version)
         if: steps.detect.outputs.stale == 'true' && steps.detect.outputs.prepared != 'true'
         env:
@@ -132,6 +124,14 @@ jobs:
           make -j"$(nproc)" >/dev/null
           test -x xmrig
           ./xmrig --version | head -1
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        if: steps.detect.outputs.stale == 'true'
+        with:
+          app-id: ${{ vars.FORMULA_BOT_APP_ID }}
+          private-key: ${{ secrets.FORMULA_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Open the bump PR and start its required checks
         if: steps.detect.outputs.stale == 'true'
         env:
@@ -150,7 +150,11 @@ jobs:
           {
             printf 'Automated pin bump (#225): upstream released %s (pinned: %s).\n\n' "$TAG" "$CURRENT"
             printf -- '- Commit resolved from the release tag and verified: %s\n' "$COMMIT"
-            printf -- '- Full Release build succeeded on this runner (see the build-verify step of this run)\n'
+            if [ "${{ steps.detect.outputs.prepared }}" = true ]; then
+              printf -- '- Full Release build succeeded on an earlier run, which pushed this branch\n'
+            else
+              printf -- '- Full Release build succeeded on this runner (see the build-verify step of this run)\n'
+            fi
             printf -- '- Upstream notes: https://github.com/xmrig/xmrig/releases/tag/%s\n\n' "$TAG"
             printf 'Deploys via the normal path after merge: upgrade rebuilds only where the pin changed.\n'
             printf 'Changelog gets its line at release curation, like every pin bump.\n'

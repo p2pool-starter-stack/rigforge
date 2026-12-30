@@ -58,10 +58,12 @@ git push -q origin trunk
 export ORIGIN_URL="$SCRATCH/origin.git"
 remote() { git -C "$SCRATCH/origin.git" "$@"; }
 
-! bash "$SCRIPT" pushed "$BR" || fail "pushed must fail before any run has pushed the bump branch"
+! bash "$SCRIPT" pushed "$BR" v1.1.0 "$NEW" || fail "pushed must fail before any run has pushed the bump branch"
 printf 'tampered by the build\n' >other.txt
 bash "$SCRIPT" prepare "$BR" v1.0.0 v1.1.0 "$NEW" >/dev/null 2>&1 || fail "prepare must succeed on a fresh bump"
-bash "$SCRIPT" pushed "$BR" || fail "pushed must succeed once a run has pushed the bump branch, so the next run skips the build"
+bash "$SCRIPT" pushed "$BR" v1.1.0 "$NEW" || fail "pushed must succeed once a run has pushed the bump branch, so the next run skips the build"
+! bash "$SCRIPT" pushed "$BR" v1.1.0 "$OLD" || fail "pushed must fail when the branch pins another commit, so a moved tag is rebuilt not relabelled"
+! bash "$SCRIPT" pushed "$BR" v1.2.0 "$NEW" || fail "pushed must fail when the branch pins another tag, so a moved tag is rebuilt not relabelled"
 [ "$(remote show "$BR:other.txt")" = orig ] ||
     fail "only rigforge.sh may be committed; a file the build touched must never ride along"
 [ "$(remote diff --name-only trunk "$BR")" = rigforge.sh ] ||
@@ -119,11 +121,14 @@ grep -q 'private-key: ${{ secrets.FORMULA_BOT_PRIVATE_KEY }}' "$WF" || fail "the
 grep -q 'GH_TOKEN: ${{ steps.app.outputs.token }}' "$WF" || fail "the PR-open step must use the app token"
 ! grep -q 'gh workflow run' "$WF" || fail "an app-token PR triggers pull_request checks by itself; manual dispatch must go"
 grep -q "steps.detect.outputs.prepared != 'true'" "$WF" || fail "the build-verify step must be skipped when a prior run already pushed the branch"
+grep -q 'echo "prepared=true" >>"$GITHUB_OUTPUT"' "$WF" || fail "the detect step must write the prepared output the build step reads"
+grep -q 'steps.detect.outputs.prepared' "$WF" || fail "the build gate and the PR body must read the same prepared output"
+notes_line=$(grep -n 'Flag security wording' "$WF" | cut -d: -f1)
 guard_line=$(grep -n 'Require the bot app credentials' "$WF" | cut -d: -f1)
 app_line=$(grep -n 'id: app' "$WF" | cut -d: -f1)
 build_line=$(grep -n 'Build-verify the new pin' "$WF" | cut -d: -f1)
 open_line=$(grep -n 'Open the bump PR' "$WF" | cut -d: -f1)
-[ "$guard_line" -lt "$build_line" ] && [ "$app_line" -lt "$build_line" ] && [ "$build_line" -lt "$open_line" ] ||
-    fail "the app credential guard and token must come before the build, and the build before opening the PR"
+[ "$notes_line" -lt "$guard_line" ] && [ "$guard_line" -lt "$build_line" ] && [ "$build_line" -lt "$app_line" ] && [ "$app_line" -lt "$open_line" ] ||
+    fail "the notes step must precede the app guard, the guard must precede the build, and the token must be minted after the build and before opening the PR"
 
 printf 'PASS: xmrig bump guards\n'
