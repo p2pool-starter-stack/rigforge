@@ -24,6 +24,9 @@ state)
         echo none
     fi
     ;;
+pushed)
+    [ -n "$(git ls-remote "$ORIGIN_URL" "refs/heads/${2}")" ]
+    ;;
 prepare)
     branch=$2 current=$3 tag=$4 commit=$5
     tip=$(git ls-remote "$ORIGIN_URL" "refs/heads/${branch}")
@@ -52,7 +55,7 @@ prepare)
     git push "$ORIGIN_URL" "$branch"
     ;;
 *)
-    echo "usage: xmrig-bump.sh newer|state|prepare" >&2
+    echo "usage: xmrig-bump.sh newer|state|pushed|prepare" >&2
     exit 2
     ;;
 esac

@@ -23,13 +23,9 @@ concurrency:
 jobs:
   bump:
     runs-on: ubuntu-latest
-    # The one job that writes: it pushes the bump branch, opens the PR, and dispatches the CI
-    # workflows onto the branch head (a GITHUB_TOKEN-created PR does not trigger `on:
-    # pull_request` runs by itself, so the required checks would otherwise never start).
     permissions:
       contents: write
       pull-requests: write
-      actions: write
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,12 +65,31 @@ jobs:
             echo "stale=false" >>"$GITHUB_OUTPUT"
             exit 0
           fi
+          export ORIGIN_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           {
             echo "stale=true"
             echo "current=$current"
             echo "latest=$latest"
             echo "commit=$commit"
           } >>"$GITHUB_OUTPUT"
+          if bash scripts/xmrig-bump.sh pushed "bot/xmrig-${latest}"; then
+            echo "prepared=true" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Require the bot app credentials
+        if: steps.detect.outputs.stale == 'true'
+        env:
+          APP_ID: ${{ vars.FORMULA_BOT_APP_ID }}
+        run: |
+          set -euo pipefail
+          [ -n "$APP_ID" ] || { echo "::error::FORMULA_BOT_APP_ID is not set; the app token cannot open the bump PR"; exit 1; }
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        if: steps.detect.outputs.stale == 'true'
+        with:
+          app-id: ${{ vars.FORMULA_BOT_APP_ID }}
+          private-key: ${{ secrets.FORMULA_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Flag security wording in the release notes
         id: notes
         if: steps.detect.outputs.stale == 'true' || inputs.notes_tag != ''
@@ -100,7 +115,7 @@ jobs:
           } >"$RUNNER_TEMP/notes.md"
           bash scripts/file-security-issue.sh open "Security: XMRig ${TAG} release notes mention a security fix" "$RUNNER_TEMP/notes.md" dependencies
       - name: Build-verify the new pin (build only — nothing is executed beyond --version)
-        if: steps.detect.outputs.stale == 'true'
+        if: steps.detect.outputs.stale == 'true' && steps.detect.outputs.prepared != 'true'
         env:
           TAG: ${{ steps.detect.outputs.latest }}
           COMMIT: ${{ steps.detect.outputs.commit }}
@@ -120,7 +135,7 @@ jobs:
       - name: Open the bump PR and start its required checks
         if: steps.detect.outputs.stale == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
           CURRENT: ${{ steps.detect.outputs.current }}
           TAG: ${{ steps.detect.outputs.latest }}
           COMMIT: ${{ steps.detect.outputs.commit }}
@@ -143,7 +158,3 @@ jobs:
           gh pr create --base develop --head "$branch" "${labels[@]}" \
             --title "chore: bump the XMRig pin to ${TAG} (bot, build-verified)" \
             --body-file /tmp/pr-body.md
-          # A token-created PR does not trigger `on: pull_request` — dispatch the two required
-          # workflows onto the branch head so the checks actually run and the PR is mergeable.
-          gh workflow run ci.yml --ref "$branch"
-          gh workflow run security.yml --ref "$branch"

@@ -58,8 +58,10 @@ git push -q origin trunk
 export ORIGIN_URL="$SCRATCH/origin.git"
 remote() { git -C "$SCRATCH/origin.git" "$@"; }
 
+! bash "$SCRIPT" pushed "$BR" || fail "pushed must fail before any run has pushed the bump branch"
 printf 'tampered by the build\n' >other.txt
 bash "$SCRIPT" prepare "$BR" v1.0.0 v1.1.0 "$NEW" >/dev/null 2>&1 || fail "prepare must succeed on a fresh bump"
+bash "$SCRIPT" pushed "$BR" || fail "pushed must succeed once a run has pushed the bump branch, so the next run skips the build"
 [ "$(remote show "$BR:other.txt")" = orig ] ||
     fail "only rigforge.sh may be committed; a file the build touched must never ride along"
 [ "$(remote diff --name-only trunk "$BR")" = rigforge.sh ] ||
@@ -110,5 +112,18 @@ grep -q 'xmrig-bump.sh newer' "$WF" || fail "the workflow must use the version-o
 grep -q 'xmrig-bump.sh state' "$WF" || fail "the workflow must honour a declined bump"
 grep -q 'fetch-depth: 0' "$WF" || fail "the reuse check compares with the common ancestor, so the checkout needs the full history"
 grep -q 'xmrig-bump.sh prepare' "$WF" || fail "the workflow must prepare the branch through the tested script"
+grep -q 'xmrig-bump.sh pushed' "$WF" || fail "the workflow must detect an already-pushed bump branch"
+grep -q 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e' "$WF" || fail "the bump PR must be opened with an app token, not the workflow token"
+grep -q 'app-id: ${{ vars.FORMULA_BOT_APP_ID }}' "$WF" || fail "the app token must come from the configured bot app"
+grep -q 'private-key: ${{ secrets.FORMULA_BOT_PRIVATE_KEY }}' "$WF" || fail "the app token must come from the configured bot app key"
+grep -q 'GH_TOKEN: ${{ steps.app.outputs.token }}' "$WF" || fail "the PR-open step must use the app token"
+! grep -q 'gh workflow run' "$WF" || fail "an app-token PR triggers pull_request checks by itself; manual dispatch must go"
+grep -q "steps.detect.outputs.prepared != 'true'" "$WF" || fail "the build-verify step must be skipped when a prior run already pushed the branch"
+guard_line=$(grep -n 'Require the bot app credentials' "$WF" | cut -d: -f1)
+app_line=$(grep -n 'id: app' "$WF" | cut -d: -f1)
+build_line=$(grep -n 'Build-verify the new pin' "$WF" | cut -d: -f1)
+open_line=$(grep -n 'Open the bump PR' "$WF" | cut -d: -f1)
+[ "$guard_line" -lt "$build_line" ] && [ "$app_line" -lt "$build_line" ] && [ "$build_line" -lt "$open_line" ] ||
+    fail "the app credential guard and token must come before the build, and the build before opening the PR"
 
 printf 'PASS: xmrig bump guards\n'

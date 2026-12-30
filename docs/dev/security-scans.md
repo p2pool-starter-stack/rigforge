@@ -23,6 +23,13 @@ Runs daily. When upstream has a newer release whose notes match `CVE-`, `securit
 files one `Security: XMRig <tag> release notes mention a security fix` issue and labels the bump PR
 `security`. The `notes_tag` dispatch input checks one tag's notes without touching the pin.
 
+The bump PR is opened with a token minted from the `FORMULA_BOT_APP_ID` variable and
+`FORMULA_BOT_PRIVATE_KEY` secret, the same GitHub App that opens Homebrew formula PRs. A PR
+opened by the App triggers `on: pull_request` runs by itself, so the required checks start without
+a manual dispatch. The workflow checks for the App ID before building and fails the run if it is
+unset. Once a run has pushed the bump branch, later runs skip the build and go straight back to
+opening the PR, so a run that cannot open one stays red without rebuilding every day.
+
 ## Workflow audit (`security.yml`)
 
 The Monday zizmor run files or updates `Security: workflow audit failing on <ref>` when it fails and
