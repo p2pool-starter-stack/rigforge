@@ -153,6 +153,8 @@ if [ "${BASH_SOURCE[0]}" != "${0}" ]; then _RIGFORGE_SOURCED=1; fi
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/impl-handover.sh"
 # shellcheck source=util/shared-host.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/shared-host.sh"
+# shellcheck source=util/log-ring.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/log-ring.sh"
 # shellcheck source=util/randomx.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/randomx.sh"
 # shellcheck source=util/grub-dropin.sh
@@ -433,7 +435,7 @@ parse_config() {
         error "$CONFIG_JSON is not valid JSON."
     fi
     _tor_socks5 >/dev/null
-    _jvals '(.HOME_DIR // "DYNAMIC_HOME"), (.DONATION // 0), (.ACCESS_TOKEN // ""), (.api_allow_from // ""), (.autotune // "disabled"), (.watchdog // "disabled"), (.watchdog_interval_min // 5), (.max_temp_c // ""), (.hugepages_reserve_extra_mb // 0), (.hugepages_pool_ceiling_mb // 0), (.threads // ""), (.add_to_path // false), (.api // "disabled"), (.api_port // 8081), (.api_bind // "0.0.0.0"), (.control // "disabled"), (.control_port // 8082), (.control_bind // "0.0.0.0"), (.control_upgrade // "disabled"), (.miner_user // ""), (.rig_id | if type == "string" and test("\\S") then . else "" end)' "$CONFIG_JSON"
+    _jvals '(.HOME_DIR // "DYNAMIC_HOME"), (.DONATION // 0), (.ACCESS_TOKEN // ""), (.api_allow_from // ""), (.autotune // "disabled"), (.watchdog // "disabled"), (.watchdog_interval_min // 5), (.max_temp_c // ""), (.hugepages_reserve_extra_mb // 0), (.hugepages_pool_ceiling_mb // 0), (.threads // ""), (.add_to_path // false), (.api // "disabled"), (.api_port // 8081), (.api_bind // "0.0.0.0"), (.control // "disabled"), (.control_port // 8082), (.control_bind // "0.0.0.0"), (.control_upgrade // "disabled"), (.miner_user // ""), (.rig_id | if type == "string" and test("\\S") then . else "" end), (.logs // "disabled"), (.log_ring_mb // 2)' "$CONFIG_JSON"
     _CV=("${_JV[@]}")
 
     RAW_HOME=${_CV[0]}
@@ -670,6 +672,7 @@ parse_config() {
         _randomx_auto_pick_log
     fi
     export RX_MODE
+    _parse_log_ring_config
     RIG_ID=${_CV[20]}
 
     _shared_host_parse
@@ -683,7 +686,7 @@ parse_config() {
 # `_` are the comment convention (config.reference.json's own _docs); RIG_NAME is reserved for the
 # #1 image seed. Warn NAMES only, never values — a fat-fingered token must not land in a log.
 _warn_unknown_config_keys() {
-    local known="pools ACCESS_TOKEN ACCESS_TOKENS ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id"
+    local known="pools ACCESS_TOKEN ACCESS_TOKENS ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id logs log_ring_mb"
     local known_pool="url user pass keepalive tls enabled tls-fingerprint socks5 rig-id nicehash algo coin sni daemon daemon-poll-interval daemon-job-timeout daemon-zmq-port"
     local k lk m hit hint unknown_seen=0 kl
     kl=$(printf '%s' "$known" | tr '[:upper:]' '[:lower:]')
@@ -1329,6 +1332,7 @@ _wait_sister_api() {
     return 1
 }
 install_api() {
+    install_log_ring || return 1
     [ "$OS_TYPE" == "Linux" ] || return 0
     local svc="$SYSTEMD_DIR/rigforge-api.service" rsvc="$SYSTEMD_DIR/rigforge-api-refresh.service" rtmr="$SYSTEMD_DIR/rigforge-api-refresh.timer"
     if [ -f "$SYSTEMD_DIR/rigforge-api.socket" ]; then
@@ -2144,10 +2148,11 @@ uninstall() {
         # that for a user. An inert nologin user is safer than a wrong userdel.
         log "Left system user '$_mu' in place — remove it yourself with: sudo userdel $_mu"
     fi
-    if [ -f "$SYSTEMD_DIR/rigforge-api.socket" ] || [ -f "$SYSTEMD_DIR/rigforge-api.service" ]; then
-        _disable_units rigforge-api.socket rigforge-api.service rigforge-api-refresh.timer
+    if [ -f "$SYSTEMD_DIR/rigforge-api.socket" ] || [ -f "$SYSTEMD_DIR/rigforge-api.service" ] || [ -f "$SYSTEMD_DIR/rigforge-log-ring.service" ]; then
+        _disable_units rigforge-api.socket rigforge-api.service rigforge-api-refresh.timer rigforge-log-ring.service
         sudo rm -f "$SYSTEMD_DIR/rigforge-api.socket" "$SYSTEMD_DIR/rigforge-api@.service" \
-            "$SYSTEMD_DIR/rigforge-api.service" "$SYSTEMD_DIR/rigforge-api-refresh.service" "$SYSTEMD_DIR/rigforge-api-refresh.timer"
+            "$SYSTEMD_DIR/rigforge-api.service" "$SYSTEMD_DIR/rigforge-api-refresh.service" "$SYSTEMD_DIR/rigforge-api-refresh.timer" \
+            "$SYSTEMD_DIR/rigforge-log-ring.service"
     fi
     if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-restart.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-update.path" ]; then
         _disable_units rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path
@@ -5110,6 +5115,7 @@ doctor() {
         ;;
     esac
 
+    _log_ring_doctor || issues=$((issues + 1))
     _pkg_upgrade_doctor || issues=$((issues + 1))
     local svc_up=n
     if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then

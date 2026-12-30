@@ -1,0 +1,85 @@
+import json
+import shutil
+import os
+import runpy
+import subprocess
+import sys
+
+mod, out = sys.argv[1:3]
+m = runpy.run_path(mod)
+rows = []
+
+
+def emit(ok, label):
+    rows.append(("ok" if ok else "bad") + "\t" + label.replace("\n", " "))
+
+
+def check(label, fn):
+    try:
+        emit(bool(fn()), label)
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        emit(False, label + " raised " + type(e).__name__ + ": " + str(e))
+
+
+def cli(*args):
+    return subprocess.run([sys.executable, "-I", mod, *args], capture_output=True, text=True)
+
+
+def read_raw(path):
+    with open(path, encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+d = os.path.join(out, "ring")
+shutil.rmtree(d, ignore_errors=True)
+os.makedirs(d, exist_ok=True)
+
+src = os.path.join(d, "in.log")
+with open(src, "w", encoding="utf-8") as handle:
+    handle.write("first line\nsecond line\nthird line\n")
+ring = os.path.join(d, "file.jsonl")
+check("file source fills the ring (#691)", lambda: (cli("--source", "file", "--file", src, "--ring", ring, "--max-bytes", "4096", "--drain").returncode == 0))
+entries = read_raw(ring)
+check("file entries have seq/ts/line, seq from 1 (#691)", lambda: (len(entries) == 3 and [e["seq"] for e in entries] == [1, 2, 3] and all(set(e) == {"seq", "ts", "line"} for e in entries)))
+check("file entry lines are stored verbatim when clean (#691)", lambda: (entries[0]["line"] == "first line"))
+
+shim = os.path.join(d, "journalctl")
+with open(shim, "w", encoding="utf-8") as handle:
+    handle.write('#!/bin/sh\nprintf "journal one\\njournal two\\n"\n')
+os.chmod(shim, 0o755)
+jring = os.path.join(d, "journal.jsonl")
+check("journal source fills the ring through a shimmed journalctl (#691)", lambda: (cli("--source", "journal", "--unit", "xmrig", "--journalctl", shim, "--ring", jring, "--max-bytes", "4096", "--drain").returncode == 0))
+check("journal entries are seq-ordered (#691)", lambda: ([e["seq"] for e in read_raw(jring)] == [1, 2]))
+
+bound_ring = os.path.join(d, "bound.jsonl")
+for i in range(20):
+    m["append_entry"](bound_ring, 300, "padding line %d" % i)
+check("ring never exceeds the configured cap (#691)", lambda: (os.path.getsize(bound_ring) <= 300))
+state = json.load(open(bound_ring + ".state.json", encoding="utf-8"))
+check("ring records oldest surviving seq and total appended (#691)", lambda: (state["total"] == 20 and state["next_seq"] == 21 and state["oldest_seq"] == read_raw(bound_ring)[0]["seq"]))
+chunk, nxt, lost = m["read_ring"](bound_ring, 0)
+check("cursor read after wrap reports the exact lost-line count (#691)", lambda: (lost == state["oldest_seq"] - 1 and len(chunk) + lost == 20 and nxt == 20))
+rest, nxt2, lost2 = m["read_ring"](bound_ring, chunk[0]["seq"])
+check("cursor read returns the next chunk with no loss (#691)", lambda: (lost2 == 0 and [e["seq"] for e in rest] == [e["seq"] for e in chunk[1:]] and nxt2 == 20))
+
+restart_ring = os.path.join(d, "restart.jsonl")
+snippet = "import runpy,sys; m=runpy.run_path(%r); m['append_entry'](%r, 4096, sys.argv[1])" % (mod, restart_ring)
+subprocess.run([sys.executable, "-I", "-c", snippet, "restart one"], check=True)
+subprocess.run([sys.executable, "-I", "-c", snippet, "restart two"], check=True)
+check("seq survives a writer restart with the ring kept (#691)", lambda: ([e["seq"] for e in read_raw(restart_ring)] == [1, 2]))
+
+secret_ring = os.path.join(d, "secrets.jsonl")
+m["append_entry"](secret_ring, 4096, "2026-01-02 xmrig cfg ACCESS_TOKEN=exampletoken pass=hunter2 user=4MoWCXos5s9eLi3pwfkgY5EzteT7bSzjyuYtB718F4twMXzxsnZtHhrayyFkPNUKWT1uc76qEgKE4Pj3Np8WeoxJdCddLLj url=pool.lan:3333")
+raw = open(secret_ring, encoding="utf-8").read()
+check("fed secrets land fully redacted at rest (#691)", lambda: ("[redacted-token]" in raw and "[redacted-password]" in raw and "[redacted-address]" in raw and "hunter2" not in raw and "exampletoken" not in raw and "4MoWCXos5s9eLi3pwfkgY5EzteT7bSzjyuYtB718F4twMXzxsnZtHhrayyFkPNUKWT1uc76qEgKE4Pj3Np8WeoxJdCddLLj" not in raw))
+
+ordered_ring = os.path.join(d, "ordered.jsonl")
+m["append_entry"](ordered_ring, 4096, "later ts first", ts="2026-01-03T00:00:00+00:00")
+m["append_entry"](ordered_ring, 4096, "earlier ts second", ts="2026-01-01T00:00:00+00:00")
+entries, _, _ = m["read_ring"](ordered_ring, 0)
+check("ordering is by seq, never by ts (#691)", lambda: ([e["line"] for e in entries] == ["later ts first", "earlier ts second"] and entries[1]["ts"] == "2026-01-01T00:00:00+00:00"))
+
+with open(os.path.join(out, "results"), "w", encoding="utf-8") as handle:
+    handle.write("\n".join(rows) + "\n")
+sys.exit(0 if all(r.startswith("ok\t") for r in rows) else 1)
