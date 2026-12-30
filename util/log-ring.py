@@ -65,22 +65,41 @@ def _scan(ring_path):
     return entries
 
 
-def _tail_seq(ring_path):
+def _seq_of(raw):
     try:
-        with open(ring_path, "rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, handle.tell() - 16384))
-            data = handle.read()
-    except OSError:
+        entry = json.loads(raw)
+    except ValueError:
         return 0
-    for raw in reversed(data.split(b"\n")):
-        try:
-            entry = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and isinstance(entry.get("seq"), int):
-            return entry["seq"]
+    if isinstance(entry, dict) and isinstance(entry.get("seq"), int):
+        return entry["seq"]
     return 0
+
+
+def _tail_state(ring_path):
+    try:
+        handle = open(ring_path, "rb")
+    except OSError:
+        return 0, True
+    with handle:
+        handle.seek(0, os.SEEK_END)
+        end = handle.tell()
+        if end == 0:
+            return 0, True
+        handle.seek(end - 1)
+        clean = handle.read(1) == b"\n"
+        pos = end
+        head = b""
+        while pos > 0:
+            step = min(8192, pos)
+            pos -= step
+            handle.seek(pos)
+            lines = (handle.read(step) + head).split(b"\n")
+            head = lines[0]
+            for raw in reversed(lines[1:]):
+                seq = _seq_of(raw)
+                if seq:
+                    return seq, clean
+        return _seq_of(head), clean
 
 
 def _rebuild_state(ring_path):
@@ -118,7 +137,7 @@ def append_entry(ring_path, max_bytes, line, ts=None):
         state = _rebuild_state(ring_path)
     elif state["next_seq"] <= 0:
         state = _rebuild_state(ring_path)
-    tail = _tail_seq(ring_path)
+    tail, clean = _tail_state(ring_path)
     if tail >= state["next_seq"]:
         state["next_seq"] = tail + 1
         state["total"] = max(state["total"], tail)
@@ -131,8 +150,9 @@ def append_entry(ring_path, max_bytes, line, ts=None):
         "ts": ts or datetime.now(timezone.utc).isoformat(),
         "line": redacted,
     }
+    prefix = "" if clean else "\n"
     with open(ring_path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        handle.write(prefix + json.dumps(entry, ensure_ascii=False) + "\n")
     state["next_seq"] += 1
     state["total"] += 1
     state["oldest_seq"] = entry["seq"] if state["total"] == 1 else min(state["oldest_seq"], entry["seq"])

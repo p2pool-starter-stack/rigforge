@@ -98,6 +98,33 @@ compact_oldest = json.load(open(compact_ring + ".state.json", encoding="utf-8"))
 m["append_entry"](compact_ring, 1000, "slack line 13 %s" % ("-" * 40), ts=slack_ts)
 check("the append after a compaction keeps the same oldest entry (#691)", lambda: json.load(open(compact_ring + ".state.json", encoding="utf-8"))["oldest_seq"] == compact_oldest)
 
+torn_ring = os.path.join(d, "torn.jsonl")
+for i in range(3):
+    m["append_entry"](torn_ring, 4096, "before torn %d" % (i + 1), ts=slack_ts)
+with open(torn_ring, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"seq": 4, "ts": slack_ts, "line": "complete, newline missing"}))
+m["append_entry"](torn_ring, 4096, "after unterminated", ts=slack_ts)
+check("an entry left without its newline is closed, never glued to the next (#691)", lambda: ([e["seq"] for e in m["read_ring"](torn_ring, 0)[0]] == [1, 2, 3, 4, 5]))
+
+cut_ring = os.path.join(d, "cut.jsonl")
+for i in range(3):
+    m["append_entry"](cut_ring, 4096, "before cut %d" % (i + 1), ts=slack_ts)
+with open(cut_ring, "a", encoding="utf-8") as handle:
+    handle.write('{"seq": 4, "ts": "2026-01-01T00:00:00+00:00", "li')
+m["append_entry"](cut_ring, 4096, "after cut", ts=slack_ts)
+cut_entries, _, cut_lost = m["read_ring"](cut_ring, 0)
+check("a write cut mid-line is skipped, and the next entry is readable (#691)", lambda: ([e["seq"] for e in cut_entries] == [1, 2, 3, 4] and cut_entries[-1]["line"] == "after cut" and cut_lost == 0))
+
+long_ring = os.path.join(d, "long.jsonl")
+m["append_entry"](long_ring, 1 << 20, "before long one", ts=slack_ts)
+m["append_entry"](long_ring, 1 << 20, "before long two", ts=slack_ts)
+long_state = open(long_ring + ".state.json", encoding="utf-8").read()
+m["append_entry"](long_ring, 1 << 20, "\x01" * 3500, ts=slack_ts)
+with open(long_ring + ".state.json", "w", encoding="utf-8") as handle:
+    handle.write(long_state)
+m["append_entry"](long_ring, 1 << 20, "after long", ts=slack_ts)
+check("a line wider than a fixed tail window never reuses a seq (#691)", lambda: ([e["seq"] for e in m["read_ring"](long_ring, 0)[0]] == [1, 2, 3, 4]))
+
 follow_shim = os.path.join(d, "journalctl-args")
 with open(follow_shim, "w", encoding="utf-8") as handle:
     handle.write('#!/bin/sh\nprintf "%s\\n" "$*"\n')
