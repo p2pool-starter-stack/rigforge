@@ -123,6 +123,9 @@ grep -q 'GH_TOKEN: ${{ steps.app.outputs.token }}' "$WF" || fail "the PR-open st
 grep -q "steps.detect.outputs.prepared != 'true'" "$WF" || fail "the build-verify step must be skipped when a prior run already pushed the branch"
 grep -q 'echo "prepared=true" >>"$GITHUB_OUTPUT"' "$WF" || fail "the detect step must write the prepared output the build step reads"
 grep -q 'steps.detect.outputs.prepared' "$WF" || fail "the build gate and the PR body must read the same prepared output"
+grep -q 'PREPARED: ${{ steps.detect.outputs.prepared }}' "$WF" || fail "the PR body must read the prepared output through env, not inline in the run block"
+grep -q 'if \[ "$PREPARED" = true \]' "$WF" || fail "the PR body must branch on the PREPARED env value"
+! grep -q 'if \[ "${{ steps.detect.outputs.prepared }}" = true \]' "$WF" || fail "no template expansion may appear inside a run block"
 notes_line=$(grep -n 'Flag security wording' "$WF" | cut -d: -f1)
 guard_line=$(grep -n 'Require the bot app credentials' "$WF" | cut -d: -f1)
 app_line=$(grep -n 'id: app' "$WF" | cut -d: -f1)

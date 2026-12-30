@@ -140,6 +140,7 @@ jobs:
           TAG: ${{ steps.detect.outputs.latest }}
           COMMIT: ${{ steps.detect.outputs.commit }}
           SECURITY: ${{ steps.notes.outputs.security }}
+          PREPARED: ${{ steps.detect.outputs.prepared }}
         run: |
           set -Eeuo pipefail
           labels=(--label dependencies)
@@ -150,7 +151,7 @@ jobs:
           {
             printf 'Automated pin bump (#225): upstream released %s (pinned: %s).\n\n' "$TAG" "$CURRENT"
             printf -- '- Commit resolved from the release tag and verified: %s\n' "$COMMIT"
-            if [ "${{ steps.detect.outputs.prepared }}" = true ]; then
+            if [ "$PREPARED" = true ]; then
               printf -- '- Full Release build succeeded on an earlier run, which pushed this branch\n'
             else
               printf -- '- Full Release build succeeded on this runner (see the build-verify step of this run)\n'
