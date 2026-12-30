@@ -102,7 +102,7 @@ elif [ "$(uname -s)" = Linux ]; then
     *) bad "the fixture's host overrides are in effect" "doctor read the host, not the fixture" ;;
     esac
     names="$(sed -n 's/^\[ "\${RIGFORGE_TEST_OVERRIDES:-0}" = 1 \] || unset //p' "$ROOT/rigforge.sh" | tr ' ' '\n' |
-        grep -vxE 'XMRIG_VERSION|XMRIG_COMMIT|API_CMD|SERVICE_NAME|RIGFORGE_TRUST_USER')"
+        grep -vxE 'XMRIG_VERSION|XMRIG_COMMIT|API_CMD|SERVICE_NAME|RIGFORGE_TRUST_USER|CONTROL_UPDATE_CHECK_TIMEOUT')"
     names="$names RIGFORGE_PKG_STATE RIGFORGE_NET_SYSFS RIGFORGE_OS_VERSION_FILE RIGFORGE_CGROUP_ROOT RIGFORGE_PROC_CGROUP NODE_SYS"
     names="$names THERMAL_ZONE HWMON_DIR RAPL_DIR NODE_SYSFS RIGFORGE_MAC_FILE RIGFORGE_CPUINFO RIGFORGE_HOME RIGFORGE_API_DATA RIGFORGE_CONTROL_STATE RIGFORGE_REVISION_KEY RIGFORGE_CONFIG_META"
     seen="$(_measure_env "$FX" "$PATH" env)"
