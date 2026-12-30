@@ -38,6 +38,7 @@ run_control_fw() {
 : >"$CPS/ok.log"
 out="$(run_control_fw "$STUBS" "$CPS/ok.log")"
 assert_contains "control enable loads the firewall before restarting the receiver (#628)" "$(grep -n 'nft\]\|systemctl\] restart rigforge-control' "$CPS/ok.log" | cut -d: -f2- | tr '\n' ' ')" "[nft] -f $CPS/systemd/rigforge-api-firewall.nft [systemctl] restart rigforge-control.service"
+assert_contains "control install clears the start limit before restarting the receiver (#733)" "$(grep 'systemctl\] re[s]' "$CPS/ok.log" | tr '\n' ' ')" "[systemctl] reset-failed rigforge-control.service [systemctl] restart rigforge-control.service"
 assert_contains "control unit reloads the firewall on every start and fails closed (#628)" "$(grep 'ExecStartPre=' "$CPS/systemd/rigforge-control.service")" "ExecStartPre=+$STUBS/nft -f $CPS/systemd/rigforge-api-firewall.nft"
 : >"$CPS/bad.log"
 out="$(run_control_fw "$BADNFT" "$CPS/bad.log")"

@@ -117,6 +117,14 @@ run_cli apply >"$TEST_DIR/recovered-apply.log" 2>&1
 systemctl is-active --quiet rigforge-api.service
 [ "$(stat -c %a "$home_dir")" = 750 ]
 printf 'stock-home apply GREEN: failed reconcile rejected, service recovered, HOME remains 0750\n'
+stage=start-limit
+start_refused=0
+for _ in 1 2 3 4 5 6; do sudo systemctl restart rigforge-api-refresh.timer rigforge-api.service 2>/dev/null || start_refused=1; done
+[ "$start_refused" = 1 ]
+run_cli apply >"$TEST_DIR/start-limit.log" 2>&1
+systemctl is-active --quiet rigforge-api.service
+systemctl is-active --quiet rigforge-api-refresh.timer
+printf 'stock-home start limit GREEN: systemd refused a sixth quick restart of the sister API, and apply still brought it back\n'
 stage=control-enable
 command -v nft >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nftables >/dev/null
 jq '.control = "enabled" | .api_allow_from = "127.0.0.1/32"' "$checkout/config.json" >"$TEST_DIR/config.json"

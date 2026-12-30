@@ -23,6 +23,19 @@ systemctl() {
     printf '%s\n' "$*" >>"$TEST_DIR/calls"
     [ "$*" != "${FAIL_COMMAND:-none}" ]
 }
+start_limited() {
+    local verb="$1" unit
+    shift
+    case "$verb" in
+    reset-failed) for unit in "$@"; do rm -f "$TEST_DIR/starts.${unit%.service}"; done ;;
+    start | restart)
+        for unit in "$@"; do
+            printf x >>"$TEST_DIR/starts.${unit%.service}"
+            [ "$(wc -c <"$TEST_DIR/starts.${unit%.service}")" -le 5 ] || return 1
+        done
+        ;;
+    esac
+}
 curl() {
     printf '%s\n' "$*" >"$TEST_DIR/curl-args"
     printf '%s' "${HTTP_CODE:-401}"
@@ -70,6 +83,14 @@ if [ "${2:-all}" = all ]; then
     FAIL_COMMAND=none
     HTTP_CODE=000
     if install_api >"$TEST_DIR/result" 2>&1; then exit 1; fi
+    HTTP_CODE=401
+    systemctl() { start_limited "$@"; }
+    for _try in 1 2 3 4 5 6 7; do
+        install_api >"$TEST_DIR/result" 2>&1 || {
+            echo "sister API install $_try was refused by the systemd start limit" >&2
+            exit 1
+        }
+    done
     API_MODE=disabled
     install_api
 fi
@@ -172,6 +193,14 @@ grep -q 'restarting xmrig-fixture failed' "$TEST_DIR/result"
 sudo() { :; }
 apply >"$TEST_DIR/result" 2>&1
 [ "$RIGFORGE_RESTART_FAILED" = 0 ]
+sudo() { [ "$1" != systemctl ] || "$@"; }
+systemctl() { start_limited "$@"; }
+for _try in 1 2 3 4 5 6 7; do
+    apply >"$TEST_DIR/result" 2>&1 || {
+        echo "miner restart $_try was refused by the systemd start limit" >&2
+        exit 1
+    }
+done
 install_control() {
     printf control >"$TEST_DIR/later"
     return "${CONTROL_RC:-0}"

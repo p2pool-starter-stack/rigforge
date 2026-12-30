@@ -1356,6 +1356,7 @@ install_api() {
     sudo systemctl daemon-reload || return 1
     sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-api-refresh.timer || return 1
     sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-api.service || return 1
+    sudo systemctl reset-failed rigforge-api-refresh.timer rigforge-api.service rigforge-api-refresh.service 2>/dev/null || true
     sudo systemctl restart rigforge-api-refresh.timer rigforge-api.service || return 1
     sudo systemctl start rigforge-api-refresh.service || return 1
     _wait_sister_api
@@ -1412,6 +1413,7 @@ install_control() (
         sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-upgrade.path 2>/dev/null || return 1
     fi
     sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-control.service 2>/dev/null || return 1
+    sudo systemctl reset-failed rigforge-control.service 2>/dev/null || true
     sudo systemctl restart rigforge-control.service || return 1
 )
 
@@ -3929,6 +3931,7 @@ _apply_runtime() { # [preserve-run-state]
         [ -f "$WORKER_ROOT/watchdog.thermal-hold" ] && why=" (the watchdog is holding it below max_temp_c)"
         log "Applied config. $SERVICE_NAME was stopped$why, so it was left stopped — the new config takes effect at the next 'sudo $0 start'."
     else
+        sudo systemctl reset-failed "$SERVICE_NAME" 2>/dev/null || true
         sudo systemctl restart "$SERVICE_NAME" || RIGFORGE_RESTART_FAILED=1
         [ "$RIGFORGE_RESTART_FAILED" -eq 0 ] && log "Applied config and restarted $SERVICE_NAME." || warn "Config regenerated, but restarting $SERVICE_NAME failed."
     fi
