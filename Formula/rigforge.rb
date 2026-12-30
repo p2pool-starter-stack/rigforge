@@ -17,7 +17,8 @@ class Rigforge < Formula
     libexec.install Dir["*"]
     (libexec/".rigforge-package").write "brew\n"
     (bin/"rigforge").write_env_script libexec/"rigforge.sh",
-      PATH:           "#{formula_opt_bin("bash")}:#{formula_opt_bin("jq")}:#{formula_opt_bin("flock")}:#{formula_opt_bin("cmake")}:$PATH",
+      PATH:           "#{formula_opt_bin("bash")}:#{formula_opt_bin("jq")}:" \
+                      "#{formula_opt_bin("flock")}:#{formula_opt_bin("cmake")}:$PATH",
       RIGFORGE_STATE: "#{var}/rigforge"
   end
 
