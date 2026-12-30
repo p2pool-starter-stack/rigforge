@@ -14,9 +14,12 @@ fn read(path: &PathBuf) -> Result<Vec<u8>, String> {
 }
 
 fn invocations() -> Result<Vec<(String, Vec<String>)>, String> {
-    let mut text = String::from_utf8_lossy(&read(&root().join("rigforge.sh"))?).replace("\\\n", " ");
+    let mut text =
+        String::from_utf8_lossy(&read(&root().join("rigforge.sh"))?).replace("\\\n", " ");
     text.push('\n');
-    text.push_str(&String::from_utf8_lossy(&read(&root().join("util/log-ring.sh"))?).replace("\\\n", " "));
+    text.push_str(
+        &String::from_utf8_lossy(&read(&root().join("util/log-ring.sh"))?).replace("\\\n", " "),
+    );
     let mut found = Vec::new();
     let mut rest = text.as_str();
     while let Some(at) = rest.find("envsubst '") {
