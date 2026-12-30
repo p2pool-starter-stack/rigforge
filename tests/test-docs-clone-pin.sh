@@ -78,7 +78,7 @@ for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUM
     'A first install does nothing until you run `sudo rigforge setup`' 'a first install does nothing until you run `rigforge setup`' \
     'The feed is not live yet' 'sudo rm /etc/apt/keyrings/rigforge.gpg' \
     'git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch' 'git config http.proxy socks5h://127.0.0.1:9050' 'export ALL_PROXY=socks5h://127.0.0.1:9050' \
-    'From the first release after v1.19.0' 'brew --prefix)/opt/rigforge/libexec/backups/' 'rigforge restore ~/rigforge-backup-' 'cp /path/to/old/config.json .' 'create `config.json` yourself first' '"socks5": "127.0.0.1:9050"}], "tor_socks5"' '--no-same-owner' \
+    'From the first release after v1.19.0' 'brew --prefix)/opt/rigforge/libexec/backups/' 'rigforge restore ~/rigforge-backup-' 'sudo cp /path/to/old/config.json .' 'cd /opt &&' 'create `config.json` yourself first' '"socks5": "127.0.0.1:9050"}], "tor_socks5"' 'sudo tar --no-same-owner -xzf rigforge-vX.Y.Z.tar.gz' \
     '`sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge`' 'sudo ./rigforge.sh restore /path/to/old/backups/'; do
     if grep -qF -- "$want" "$ROOT/docs/getting-started.md"; then printf 'PASS: getting-started documents %s\n' "$want"; else
         printf 'FAIL: getting-started does not document %s\n' "$want" >&2
@@ -124,7 +124,7 @@ expect_stop() {
         fail=1
     fi
 }
-expect_stop "a failed checksum stops the tarball upgrade" 'tar -xzf' 'sha256sum -c' 'ran (tar|cd|cp|sudo) '
+expect_stop "a failed checksum stops the tarball upgrade" 'sudo tar --no-same-owner -xzf rigforge-v' 'sha256sum -c' 'ran (tar |cp |cd rigforge|sudo (tar|cp|\./))'
 expect_stop "a failed backup stops the brew upgrade" 'brew upgrade rigforge' 'rigforge backup' 'ran (brew upgrade|rigforge restore|sudo)'
 [ "$n" -gt 0 ] || {
     echo 'FAIL: no documented clone found; the lint would pass vacuously' >&2

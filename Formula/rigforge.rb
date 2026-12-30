@@ -18,7 +18,8 @@ class Rigforge < Formula
     (libexec/".rigforge-package").write "brew\n"
     (bin/"rigforge").write_env_script libexec/"rigforge.sh",
       PATH:           "#{formula_opt_bin("bash")}:#{formula_opt_bin("jq")}:" \
-                      "#{formula_opt_bin("flock")}:#{formula_opt_bin("cmake")}:$PATH",
+                      "#{formula_opt_bin("flock")}:#{formula_opt_bin("cmake")}:" \
+                      "#{HOMEBREW_PREFIX}/bin:$PATH",
       RIGFORGE_STATE: "#{var}/rigforge"
   end
 

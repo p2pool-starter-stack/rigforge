@@ -55,7 +55,7 @@ All notable changes to RigForge are documented here. The format is based on
 
 - **Secrets stay out of program arguments, messages and world-readable files.**
   Pool settings, the API token and staged pool passwords no longer pass through `jq` arguments (#884, #900). A rejected token, or an address that contains a user name or password, is no longer repeated in the error (#886, #888). `config.json`, a restored `config.json` and a staged change are readable by their owner only (#837, #838, #900).
-- **The API token is sent only while the miner runs (#838).** It used to go to the local API port every 15 seconds, also with the miner stopped.
+- **The API token goes to the miner's API port only while the miner runs (#838).** It used to go there every 15 seconds, also with the miner stopped.
 - **A control change to a pool's proxy must send the pool password again (#895).** Otherwise a changed proxy could have received a stored password.
 - **Root no longer trusts names inside folders that another account can write.**
   The control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config are checked before a privileged step uses them (#837, #883, #887, #900). `backup` and `support-bundle` do not replace an existing archive or write it through a link (#978, #981), and a support bundle leaves out a miner log or tuning file that is a link (#948). Run `restore` with `sudo` only where root alone can change the folder of `config.json`. The API firewall rules live in the root-owned unit folder (#895).

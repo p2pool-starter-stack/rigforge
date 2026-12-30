@@ -112,7 +112,8 @@ is root's, so run `backup` and `restore` with `sudo` too.
 
 **Upgrades.** `apt upgrade rigforge` on a configured host queues the
 [package upgrade](operations.md#upgrading-through-apt), which restarts the miner automatically after it
-succeeds. On failure the previous build keeps running; `sudo rigforge status` and `sudo rigforge doctor`
+succeeds. On failure the previous build keeps running, except on a shared host, where the miner stops before
+the build and stays stopped; `sudo rigforge status` and `sudo rigforge doctor`
 show it, `journalctl -u rigforge-upgrade` has the log, and `sudo rigforge upgrade` retries. Defer upgrades
 with `sudo apt-mark hold rigforge`.
 
@@ -140,7 +141,8 @@ execute, so prefer the apt or git route on a Linux rig.
 #### Upgrading brew from v1.19.0 or older
 
 Those releases keep `config.json`, backups and data inside the installed tree, which `brew upgrade`
-deletes. On macOS, stop a running miner, copy `config.json` to the new location, back up, and copy the
+deletes. The tap gets a new release some time after it is published: run `brew update && brew info rigforge`
+first, and go on only when it names a version newer than yours. On macOS, stop a running miner, copy `config.json` to the new location, back up, and copy the
 archive out before upgrading:
 
 ```bash
@@ -170,22 +172,23 @@ above, run `sudo "$(command -v rigforge)" uninstall`, install the other route an
 ### Upgrading a tarball tree
 
 An unpacked release has no `.git` directory, so unpack the new release beside the old one and move your
-config and tuning across. In the old directory, `sudo ./rigforge.sh backup` prints the archive's path.
-Then, from the parent directory, with `vX.Y.Z` set to the new release:
+config and tuning across. In the old directory, `sudo ./rigforge.sh backup` (without `sudo` in a tree that
+belongs to you) prints the archive's path. `restore` and `upgrade` run as root, so unpack the new release in
+a folder that root alone can change, such as `/opt`, with `vX.Y.Z` set to the new release:
 
 ```bash
-curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/rigforge-vX.Y.Z.tar.gz &&
-  curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/SHA256SUMS &&
+cd /opt &&
+  sudo curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/rigforge-vX.Y.Z.tar.gz &&
+  sudo curl -fLO https://github.com/p2pool-starter-stack/rigforge/releases/download/vX.Y.Z/SHA256SUMS &&
   sha256sum -c SHA256SUMS --ignore-missing &&
-  tar -xzf rigforge-vX.Y.Z.tar.gz &&
+  sudo tar --no-same-owner -xzf rigforge-vX.Y.Z.tar.gz &&
   cd rigforge-vX.Y.Z &&
-  cp /path/to/old/config.json . &&
+  sudo cp /path/to/old/config.json . &&
   sudo ./rigforge.sh restore /path/to/old/backups/rigforge-backup-YYYYMMDD-HHMMSS.tar.gz &&
   sudo ./rigforge.sh upgrade
 ```
 
-If the old tree is root-owned, put `sudo` in front of the `curl`, `tar` and `cp` lines and add
-`--no-same-owner` to `tar`. Copy `config.json` first: `restore` keeps the `HOME_DIR` of the config already in place, and drops it when
+Copy `config.json` first: `restore` keeps the `HOME_DIR` of the config already in place, and drops it when
 there is none. If `upgrade` refuses because a non-root user could change the new tree, follow its message
 ([Privileges](operations.md#privileges)). If you set `add_to_path`, then run `sudo ./rigforge.sh` once,
 because only `setup` repoints the `rigforge` command. Keep the old directory until the miner runs from the

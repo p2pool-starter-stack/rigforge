@@ -60,25 +60,24 @@ printf 'PASS: a partial download verifies with --ignore-missing\n'
 rm -rf dl
 rm -f "$x86" rigforge-v1.2.3.* SHA256SUMS
 
-rc=0
-printf 'x\n' >"$x86"
-chmod -x "$x86"
-bash "$BUILD" v1.2.3 "$x86" 2>/dev/null || rc=$?
-[[ $rc = 1 ]] || fail "a non-executable binary was accepted"
-chmod +x "$x86"
-rc=0
-bash "$BUILD" v1.2.3 rigforge-v1.2.3-x86_64-unknown-linux-gnu 2>/dev/null || rc=$?
-[[ $rc = 1 ]] || fail "a wrongly named binary was accepted"
-rc=0
-bash "$BUILD" v1.2 "$x86" 2>/dev/null || rc=$?
-[[ $rc = 1 ]] || fail "a non-stable tag was accepted"
-rc=0
+refused() {
+    local want="$1" rc=0 out
+    shift
+    out=$(bash "$BUILD" "$@" 2>&1) || rc=$?
+    [[ $rc = 1 && $out == *"$want"* ]] || fail "expected a refusal with '$want', got rc $rc: $out"
+}
+misnamed=rigforge-v1.2.3-x86_64-unknown-linux-gnu
 mkdir -p a b
-printf 'x\n' >"a/$x86"
-printf 'x\n' >"b/$x86"
-chmod +x "a/$x86" "b/$x86"
-bash "$BUILD" v1.2.3 "a/$x86" "b/$x86" 2>/dev/null || rc=$?
-[[ $rc = 1 ]] || fail "duplicate binary names were accepted"
+for f in "$x86" "$misnamed" "a/$x86" "b/$x86"; do
+    printf 'x\n' >"$f"
+    chmod +x "$f"
+done
+chmod -x "$x86"
+refused "binary is missing or not executable" v1.2.3 "$x86"
+chmod +x "$x86"
+refused "binary must be named" v1.2.3 "$misnamed"
+refused "tag must be a stable" v1.2 "$x86"
+refused "duplicate binary name" v1.2.3 "a/$x86" "b/$x86"
 printf 'PASS: non-executable, misnamed and duplicate binaries fail\n'
 
 arm9=rigforge-v9.9.9-aarch64-unknown-linux-musl
@@ -112,6 +111,17 @@ printf 'PASS: a bundle without binaries ships the deploy tree alone\n'
 
 [ "$(grep -F build-release-bundle.sh "$ROOT/.github/workflows/release.yml")" = "          bash scripts/build-release-bundle.sh \"\$TAG\"" ] ||
     fail "the release ships a Rust binary before #709"
+[ "$(grep -F assets "$ROOT/.github/workflows/release.yml" | sed 's/^ *//')" = 'assets=("rigforge-$TAG.zip" "rigforge-$TAG.tar.gz" "rigforge_${TAG#v}_all.deb" SHA256SUMS rigforge.rb)
+"${assets[@]}"' ] || fail "the release attaches something else than the archives, the package, the formula and the checksums"
+[ "$(grep -cE 'gh release (create|upload)|action-gh-release' "$ROOT/.github/workflows/release.yml")" = 1 ] || fail "the release attaches files in a second step"
+grep -qiE 'cargo|unknown-linux|download-artifact' "$ROOT/.github/workflows/release.yml" && fail "the release workflow builds or fetches a Rust binary"
 printf 'PASS: the release workflow ships no Rust binary\n'
+
+rm -f SHA256SUMS
+mkdir src
+cp -a "$ROOT"/{rigforge.sh,util,systemd,config.minimal.json,config.reference.json,README.md,docs,images,LICENSE,VERSION,scripts} src/
+rm -r src/docs/dev/rust-port/results
+bash src/scripts/build-release-bundle.sh v4.5.6 >/dev/null || fail "a tree without raw benchmark results cannot be bundled"
+printf 'PASS: a tree without raw benchmark results is bundled\n'
 
 printf 'PASS: all release-bundle checks passed\n'

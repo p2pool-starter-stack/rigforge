@@ -62,6 +62,16 @@ for dep in $build_deps; do
 done
 grep -qF 'formula_opt_bin("cmake")' "$formula" || fail "the formula does not put cmake on the PATH of setup"
 printf 'PASS: the formula brings every package setup builds the miner with\n'
+openssl_root=$(sed -n 's/.*-DOPENSSL_ROOT_DIR="\$(\(.*\))".*/\1/p' rigforge.sh)
+[ -n "$openssl_root" ] || fail "no OpenSSL lookup found in rigforge.sh"
+wrapper_path=$(sed -n '/^ *PATH: /,/\$PATH",$/p' "$formula" | sed 's/^[^"]*"//; s/"[ ,\\]*$//' | tr -d '\n')
+mkdir -p "$T/brew/bin"
+printf '#!/bin/sh\necho "/fixture/$2"\n' >"$T/brew/bin/brew"
+chmod +x "$T/brew/bin/brew"
+wrapper_path=${wrapper_path//'#{HOMEBREW_PREFIX}'/$T/brew}
+wrapper_path=${wrapper_path/'$PATH'//usr/bin:/bin}
+[ "$(env -i PATH="$wrapper_path" "$BASH" -c "$openssl_root")" = /fixture/openssl ] || fail "with sudo's short PATH the wrapper does not find brew, so setup builds without the OpenSSL location"
+printf 'PASS: setup finds OpenSSL with the PATH sudo leaves\n'
 grep -q 'RIGFORGE_STATE: "#{var}/rigforge"' "$formula" || fail "formula does not export RIGFORGE_STATE"
 grep -q 'RIGFORGE_LIB' "$formula" && fail "formula must not set RIGFORGE_LIB: libexec is user-owned and the root guard would refuse it"
 grep -qF 'user-writable tree' "$formula" || fail "formula lacks the user-writable code tree caveat"
