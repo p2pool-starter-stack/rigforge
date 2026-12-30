@@ -241,7 +241,7 @@ class Sequence(unittest.TestCase):
         self.root = Path(__file__).resolve().parent.parent
         self.guest = Mock()
         self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-        self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 6 +
+        self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 2 + ["26.04\n"] + [""] * 3 +
                                       ["measure-rc=0\n"] + [""] * 17 +
                                       ["a" * 64 + "\n", "backups/rigforge-backup-20261117-010203.tar.gz\n"] +
                                       [""] * 10)
@@ -253,10 +253,21 @@ class Sequence(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_failed_guest_measurement_stops_before_reboot(self):
-        self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 6 + ["measure-rc=1\n"] + [""] * 3
+        self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 2 + ["26.04\n"] + [""] * 3 + ["measure-rc=1\n"] + [""] * 3
         with patch("builtins.print"), self.assertRaises(ReplayError):
             replay(self.root, self.guest, self.config)
         self.guest.reboot.assert_not_called()
+
+    def test_first_row_names_the_release_the_guest_reports(self):
+        with patch("builtins.print") as printed:
+            replay(self.root, self.guest, self.config)
+        self.assertIn("preserved system state on Ubuntu 26.04", printed.call_args_list[0].args[0])
+
+    def test_guest_without_a_release_stops_before_setup(self):
+        self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 10
+        with patch("builtins.print"), self.assertRaisesRegex(ReplayError, "does not report its Ubuntu release"):
+            replay(self.root, self.guest, self.config)
+        self.assertEqual(self.guest.run.call_count, 4)
 
     def test_full_battery_drives_both_reboots_in_order(self):
         with patch("builtins.print"):
@@ -321,7 +332,7 @@ class Sequence(unittest.TestCase):
             with self.subTest(archive=archive):
                 self.guest.reset_mock()
                 self.guest.virsh.side_effect = ["Persistent: no\n", "running\n", "<domain type='kvm' />"]
-                self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 6 +
+                self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 2 + ["26.04\n"] + [""] * 3 +
                                               ["measure-rc=0\n"] + [""] * 17 +
                                               [digest + "\n", archive + "\n"])
                 with patch("builtins.print"), self.assertRaisesRegex(ReplayError, "digest|archive"):
@@ -354,7 +365,7 @@ class Sequence(unittest.TestCase):
         self.guest.run.assert_not_called()
 
     def test_failed_remote_upgrade_stops_the_battery(self):
-        self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 6 +
+        self.guest.run.side_effect = (["/opt/rigforge-docs.TEST\n"] + [""] * 2 + ["26.04\n"] + [""] * 3 +
                                       ["measure-rc=0\n"] + [""] * 12 +
                                       [ReplayError("control apply ended 'rolled_back'")])
         with patch("builtins.print") as printed, self.assertRaisesRegex(ReplayError, "rolled_back"):
@@ -364,7 +375,7 @@ class Sequence(unittest.TestCase):
         self.assertNotIn("remote upgrade from the previous release", str(printed.call_args_list))
 
     def test_failed_dry_run_check_prevents_setup(self):
-        self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 4 + [ReplayError("changed")]
+        self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 2 + ["26.04\n", ""] + [ReplayError("changed")]
         with self.assertRaisesRegex(ReplayError, "changed"):
             replay(self.root, self.guest, self.config)
         self.guest.reboot.assert_not_called()
