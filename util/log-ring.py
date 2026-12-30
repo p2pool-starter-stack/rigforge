@@ -65,6 +65,24 @@ def _scan(ring_path):
     return entries
 
 
+def _tail_seq(ring_path):
+    try:
+        with open(ring_path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - 16384))
+            data = handle.read()
+    except OSError:
+        return 0
+    for raw in reversed(data.split(b"\n")):
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("seq"), int):
+            return entry["seq"]
+    return 0
+
+
 def _rebuild_state(ring_path):
     entries = _scan(ring_path)
     if not entries:
@@ -80,7 +98,8 @@ def _compact(ring_path, state, max_bytes):
     sizes = [len((json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")) for entry in entries]
     total_size = sum(sizes)
     drop = 0
-    while total_size > max_bytes and len(entries) - drop > 1:
+    target = max_bytes - max_bytes // 8
+    while total_size > target and len(entries) - drop > 1:
         total_size -= sizes[drop]
         drop += 1
     kept = entries[drop:]
@@ -99,6 +118,10 @@ def append_entry(ring_path, max_bytes, line, ts=None):
         state = _rebuild_state(ring_path)
     elif state["next_seq"] <= 0:
         state = _rebuild_state(ring_path)
+    tail = _tail_seq(ring_path)
+    if tail >= state["next_seq"]:
+        state["next_seq"] = tail + 1
+        state["total"] = max(state["total"], tail)
     if isinstance(line, bytes):
         redacted = redact_line(line)
     else:
@@ -166,7 +189,7 @@ def _follow_file(path, ring_path, max_bytes, interval, drain):
 def _journal_lines(unit, journalctl, follow):
     args = [journalctl, "-u", unit, "--no-pager", "-o", "cat"]
     if follow:
-        args.append("-f")
+        args.extend(["-n", "0", "-f"])
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         for raw in proc.stdout:

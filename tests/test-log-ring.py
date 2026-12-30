@@ -80,6 +80,31 @@ m["append_entry"](ordered_ring, 4096, "earlier ts second", ts="2026-01-01T00:00:
 entries, _, _ = m["read_ring"](ordered_ring, 0)
 check("ordering is by seq, never by ts (#691)", lambda: ([e["line"] for e in entries] == ["later ts first", "earlier ts second"] and entries[1]["ts"] == "2026-01-01T00:00:00+00:00"))
 
+crash_ring = os.path.join(d, "crash.jsonl")
+slack_ts = "2026-01-01T00:00:00+00:00"
+m["append_entry"](crash_ring, 4096, "before crash one", ts=slack_ts)
+m["append_entry"](crash_ring, 4096, "before crash two", ts=slack_ts)
+with open(crash_ring, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"seq": 3, "ts": slack_ts, "line": "written, state not saved"}) + "\n")
+m["append_entry"](crash_ring, 4096, "after crash", ts=slack_ts)
+check("a crash between the ring write and the state save never reuses a seq (#691)", lambda: ([e["seq"] for e in read_raw(crash_ring)] == [1, 2, 3, 4]))
+
+compact_ring = os.path.join(d, "compact.jsonl")
+for i in range(12):
+    m["append_entry"](compact_ring, 100000, "slack line %02d %s" % (i, "-" * 40), ts=slack_ts)
+m["append_entry"](compact_ring, 1000, "slack line 12 %s" % ("-" * 40), ts=slack_ts)
+check("compaction leaves slack, so the ring is not rewritten on every append (#691)", lambda: (0 < os.path.getsize(compact_ring) <= 875))
+compact_oldest = json.load(open(compact_ring + ".state.json", encoding="utf-8"))["oldest_seq"]
+m["append_entry"](compact_ring, 1000, "slack line 13 %s" % ("-" * 40), ts=slack_ts)
+check("the append after a compaction keeps the same oldest entry (#691)", lambda: json.load(open(compact_ring + ".state.json", encoding="utf-8"))["oldest_seq"] == compact_oldest)
+
+follow_shim = os.path.join(d, "journalctl-args")
+with open(follow_shim, "w", encoding="utf-8") as handle:
+    handle.write('#!/bin/sh\nprintf "%s\\n" "$*"\n')
+os.chmod(follow_shim, 0o700)
+follow_args = list(m["_journal_lines"]("xmrig", follow_shim, True))
+check("journal follow starts at the end, with no backlog re-appended (#691)", lambda: (follow_args == [b"-u xmrig --no-pager -o cat -n 0 -f"]))
+
 with open(os.path.join(out, "results"), "w", encoding="utf-8") as handle:
     handle.write("\n".join(rows) + "\n")
 sys.exit(0 if all(r.startswith("ok\t") for r in rows) else 1)
