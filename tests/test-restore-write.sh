@@ -40,7 +40,8 @@ put_case() {
             if [ "$1" = mktemp ] || { [ "$1" = -u ] && [ "$3" = mktemp ]; }; then
                 printf 'as-mktemp ' >&2
                 [ "$1" = -u ] && shift 2
-                "$@"; return
+                "$@"
+                return
             fi
             if [ "$1" = -u ]; then printf 'as-%s ' "$2" && shift 2; else printf 'as-root '; fi
             "$@"
