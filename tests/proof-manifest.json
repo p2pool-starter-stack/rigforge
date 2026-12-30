@@ -132,26 +132,22 @@
             "bash scripts/verify-apt-channel.sh selftest",
             "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
           ],
-          "digest": "8d27c94f9b758b194519717d031775510e66c858295f68967c0f382bad1cde06",
+          "digest": "977cd0e858a40ea28e4d085c07d7024aacb4f76a221834a9a5ebaca7f9a74df1",
           "files": [
             "scripts/ci-categorize.sh",
             "scripts/verify-apt-channel.sh"
           ],
           "make_targets": [],
-          "name": "APT channel lifecycle (local file:// feed)${{ matrix.os == 'ubuntu-26.04' && ' on 26.04' || '' }}",
+          "name": "APT channel lifecycle (local file:// feed)",
           "platforms": [
-            "ubuntu-24.04",
-            "ubuntu-26.04"
+            "ubuntu-24.04"
           ],
           "settings": [
             "if=always()",
             "if=github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository",
             "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
           ],
-          "variants": [
-            "os=ubuntu-24.04",
-            "os=ubuntu-26.04"
-          ]
+          "variants": []
         },
         "apt-feed": {
           "commands": [

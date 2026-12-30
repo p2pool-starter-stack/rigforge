@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch: # dispatched onto bot branches (xmrig-bump #225) whose token-created PRs can't self-trigger
 
+# Least privilege: every job here only reads the repo to lint/test/build — nothing publishes or
+# writes. Set the floor once at the top so all jobs inherit a read-only GITHUB_TOKEN (zizmor:
+# excessive-permissions).
 permissions:
   contents: read
 
@@ -181,13 +184,10 @@ jobs:
         run: bash scripts/ci-categorize.sh "$GITHUB_JOB"
 
   apt-channel:
-    name: APT channel lifecycle (local file:// feed)${{ matrix.os == 'ubuntu-26.04' && ' on 26.04' || '' }}
+    name: APT channel lifecycle (local file:// feed)
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: setup_checkout

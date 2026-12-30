@@ -133,7 +133,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 See [SECURITY.md › Release integrity](SECURITY.md#release-integrity) for what this does and
 doesn't prove — deploying from a git checkout at the release tag is the stronger anchor.
 
-**Prefer `apt` or `brew`?** Debian and Ubuntu installs can track releases through the project's signed
+**Prefer `apt` or `brew`?** Ubuntu installs can track releases through the project's signed
 apt repository, and macOS through the Homebrew tap. The route table, the signing-key and tap commands
 (check the key against [`packaging/apt/fingerprint`](packaging/apt/fingerprint)), upgrade,
 hold, remove and purge, the Tor recipes and the support matrix are in

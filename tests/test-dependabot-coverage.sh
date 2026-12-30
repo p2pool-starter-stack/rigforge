@@ -69,6 +69,8 @@ for d in tests/e2e tests/e2e-24 tests/coverage tests/docker; do
     grep -q "\"/$d\"" "$dependabot" ||
         fail "dependabot.yml has no docker entry for /$d"
 done
+[ "$(grep -A1 -xF '      - dependency-name: "ubuntu"' "$dependabot" | tail -n 1)" = '        update-types: ["version-update:semver-major", "version-update:semver-minor"]' ] ||
+    fail "dependabot.yml must only refresh the Ubuntu e2e digests, never move a pin to another release"
 rc=0
 stray=$(grep -rEl --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=graphify-out --include='*.yml' --include='*.yaml' --include='*.sh' --include='*.py' --include='Makefile' '@sha256:[0-9a-f]{64}' .) || rc=$?
 [ "$rc" -le 1 ] || fail "stray image-digest scan could not run (grep exit $rc)"

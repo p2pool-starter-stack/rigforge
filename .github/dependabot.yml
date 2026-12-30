@@ -63,6 +63,9 @@ updates:
       - "/tests/e2e-24"
       - "/tests/coverage"
       - "/tests/docker"
+    ignore:
+      - dependency-name: "ubuntu"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     schedule:
       interval: "weekly"
     groups:

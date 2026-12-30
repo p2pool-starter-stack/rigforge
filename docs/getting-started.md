@@ -38,7 +38,7 @@ You don't need to install build dependencies yourself. RigForge installs the too
 
 | Route | Pick it when | Who upgrades it | Tor |
 |---|---|---|---|
-| **apt** (Debian, Ubuntu) | A Linux rig that should track signed releases and stay current through the system's own updates ([not live yet](#install-with-apt-debian--ubuntu-on-linux)) | `apt upgrade rigforge`; the package owns the tree | [apt recipe](#running-the-install-routes-behind-tor) |
+| **apt** (Ubuntu) | A Linux rig that should track signed releases and stay current through the system's own updates ([not live yet](#install-with-apt-ubuntu)) | `apt upgrade rigforge`; the package owns the tree | [apt recipe](#running-the-install-routes-behind-tor) |
 | **brew** (macOS best effort, Linuxbrew CLI only) | A macOS machine. Brew cannot do the root tuning | `brew upgrade rigforge`; never restarts a miner | [brew recipe](#running-the-install-routes-behind-tor) |
 | **git or tarball** | You want the stronger trust anchor (the release tag, or `SHA256SUMS`), a pinned version, or the tree beside your config | You, by checking out the next tag, or the opt-in remote upgrade | `tor_socks5` |
 
@@ -69,7 +69,7 @@ GRUB, HugePages, MSR, fstab, limits and sysctl as `setup` left them. Only `rigfo
 them, and remove and purge delete the `rigforge` command, so run it first. If the package is already
 gone, install it again, run `uninstall`, then remove it.
 
-### Install with apt (Debian / Ubuntu on Linux)
+### Install with apt (Ubuntu)
 
 > **The feed is not live yet.** Until the first signed release, the key URL below returns 404 and
 > [`packaging/apt/fingerprint`](../packaging/apt/fingerprint) holds `pending-key-generation`, not a
