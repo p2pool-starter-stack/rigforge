@@ -13,10 +13,16 @@ _restore_put() {
     elif [ "$(id -u)" = 0 ] && [ "$REAL_USER" != root ]; then
         as=(sudo -u "$REAL_USER")
     fi
-    ${as[@]+"${as[@]}"} mkdir -p "$dir" && ${as[@]+"${as[@]}"} rm -f "$out" || return 1
+    ${as[@]+"${as[@]}"} mkdir -p "$dir" || return 1
     [ "$3" != tune-overrides.json ] || ${as[@]+"${as[@]}"} rm -f "$dir/tune-overrides-pre.json" || return 1
+    local tmp
+    tmp=$(${as[@]+"${as[@]}"} mktemp "$dir/.rigforge-restore.XXXXXX") || return 1
     # shellcheck disable=SC2016
-    ${as[@]+"${as[@]}"} sh -c 'umask 022 && set -C && cat >"$1"' sh "$out" <"$1"
+    if ! ${as[@]+"${as[@]}"} sh -c 'umask 022 && cat >"$1"' sh "$tmp" <"$1"; then
+        ${as[@]+"${as[@]}"} rm -f "$tmp" || true
+        return 1
+    fi
+    ${as[@]+"${as[@]}"} chmod 644 "$tmp" && ${as[@]+"${as[@]}"} mv -f "$tmp" "$out"
 }
 
 _restore_commit() {

@@ -37,6 +37,11 @@ put_case() {
         _rg_keeps_root() { [ "$KEEPS" = yes ]; }
         [ "$1" != link-returns ] || rm() { :; }
         sudo() {
+            if [ "$1" = mktemp ] || { [ "$1" = -u ] && [ "$3" = mktemp ]; }; then
+                printf 'as-mktemp ' >&2
+                [ "$1" = -u ] && shift 2
+                "$@"; return
+            fi
             if [ "$1" = -u ]; then printf 'as-%s ' "$2" && shift 2; else printf 'as-root '; fi
             "$@"
         }
@@ -52,11 +57,31 @@ expect_put() {
     [ "$PUT_LOG|$PUT_FILE" = "$5" ] || bad "put-$1: expected [$5], got [$PUT_LOG|$PUT_FILE]"
 }
 expect_put root-only rfop yes 0 'rc=0|4'
-expect_put sudo-only rfop yes 1000 'as-root as-root as-root as-root rc=0|4'
+expect_put sudo-only rfop yes 1000 'as-root as-root as-root as-root as-root rc=0|4'
 expect_put operator rfop no 1000 'rc=0|4'
-expect_put root-elsewhere rfop no 0 'as-rfop as-rfop as-rfop as-rfop rc=0|4'
+expect_put root-elsewhere rfop no 0 'as-rfop as-rfop as-rfop as-rfop as-rfop rc=0|4'
 expect_put root-login root no 0 'rc=0|4'
-expect_put link-returns root no 0 'rc=1|link'
+expect_put link-returns root no 0 'rc=0|4'
+
+put_devnull() {
+    local pc="$TEST_DIR/put-devnull"
+    mkdir -p "$pc/worker"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    ln -s /dev/null "$pc/worker/tune-overrides.json"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        rm() { :; }
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 || bad "devnull: restore failed"
+    [ ! -L "$pc/worker/tune-overrides.json" ] && [ -f "$pc/worker/tune-overrides.json" ] || bad "devnull: destination is not a regular file"
+    [ "$(jq -r .cpu.rx "$pc/worker/tune-overrides.json" 2>/dev/null)" = 4 ] || bad "devnull: destination has the wrong content"
+    [ -c /dev/null ] || bad "devnull: /dev/null is no longer a character device"
+    [ -z "$(find "$pc/worker" -name '.rigforge-restore.*' -print)" ] || bad "devnull: a temporary file was left behind"
+}
+put_devnull
 
 backup_link() {
     local fr="$TEST_DIR/fr-backup"
