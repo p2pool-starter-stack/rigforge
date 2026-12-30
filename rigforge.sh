@@ -679,8 +679,6 @@ parse_config() {
     _warn_unknown_config_keys
 }
 
-# Typo lint (#138): a key parse_config doesn't read is silently ignored — worst case a security key
-# ("ACESS_TOKEN") that the operator believes is protecting them. Warn (never error: an unknown key
 _warn_unknown_config_keys() {
     local known="pools ACCESS_TOKEN ACCESS_TOKENS ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id logs log_ring_mb"
     local known_pool="url user pass keepalive tls enabled tls-fingerprint socks5 rig-id nicehash algo coin sni daemon daemon-poll-interval daemon-job-timeout daemon-zmq-port"

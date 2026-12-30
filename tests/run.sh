@@ -169,7 +169,6 @@ sed -e "s|\$BUILD_DIR|${BUILD_DIR:-}|g" -e "s|\$CPUPOWER_PATH|${CPUPOWER_PATH:-}
     -e "s|\${WATCHDOG_INTERVAL_MIN}|${WATCHDOG_INTERVAL_MIN:-}|g" \
     -e "s|\$CONTROL_BIND|${CONTROL_BIND:-}|g" -e "s|\$CONTROL_PORT|${CONTROL_PORT:-}|g" -e "s|\$LOG_RING_ARGS|${LOG_RING_ARGS:-}|g"
 EOF
-    # No-op recorders / package managers. The cc stub keeps appliance-mode checks host-independent.
     local cmd
     for cmd in make cmake cc systemctl modprobe mount umount mountpoint update-grub apt-get apt-cache dpkg dnf rpm pacman brew cpupower journalctl python3 nft useradd; do
         cat >"$bin/$cmd" <<EOF
