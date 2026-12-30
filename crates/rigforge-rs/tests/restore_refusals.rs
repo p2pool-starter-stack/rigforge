@@ -212,7 +212,7 @@ fn a_bad_archive_is_refused_before_bash_is_needed() {
 }
 
 #[test]
-fn a_failing_commit_aborts_with_the_restore_footer_like_bash() {
+fn a_failing_tuning_write_names_the_file_like_bash() {
     let mut seen = Vec::new();
     for impl_name in ["bash", "rust"] {
         let (t, tmp) = setup(&format!("footer-{impl_name}"));
@@ -244,7 +244,10 @@ fn a_failing_commit_aborts_with_the_restore_footer_like_bash() {
     assert_eq!(seen[0], seen[1]);
     assert_eq!(seen[0].0.2, Some(1), "{:?}", seen[0]);
     assert!(
-        seen[0].0.1.contains("aborted while running 'restore'"),
+        seen[0]
+            .0
+            .1
+            .contains("tune-overrides.json; config.json is restored, the tuning is not."),
         "{:?}",
         seen[0]
     );

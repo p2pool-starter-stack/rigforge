@@ -190,16 +190,38 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
         "rigforge-backup-{}.tar.gz",
         String::from_utf8_lossy(&stamp)
     ));
-    if write_archive(&stage.0, &archive).is_err() {
-        return fail(env, &joined(&[b"Could not write ", bytes(&archive)]));
+    match write_archive(&stage.0, &archive) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return fail(
+                env,
+                &joined(&[
+                    b"Could not create the backup ",
+                    bytes(&archive),
+                    b" (it may already exist); nothing was overwritten.",
+                ]),
+            );
+        }
+        Err(_) => return fail(env, &joined(&[b"Could not write ", bytes(&archive)])),
     }
 
+    let sudo: &[u8] = if command_text("id", &["-u"]).as_deref() == Some(b"0") {
+        b"sudo "
+    } else {
+        b""
+    };
     let files = included.join(" ");
     info(env, &joined(&[b"Backed up: ", files.as_bytes()]));
     info(env, &joined(&[b"Saved to:  ", bytes(&archive)]));
     info(
         env,
-        &joined(&[b"Restore with: ", env.argv0, b" restore ", bytes(&archive)]),
+        &joined(&[
+            b"Restore with: ",
+            sudo,
+            env.argv0,
+            b" restore ",
+            bytes(&archive),
+        ]),
     );
     ExitCode::SUCCESS
 }
@@ -235,8 +257,7 @@ fn version_line(text: &[u8]) -> Vec<u8> {
 fn write_archive(stage: &Path, archive: &Path) -> std::io::Result<()> {
     let out = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(archive)?;
     let status = Command::new("tar")
@@ -248,11 +269,10 @@ fn write_archive(stage: &Path, archive: &Path) -> std::io::Result<()> {
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(Stdio::inherit())
-        .status()?;
-    fs::set_permissions(archive, fs::Permissions::from_mode(0o600))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("tar failed"))
+        .status();
+    if status.is_ok_and(|s| s.success()) {
+        return Ok(());
     }
+    let _ = fs::remove_file(archive);
+    Err(std::io::Error::other("tar failed"))
 }

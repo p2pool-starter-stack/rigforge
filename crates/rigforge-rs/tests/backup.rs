@@ -30,6 +30,18 @@ fn tree(name: &str) -> PathBuf {
     dir
 }
 
+fn stub(tree: &Path, name: &str, body: &str) {
+    let path = tree.join("stubs").join(name);
+    fs::create_dir_all(tree.join("stubs")).expect("stubs");
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("stub");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+fn stubbed_path(tree: &Path) -> String {
+    let path = std::env::var("PATH").expect("PATH");
+    format!("{}:{path}", tree.join("stubs").display())
+}
+
 fn run(tree: &Path, impl_name: &str, tmp: &Path, args: &[&str]) -> Output {
     Command::new("bash")
         .arg(tree.join("rigforge.sh"))
@@ -39,6 +51,7 @@ fn run(tree: &Path, impl_name: &str, tmp: &Path, args: &[&str]) -> Output {
         .env_remove("RIGFORGE_HOME")
         .env_remove("RIGFORGE_STATE")
         .env("NO_COLOR", "1")
+        .env("PATH", stubbed_path(tree))
         .env("TMPDIR", tmp)
         .env("RIGFORGE_TEST_OVERRIDES", "1")
         .env("RIGFORGE_IMPL", impl_name)
@@ -296,24 +309,47 @@ fn the_staging_directory_is_removed_when_the_archive_cannot_be_written() {
     assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
 
     fs::remove_file(t.join("backups")).expect("unblock");
-    let fake_bin = scratch("cleanup-bin");
-    fs::write(fake_bin.join("tar"), "#!/bin/sh\nexit 3\n").expect("fake tar");
-    fs::set_permissions(fake_bin.join("tar"), fs::Permissions::from_mode(0o755)).expect("chmod");
-    let path = format!(
-        "{}:{}",
-        fake_bin.display(),
-        std::env::var("PATH").expect("PATH")
-    );
+    stub(&t, "tar", "exit 3");
     let failed = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"))
         .arg("backup")
         .env("RIGFORGE_HOME", &t)
-        .env("PATH", path)
+        .env("PATH", stubbed_path(&t))
         .env("TMPDIR", &tmp)
         .env("NO_COLOR", "1")
         .output()
         .expect("runs");
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
     assert_eq!(fs::read_dir(&tmp).expect("tmp").count(), 0);
+    assert!(archives(&t).is_empty(), "{failed:?}");
+}
+
+#[test]
+fn an_existing_name_is_kept_and_root_is_told_to_restore_with_sudo() {
+    let t = tree("taken");
+    let tmp = scratch("taken-tmp");
+    worker_config(&t, true);
+    stub(&t, "date", "echo 20260101-000000");
+    let outside = t.join("outside");
+    fs::write(&outside, "keep\n").expect("outside");
+    fs::create_dir(t.join("backups")).expect("backups");
+    let archive = t.join("backups/rigforge-backup-20260101-000000.tar.gz");
+    std::os::unix::fs::symlink(&outside, &archive).expect("link");
+    let [bash, rust] = ["bash", "rust"].map(|i| normalised(&run(&t, i, &tmp, &["backup"]), &t));
+    assert_eq!(bash, rust);
+    assert_eq!(rust.2, Some(1));
+    assert!(rust.1.contains("nothing was overwritten"));
+    assert_eq!(fs::read_to_string(&outside).expect("outside"), "keep\n");
+    assert_eq!(fs::read_dir(t.join("backups")).expect("dir").count(), 1);
+
+    fs::remove_file(&archive).expect("unlink");
+    stub(&t, "id", "echo 0");
+    let hints = ["bash", "rust"].map(|i| {
+        let out = normalised(&run(&t, i, &tmp, &["backup"]), &t);
+        fs::remove_file(&archive).expect("archive written");
+        out
+    });
+    assert_eq!(hints[0], hints[1]);
+    assert!(hints[1].0.contains("Restore with: sudo "));
 }
 
 #[test]
@@ -321,24 +357,15 @@ fn the_staging_directory_comes_from_the_mktemp_on_the_path() {
     let t = tree("mktemp");
     let tmp = scratch("mktemp-tmp");
     worker_config(&t, false);
-    let bin = scratch("mktemp-bin");
-    let log = bin.join("mktemp.log");
-    fs::write(
-        bin.join("mktemp"),
-        format!(
-            "#!/bin/sh\np=$(/usr/bin/mktemp \"$@\")\necho \"$p\" >> {}\nprintf '%s' \"$p\"\n",
-            log.display()
-        ),
-    )
-    .expect("stub");
-    fs::set_permissions(bin.join("mktemp"), fs::Permissions::from_mode(0o755)).expect("chmod");
-    fs::write(bin.join("tar"), "#!/bin/sh\nexit 1\n").expect("tar");
-    fs::set_permissions(bin.join("tar"), fs::Permissions::from_mode(0o755)).expect("chmod");
-    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let log = t.join("mktemp.log");
+    let to = log.display();
+    let body = format!("p=$(/usr/bin/mktemp \"$@\")\necho \"$p\" >> {to}\nprintf '%s' \"$p\"");
+    stub(&t, "mktemp", &body);
+    stub(&t, "tar", "exit 1");
     let out = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"))
         .arg("backup")
         .env("RIGFORGE_HOME", &t)
-        .env("PATH", path)
+        .env("PATH", stubbed_path(&t))
         .env("TMPDIR", &tmp)
         .output()
         .expect("runs");

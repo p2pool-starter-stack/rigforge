@@ -87,6 +87,13 @@ bash "$SCRIPT" prepare "$BR" v1.0.0 v1.1.0 "$NEW" >/dev/null 2>&1 ||
 
 git checkout -q trunk
 git branch -q -D "$BR"
+printf 'moved on\n' >other.txt
+git commit -q -am "develop moves on"
+bash "$SCRIPT" prepare "$BR" v1.0.0 v1.1.0 "$NEW" >/dev/null 2>&1 ||
+    fail "a bump branch cut from an older develop must still be reusable"
+
+git checkout -q trunk
+git branch -q -D "$BR"
 git push -q origin ":refs/heads/$BR"
 git checkout -q -b smuggle
 printf 'x\n' >smuggled.txt
@@ -101,6 +108,7 @@ grep -q 'group: xmrig-bump' "$WF" ||
     fail "overlapping runs (cron plus a manual dispatch) must be serialized by a concurrency group"
 grep -q 'xmrig-bump.sh newer' "$WF" || fail "the workflow must use the version-order guard"
 grep -q 'xmrig-bump.sh state' "$WF" || fail "the workflow must honour a declined bump"
+grep -q 'fetch-depth: 0' "$WF" || fail "the reuse check compares with the common ancestor, so the checkout needs the full history"
 grep -q 'xmrig-bump.sh prepare' "$WF" || fail "the workflow must prepare the branch through the tested script"
 
 printf 'PASS: xmrig bump guards\n'

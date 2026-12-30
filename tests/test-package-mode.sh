@@ -66,6 +66,30 @@ pk_out=$(
 )
 assert_contains "no marker: upgrade --check still prints the git recipe (#782)" "$pk_out" "git checkout v9.9.9"
 assert_absent "no marker: upgrade --check prints no channel command (#782)" "$pk_out" "upgrade rigforge"
+pk_recipe() {
+    (
+        source "$SCRIPT"
+        OS_TYPE=Linux
+        find() {
+            [ "$PK_OWNER" != unreadable ] || return 1
+            [ "$PK_OWNER" = user ] || echo "$2"
+        }
+        _rg_tree_unsafe() { [ "$PK_OWNER" = mixed ] && printf '%s' "$1/.git/hooks/post-checkout is owned by uid 1000"; }
+        SCRIPT_DIR="$PK" PATH="$PK/curlbin:$PATH" _upgrade_check 2>&1
+    )
+}
+for PK_OWNER in user root; do
+    pk_out=$(pk_recipe)
+    pk_git=git
+    [ "$PK_OWNER" = user ] || pk_git="sudo git"
+    assert_contains "a clone owned by $PK_OWNER: upgrade --check prints git steps that owner can run (#978)" "$pk_out" "&& $pk_git fetch --tags && $pk_git checkout v9.9.9 && sudo "
+    assert_contains "a clone owned by $PK_OWNER: the branch steps use the same git (#978)" "$pk_out" "on a branch: $pk_git pull && sudo "
+done
+for PK_OWNER in mixed unreadable; do
+    pk_out=$(pk_recipe)
+    assert_absent "a $PK_OWNER clone: upgrade --check recommends no git command (#978)" "$pk_out" "fetch --tags"
+    assert_contains "a $PK_OWNER clone: upgrade --check says why (#978)" "$pk_out" "do not run git as root"
+done
 
 for ch in "" apt; do
     mark "$ch"
