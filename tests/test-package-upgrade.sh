@@ -104,7 +104,7 @@ for arg in upgrade failed-upgrade abort-install abort-upgrade disappear remove p
     done
 done
 maint prerm-remove prerm remove
-for u in xmrig.service rigforge-watchdog.timer rigforge-autotune.timer rigforge-api-refresh.timer rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path rigforge-api.service; do
+for u in xmrig.service rigforge-watchdog.timer rigforge-autotune.timer rigforge-api-refresh.timer rigforge-log-ring.service rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path rigforge-api.service; do
     check "prerm remove stops and disables $u" "$(grep -qx "systemctl disable --now $u" "$CALLS" && echo 0 || echo 1)"
 done
 for u in rigforge-upgrade.service rigforge-watchdog.service rigforge-autotune.service rigforge-api-refresh.service rigforge-control-apply.service rigforge-control-upgrade.service rigforge-control-restart.service rigforge-control-update.service; do
