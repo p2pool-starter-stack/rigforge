@@ -132,22 +132,28 @@
             "bash scripts/verify-apt-channel.sh selftest",
             "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
           ],
-          "digest": "977cd0e858a40ea28e4d085c07d7024aacb4f76a221834a9a5ebaca7f9a74df1",
+          "digest": "81f686c55704eb301423b5686102cb925d606bcbfe053be5d9d5ec141ab05c39",
           "files": [
             "scripts/ci-categorize.sh",
             "scripts/verify-apt-channel.sh"
           ],
           "make_targets": [],
-          "name": "APT channel lifecycle (local file:// feed)",
+          "name": "APT channel lifecycle (local file:// feed)${{ matrix.suffix }}",
           "platforms": [
-            "ubuntu-24.04"
+            "ubuntu-24.04",
+            "ubuntu-26.04"
           ],
           "settings": [
             "if=always()",
             "if=github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository",
             "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
           ],
-          "variants": []
+          "variants": [
+            "os=ubuntu-24.04",
+            "os=ubuntu-26.04",
+            "suffix=\" on 26.04\"",
+            "suffix=\"\""
+          ]
         },
         "apt-feed": {
           "commands": [
@@ -334,7 +340,7 @@
             "timeout 1800 bash tests/test-stock-home.sh \"$TEST_REVISION\" \"$TEST_EXPECTATION\"",
             "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
           ],
-          "digest": "cf478b6cb2496088833da44c265a49c484397de5e9b4d33b65661b7c4d3299c1",
+          "digest": "24e0b2bea492ffecdc559f59ffea2520dc538a856c8724ee12e44a99bd2d00d3",
           "files": [
             "scripts/ci-categorize.sh",
             "tests/test-stock-home.sh"
@@ -342,7 +348,8 @@
           "make_targets": [],
           "name": "Stock home setup (${{ matrix.label }})",
           "platforms": [
-            "ubuntu-24.04"
+            "ubuntu-24.04",
+            "ubuntu-26.04"
           ],
           "settings": [
             "if=always()",
@@ -352,7 +359,10 @@
             "expect=broken",
             "expect=working",
             "label=current",
+            "label=current on 26.04",
             "label=historical",
+            "os=ubuntu-24.04",
+            "os=ubuntu-26.04",
             "revision=HEAD",
             "revision=b2d4c3d9ca1da74d0e6d5ccce772d401acc8be03"
           ]
@@ -1139,14 +1149,15 @@
           "commands": [
             "bash scripts/verify-apt-channel.sh real \"$TAG\" packaging/apt/fingerprint ${flag[@]+\"${flag[@]}\"}"
           ],
-          "digest": "3c6fbe82a445b132874c08cb787479441d4018d821c8e9a6aecad5feccdd6997",
+          "digest": "c7f083314802a88602f7e6a1dde0dbff55b6483339cc6f889e9b383cb78de2cb",
           "files": [
             "scripts/verify-apt-channel.sh"
           ],
           "make_targets": [],
           "name": "apt ${{ matrix.route }} (${{ matrix.os }})",
           "platforms": [
-            "ubuntu-24.04"
+            "ubuntu-24.04",
+            "ubuntu-26.04"
           ],
           "settings": [
             "if=contains(needs.resolve.outputs.legs, 'apt')",
@@ -1154,6 +1165,7 @@
           ],
           "variants": [
             "os=ubuntu-24.04",
+            "os=ubuntu-26.04",
             "route=direct",
             "route=tor"
           ]

@@ -12,6 +12,12 @@ fail() {
 python3 "$GEN" --check || fail "committed tests/proof-manifest.json differs from a fresh generation"
 printf 'PASS: committed manifest matches a fresh generation\n'
 
+for job in stock-home apt-channel; do
+    platforms=$(python3 "$GEN" --print | jq -c --arg job "$job" '.ci_jobs["ci.yml"].jobs[$job].platforms')
+    [ "$platforms" = '["ubuntu-24.04","ubuntu-26.04"]' ] || fail "the $job matrix records platforms $platforms, not both Ubuntu releases"
+done
+printf 'PASS: a matrix of include rows records every runner platform\n'
+
 cp -R "$ROOT/.github" "$ROOT/Makefile" "$WORK/"
 mkdir -p "$WORK/tests" "$WORK/docs/dev"
 cp "$ROOT/tests/e2e-pithead.sh" "$ROOT/tests/e2e-real.sh" "$ROOT/tests/e2e-docs-guest.sh" "$ROOT/tests/proof-manifest.json" "$WORK/tests/"

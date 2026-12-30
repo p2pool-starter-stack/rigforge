@@ -85,7 +85,7 @@ def workflow(path, targets):
                 triggers.append(line.rstrip())
             continue
         if match:
-            job = jobs[match.group(1)] = {"lines": [], "name": match.group(1), "platforms": [], "variants": [], "commands": [], "settings": []}
+            job = jobs[match.group(1)] = {"lines": [], "name": match.group(1), "platforms": [], "os": [], "variants": [], "commands": [], "settings": []}
             in_matrix = False
             block_indent = None
             continue
@@ -117,7 +117,7 @@ def workflow(path, targets):
                 values = [v.strip() for v in value.strip("[]").split(",")] if value.startswith("[") else [value]
                 job["variants"] += ["%s=%s" % (key, v) for v in values]
                 if key == "os":
-                    job["platforms"] = values
+                    job["os"] += [v for v in values if v not in job["os"]]
         match = re.match(r"^\s+(?:- )?(uses|continue-on-error|if|RIGFORGE_IMPL):\s*(.*?)\s*(?:#.*)?$", line)
         if match:
             job["settings"].append("%s=%s" % (match.group(1), match.group(2)))
@@ -140,7 +140,7 @@ def workflow(path, targets):
                     files += make_files(targets, sub)
         out[key] = {
             "name": item["name"],
-            "platforms": item["platforms"],
+            "platforms": item["os"] if item["platforms"] == ["${{ matrix.os }}"] else item["platforms"],
             "variants": sorted(set(item["variants"])),
             "make_targets": sorted(set(make_targets)),
             "files": sorted(set(files)),

@@ -278,6 +278,14 @@ for want in \
     grep -qxF "$want" "$CI" || fail "ci.yml contract line '$want' is gone"
 done
 
+[ "$(grep -A3 -xF '          - label: current on 26.04' "$CI")" = '          - label: current on 26.04
+            os: ubuntu-26.04
+            revision: HEAD
+            expect: working' ] || fail "ci.yml no longer runs the real setup of HEAD on Ubuntu 26.04"
+[ "$(grep -A1 -xF '          - os: ubuntu-26.04' "$CI")" = '          - os: ubuntu-26.04
+            suffix: " on 26.04"' ] || fail "ci.yml no longer runs the APT channel lifecycle on Ubuntu 26.04"
+[ "$(grep -cxF '    runs-on: ${{ matrix.os }}' "$CI")" = 3 ] || fail "a ci.yml matrix job (apt-channel, stock-home, homebrew) ignores its os value"
+
 for want in \
     'run: gitleaks git . --redact --no-banner --verbose' \
     'run: zizmor .github/workflows/'; do

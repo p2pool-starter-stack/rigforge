@@ -184,10 +184,18 @@ jobs:
         run: bash scripts/ci-categorize.sh "$GITHUB_JOB"
 
   apt-channel:
-    name: APT channel lifecycle (local file:// feed)
+    name: APT channel lifecycle (local file:// feed)${{ matrix.suffix }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            suffix: ""
+          - os: ubuntu-26.04
+            suffix: " on 26.04"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: setup_checkout
@@ -211,16 +219,22 @@ jobs:
 
   stock-home:
     name: Stock home setup (${{ matrix.label }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
           - label: historical
+            os: ubuntu-24.04
             revision: b2d4c3d9ca1da74d0e6d5ccce772d401acc8be03
             expect: broken
           - label: current
+            os: ubuntu-24.04
+            revision: HEAD
+            expect: working
+          - label: current on 26.04
+            os: ubuntu-26.04
             revision: HEAD
             expect: working
     steps:
