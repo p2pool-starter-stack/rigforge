@@ -70,6 +70,12 @@ crl_run() {
             fi
             command mv "$@"
         }
+        rm() {
+            if [ "$mode" = dropfail ]; then
+                case "$*" in *update-*) return 1 ;; esac
+            fi
+            command rm "$@"
+        }
         if [ "$mode" = createfail ]; then
             _state_dir() { printf '%s' "$d/missing"; }
         fi
@@ -109,6 +115,8 @@ assert_eq "release: with nothing staged nothing is re-keyed and the normal apply
 crl_run stopfail
 assert_eq "release: a receiver that cannot be stopped is reported failed, never applied, and no apply runs" "$(crl_status .status)|$(tr '\n' ' ' <"$SANDBOX/crl-run/order")|$(crl_cfg .ACCESS_TOKEN | grep -c "^$OLD_TOK$")" "failed|stop:4 |0"
 assert_eq "release: even then the requests staged with the old token are dropped" "$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')" "0"
+crl_run dropfail
+assert_eq "release: a staged update that cannot be removed fails the release while the re-key stays in force" "$(crl_status .status)|$(crl_cfg .ACCESS_TOKEN | grep -c "^$OLD_TOK$")|$(ls "$SANDBOX/crl-run/state/spool/update-"* 2>/dev/null | wc -l | tr -d ' ')|$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')|$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "failed|0|1|1|stop:4 apply:$(cat "$SANDBOX/crl-run/released-token")|disabled||disabled "
 crl_run fsyncfail
 assert_eq "release: a flush failure after the config is installed keeps the new token file and still revokes" "$(crl_status .status)|$([ "$(cat "$SANDBOX/crl-run/released-token")" = "$(crl_cfg .ACCESS_TOKEN)" ] && echo match || echo drift)" "applied|match"
 CRL_BODY='{"release":false}' crl_run ok

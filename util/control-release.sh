@@ -3,8 +3,14 @@ RIGFORGE_RELEASED_TOKEN_FILE="released-token"
 RIGFORGE_RELEASED=""
 
 _control_release_drop_staged() {
-    local spool="$1"
-    rm -f -- "$spool"/pending-*.json "$spool"/upgrade-*.json "$spool"/update-*.json "$spool"/restart-*.json "$spool"/release-*.json 2>/dev/null || true
+    local spool="$1" pat file rc=0
+    for pat in pending-*.json upgrade-*.json update-*.json restart-*.json release-*.json; do
+        for file in "$spool"/$pat; do
+            [ -e "$file" ] || continue
+            rm -f -- "$file" 2>/dev/null || rc=1
+        done
+    done
+    return "$rc"
 }
 
 _control_release_write_token() {
@@ -39,7 +45,7 @@ _control_release_install() {
 
 control_release() {
     [ "$OS_TYPE" != "Linux" ] && error "control-release is driven by the rigforge-control-apply.path unit and is Linux-only."
-    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" spool status cid staged token tokfile backup rc=0 why="" stopped=""
+    local state="${RIGFORGE_CONTROL_STATE:-/var/lib/rigforge-control}" spool status cid staged token tokfile backup rc=0 why="" stopped="" dropped=""
     spool="$state/spool"
     status="$state/status.json"
     compgen -G "$spool/release-*.json" >/dev/null || return 0
@@ -73,13 +79,19 @@ control_release() {
             warn "control-release: $cid failed — $why."
         else
             _stop_control_receiver && stopped=1
-            _control_release_drop_staged "$spool"
+            _control_release_drop_staged "$spool" && dropped=1
             if [ -z "$stopped" ]; then
                 _control_status "$status" failed "$cid" "" "config.json is re-keyed but the control receiver could not be stopped and still holds the old token; stop rigforge-control.service, then run rigforge.sh apply" ""
                 warn "control-release: $cid — the control receiver could not be stopped."
             else
                 if RIGFORGE_CONFIG_SOURCE=control RIGFORGE_CONFIG_CHANGE_ID="$cid" _control_do_apply; then
-                    _control_status "$status" applied "$cid" "" "re-keyed: the old token and every read token derived from it are revoked; the new token is in $tokfile" ""
+                    if [ -z "$dropped" ]; then
+                        rc=1
+                        _control_status "$status" failed "$cid" "" "config.json is re-keyed and the old token is revoked, but one or more staged requests could not be removed and may still be queued; run rigforge.sh apply on the rig and check $spool" ""
+                        warn "control-release: $cid — the re-key is in force but staged-request cleanup was incomplete."
+                    else
+                        _control_status "$status" applied "$cid" "" "re-keyed: the old token and every read token derived from it are revoked; the new token is in $tokfile" ""
+                    fi
                 else
                     rc=1
                     sudo systemctl restart rigforge-api.service 2>/dev/null || true
