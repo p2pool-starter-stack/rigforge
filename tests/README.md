@@ -76,8 +76,8 @@ The opt-in `shared-host` phase of `e2e-pithead.sh` is not part of `all`;
 reservation sizing, tuning candidates, setup preview, and doctor memory warnings with isolated fixtures.
 
 `tests/test-sister-reconcile.sh`, registered in `tests/run.sh`, checks startup failures, bounded
-listener probes (including IPv6 and failed transports), and apply's failure result while retaining
-later reconciles. The `Stock home setup` tests run the historical revision on Ubuntu 24.04 and the
+listener probes (including IPv6 and failed transports), applies repeated past systemd's start limit,
+and apply's failure result while retaining later reconciles. The `Stock home setup` tests run the historical revision on Ubuntu 24.04 and the
 current one on Ubuntu 24.04 and 26.04, each on its own fresh hosted runner. Each invokes the documented
 `sudo ./rigforge.sh setup` as the existing non-root account beneath a private `0750` HOME. Setup installs
 real dependencies, compiles pinned XMRig,
@@ -86,8 +86,8 @@ prebuilt worker, fake unit, appliance mode or command stub. A closed loopback po
 and one configured mining thread leave it without mining jobs; the real miner is stopped after setup.
 The historical case requires setup to complete while its denied sister entrypoint leaves port
 8081 unavailable. The current case requires an active DynamicUser service and authenticated port
-8081 before any apply, then tests failed apply and recovery. It also requires the default entry of the
-real `update-grub` output to carry the HugePages and MSR parameters, and fails on any unverified,
+8081 before any apply, then tests failed apply and recovery, and an apply right after systemd has
+refused a sixth quick restart. It also requires the default entry of the real `update-grub` output to carry the HugePages and MSR parameters, and fails on any unverified,
 not-in-effect, skipped or left-untouched GRUB warning in the setup log. It prints which `grub.d` drop-ins
 assign `GRUB_CMDLINE_LINUX_DEFAULT` (or `none`) and whether setup wrote `99-rigforge.cfg`. HOME permissions remain `0750`.
 Every run uninstalls through the real CLI on exit. On failure, `tests/stock-home-report.sh` prints
