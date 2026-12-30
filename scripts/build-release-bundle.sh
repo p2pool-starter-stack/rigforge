@@ -48,6 +48,7 @@ mkdir "$stage"
 cp -a "$ROOT"/rigforge.sh "$ROOT"/util "$ROOT"/systemd "$ROOT"/config.minimal.json \
     "$ROOT"/config.reference.json "$ROOT"/README.md "$ROOT"/docs "$ROOT"/images \
     "$ROOT"/LICENSE "$ROOT"/VERSION "$stage/"
+rm -r "$stage/docs/dev/rust-port/results"
 for bin in "$@"; do
     cp -a "$bin" "$stage/bin/"
 done

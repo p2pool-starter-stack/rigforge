@@ -94,14 +94,24 @@ printf 'PASS: an aarch64-only bundle ships just the aarch64 binary\n'
 
 rm -f SHA256SUMS
 bash "$BUILD" v3.2.1 >/dev/null || fail "a bundle without binaries failed"
-tarlist=$(tar -tzf rigforge-v3.2.1.tar.gz)
-grep -qx "rigforge-v3.2.1/rigforge.sh" <<<"$tarlist" || fail "the bundle without binaries lost the deploy tree"
-grep -q "^rigforge-v3.2.1/bin" <<<"$tarlist" && fail "the bundle without binaries has a bin/"
+tar -tzf rigforge-v3.2.1.tar.gz | sort >tar.list
+unzip -Z1 rigforge-v3.2.1.zip | sort >zip.list
+cmp -s tar.list zip.list || fail "the two archives hold different files"
+grep -qx "rigforge-v3.2.1/rigforge.sh" tar.list || fail "the bundle without binaries lost the deploy tree"
+grep -qx "rigforge-v3.2.1/docs/dev/rust-port/refresh-baseline.md" tar.list || fail "the bundle lost the benchmark summary"
+grep -q "^rigforge-v3.2.1/bin" tar.list && fail "the bundle without binaries has a bin/"
+grep -q "/results/" tar.list && fail "the bundle ships raw benchmark results"
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c SHA256SUMS >/dev/null || fail "SHA256SUMS does not verify the bundle without binaries"
+else
+    shasum -a 256 -c SHA256SUMS >/dev/null || fail "SHA256SUMS does not verify the bundle without binaries"
+fi
 [ "$(cut -d' ' -f3 SHA256SUMS | tr '\n' ' ')" = "rigforge-v3.2.1.zip rigforge-v3.2.1.tar.gz " ] ||
     fail "SHA256SUMS lists more than the two archives"
 printf 'PASS: a bundle without binaries ships the deploy tree alone\n'
 
-grep -Eq 'rust|musl' "$ROOT/.github/workflows/release.yml" && fail "the release ships a Rust binary before #709"
+[ "$(grep -F build-release-bundle.sh "$ROOT/.github/workflows/release.yml")" = "          bash scripts/build-release-bundle.sh \"\$TAG\"" ] ||
+    fail "the release ships a Rust binary before #709"
 printf 'PASS: the release workflow ships no Rust binary\n'
 
 printf 'PASS: all release-bundle checks passed\n'

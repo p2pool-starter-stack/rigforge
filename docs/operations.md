@@ -499,8 +499,10 @@ version, both configs (structurally redacted: token and pool password removed, p
 masked to first-4…last-4), the five logging values in effect (`xmrig-logging.json`), a 500-line miner-log tail, tuning files, unit files, hardware basics, and
 XMRig's hwloc topology (`xmrig-topology.xml`, from `xmrig --export-topology`, which XMRig writes next to its binary; RigForge moves it into the bundle and leaves nothing in the build directory. When the miner is not built, the flag is missing or the export fails, for example without hwloc or without write access to the build directory, or when it runs as root and someone else could change the miner, the reason is listed under `not_collected` in `manifest.json`) —
 into a mode-600 tarball next to the script. The tarball is written to a private temporary file and linked to its final name only when complete, so an existing file of the same name (two bundles in the same second) is never overwritten or made readable: the command stops and says so. A tuning file or miner log that is a symbolic link is not followed; it is listed under `not_collected` as `<name>(not-regular-file)`. It never collects the journal, shell history, or
-unredacted configs, and never uploads anything. A bundle made with `sudo` belongs to root, so run
-`sudo chown "$USER" <file>` on it first. Extract and review it before attaching to a public issue.
+unredacted configs, and never uploads anything. A bundle made with `sudo`
+belongs to root. In a folder that root alone can change, `sudo chown -h "$USER" <file>` hands it to you, and only you can read
+it then. In any other folder, make the bundle without `sudo` instead. Extract and review it before attaching to a public issue: the
+hostname is in `manifest.json` and in the name of the archive, so change both if you do not want to publish it.
 
 Tab completion is opt-in and installs nothing by default:
 
@@ -662,8 +664,9 @@ sudo ./rigforge.sh backup           # -> ./backups/rigforge-backup-YYYYMMDD-HHMM
 ```
 
 The archive is owner-only (`chmod 600`) and includes `config.json`, the tuning files, and a small
-manifest (RigForge version + source host). Made with `sudo`, it belongs to root: copy it with `sudo`, or
-run `sudo chown "$USER" <file>` first. Back up after first-run setup and again after each `tune`.
+manifest (RigForge version + source host). Made with `sudo`, it belongs to root: in a folder that
+root alone can change, `sudo chown -h "$USER" <file>` hands it to you, and only you can read it then. In any other
+folder, make it without `sudo` instead. Back up after first-run setup and again after each `tune`.
 
 `restore` puts it back. Point it at an archive:
 
@@ -675,7 +678,8 @@ sudo ./rigforge.sh setup            # rebuild + apply (or 'apply' if XMRig is al
 Restore overwrites `config.json` and the tuning on the current machine (so it prompts first), then tells
 you to run `setup`/`apply` to put the restored config into effect. Before it overwrites, restore saves the
 current config to `config-backups/`, the same folder the control path uses, and the newest 20 files are
-kept. Restore therefore needs to be able to write next to `config.json`. It writes the tuning as root only
+kept. Restore therefore needs to be able to write next to `config.json`. Run it with `sudo` only where root alone
+can change that folder. It writes the tuning as root only
 into a worker folder that only root can change, and with your own rights into any other.
 
 ### Two reasons to use it
@@ -1033,7 +1037,8 @@ How a change flows:
      The pinned coordinator address and the trust to control the rig are cleared together, so the
      rig stays uncontrolled until someone re-pairs it locally;
    - stops the control receiver first, so nothing new can be staged with the old token, then drops
-     every `/apply`, `/upgrade`, `/restart` or `/release` request already staged, and runs the normal `apply`,
+     every `/apply`, `/upgrade`, `/restart` or `/release` request already staged (not an accepted `/update`, which can
+     still run), and runs the normal `apply`,
      which restarts the sister API and the miner with the new token and removes the control units.
      A receiver that cannot be stopped ends the run `failed` without applying: stop
      `rigforge-control.service` by hand, then run `rigforge.sh apply`; requests staged with the old token are dropped either way.

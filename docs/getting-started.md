@@ -32,7 +32,7 @@ whole process, and most of it is automated.
 > separately in [Pithead's hardware guide](https://github.com/p2pool-starter-stack/pithead/blob/main/docs/hardware.md).
 
 You don't need to install build dependencies yourself. RigForge installs the toolchain (`cmake`,
-`libuv`, `hwloc`, …) for you on first run. You only need `git` to clone the repo.
+`libuv`, `hwloc`, …) for you on first run, and the Debian and Homebrew packages bring it with them. You only need `git` to clone the repo.
 
 ### Choose an install route
 
@@ -126,7 +126,7 @@ brew install p2pool-starter-stack/rigforge/rigforge
 ```
 
 **Installing is inert, and a first install does nothing until you run `rigforge setup`.** It puts a
-`rigforge` command on your `PATH` (with `bash`, `jq` and `flock`) and changes nothing else. Setup stays
+`rigforge` command on your `PATH` (with `bash`, `jq`, `flock` and the tools that build the miner) and changes nothing else. Setup stays
 explicit: copy `config.minimal.json` to `$(brew --prefix)/var/rigforge/config.json` (the formula's
 caveats print the exact commands), then run `sudo "$(command -v rigforge)" setup` (the full path, because
 sudo's `secure_path` may not include the Homebrew prefix). There is no service block, and

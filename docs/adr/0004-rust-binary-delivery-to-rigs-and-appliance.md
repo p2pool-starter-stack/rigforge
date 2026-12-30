@@ -1,6 +1,6 @@
 # ADR 0004: How the Rust binary reaches rigs and the appliance
 
-- **Status:** Accepted. Records the owner's ruling of 2026-11-17 (delivery channels; x86_64 required, aarch64 best effort), the decision #707 was waiting on, and Pithead's answer to the paired issue #710. The release-side half was built in #708; releases leave the binaries out while Bash is the default (owner's decision of 2026-12-19), until #709 delivers them; per-channel implementation stays with #731 (apt), the ports #711–#713 and #718, and pithead#4212. ADR 0003 took the 0003 number after #707 was filed, so this record is 0004.
+- **Status:** Accepted. Records the owner's ruling of 2026-11-17 (delivery channels; x86_64 required, aarch64 best effort), the decision #707 was waiting on, and Pithead's answer to the paired issue #710. **The delivery described here is deferred:** the release-side half was built in #708 and switched off again before any release used it. No published release carries a binary, and none will while Bash is the default (owner's decision of 2026-12-19), until #709 turns the delivery on; per-channel implementation stays with #731 (apt), the ports #711–#713 and #718, and pithead#4212. ADR 0003 took the 0003 number after #707 was filed, so this record is 0004.
 - **Date:** 2026-11-29
 - **Deciders:** RigForge owner + maintainer; appliance delivery decided with Pithead (pithead#4212).
 
@@ -8,7 +8,7 @@
 
 RigForge is being ported to a Rust binary in pieces (#669: the API server #711, the control receiver's read path #712 and write path #713, the fetch layer #718). Today's binary only reports `--version`; every rig still runs the Bash CLI. Rigs install from a release tag (`git clone --branch vX.Y.Z`, docs lint #584) and upgrade by checking out a newer tag — by hand, or unattended through `control_upgrade` (ADR 0002). Neither path carries a Rust toolchain, and the appliance re-runs setup every boot on a read-only root and cannot build. So from the moment a ported piece becomes the default the rig needs the built binary from somewhere, and where it comes from was undecided — blocking every default flip and unit change (#707).
 
-Three things moved since the issue was filed. The release workflow now builds static, stripped musl binaries per tag — x86_64 gating the publication, aarch64 best effort — stages them under `bin/` inside both release bundles, and lists every binary asset in `SHA256SUMS` by file name (#708). The owner ruled on 2026-11-17 that DIY installs get the binary through apt, Homebrew or the release zip and that appliances get it through the appliance's own updater, with x86_64 required and aarch64 best effort. Pithead decided the appliance half — binary baked in at image build from the release assets, matching binaries through the appliance updater — and closed #710 on it (pithead#4212). [ADR 0003](0003-package-ownership-upgrade-authority-and-key-custody.md) already governs the package channels themselves: ownership and upgrade authority, key custody, signing scope, Tor. What was missing is the record for the binary itself: how it is delivered to each install route, what verifies it, and what may execute it. That is this ADR.
+Three things moved since the issue was filed. The release workflow learned to build static, stripped musl binaries per tag — x86_64 gating the publication, aarch64 best effort — to stage them under `bin/` inside both release bundles, and to list every binary asset in `SHA256SUMS` by file name (#708; removed from the workflow for v1.20.0, see Status). The owner ruled on 2026-11-17 that DIY installs get the binary through apt, Homebrew or the release zip and that appliances get it through the appliance's own updater, with x86_64 required and aarch64 best effort. Pithead decided the appliance half — binary baked in at image build from the release assets, matching binaries through the appliance updater — and closed #710 on it (pithead#4212). [ADR 0003](0003-package-ownership-upgrade-authority-and-key-custody.md) already governs the package channels themselves: ownership and upgrade authority, key custody, signing scope, Tor. What was missing is the record for the binary itself: how it is delivered to each install route, what verifies it, and what may execute it. That is this ADR.
 
 ## Decision
 
@@ -18,7 +18,7 @@ Three things moved since the issue was filed. The release workflow now builds st
 |---|---|---|
 | Release `.zip`/`.tar.gz` (#708, off until #709) | Inside the bundle: `bin/rigforge-<tag>-<arch>-unknown-linux-musl` under a `bin/` dir at the top of the deploy tree | `sha256sum -c SHA256SUMS`, the same checksums-only posture as the bundle itself (SECURITY.md) |
 | apt (#731) | Inside the `.deb` | The signed feed with the pinned fingerprint (ADR 0003 D3–D6); apt refuses to install from an index not signed by that fingerprint |
-| Homebrew (#732, shipped) | The formula installs the release tarball — the bundle above — whose tree carries `bin/` from the first tag cut after #708 (the formula's currently pinned tag predates it) | The formula pins the tarball's SHA256, generated from `SHA256SUMS`; on macOS the binary plays no role (D7) |
+| Homebrew (#732, shipped) | The formula installs the release tarball — the bundle above — whose tree carries `bin/` from the first tag cut after #709 turns the delivery on | The formula pins the tarball's SHA256, generated from `SHA256SUMS`; on macOS the binary plays no role (D7) |
 | git clone / remote upgrade | Not in the tree. Setup or upgrade fetches the tag's release asset and verifies it against that release's `SHA256SUMS` before first use (option b) | GitHub over TLS — ADR 0002 D5 — plus the binding and pairing rules of D2 |
 | Appliance (RigForge-only rig role, and Pithead+RigForge) | Baked in at image build from the release assets after an `SHA256SUMS` check; a pin move delivers the matching binary through the appliance's own updater, on the same signed, Tor-only path as the rest of the update (pithead#4212) | The updater's own signature and Tor-only path; no boot-time fetch, no build |
 
@@ -46,7 +46,7 @@ The binary is owned by root (uid 0) with mode 0755: not writable by any non-root
 
 ### D7. Architectures (owner ruling)
 
-x86_64 is **required**: a release that cannot build x86_64 does not publish — the release job gates on that build. aarch64 is **best effort**: its build may fail without stopping the release, which then publishes without the asset with a warning, and an aarch64 rig treats the missing asset as a fetch failure — it stays Bash, or stays put. Release binaries are Linux-musl only; macOS, the primary Homebrew consumer, runs the Bash route.
+Once the delivery is on, x86_64 is **required**: a release that cannot build x86_64 does not publish — the release job gates on that build. aarch64 is **best effort**: its build may fail without stopping the release, which then publishes without the asset with a warning, and an aarch64 rig treats the missing asset as a fetch failure — it stays Bash, or stays put. Release binaries are Linux-musl only; macOS, the primary Homebrew consumer, runs the Bash route.
 
 ## Alternatives considered
 
@@ -58,7 +58,7 @@ x86_64 is **required**: a release that cannot build x86_64 does not publish — 
 
 ## Consequences
 
-- **Shipped before this record:** #708 — per-tag static binaries staged in `bin/` and listed in `SHA256SUMS`; the formula pinning the tarball; the feed workflow verifying against the pinned fingerprint.
+- **Built before this record:** #708 — per-tag static binaries staged in `bin/` and listed in `SHA256SUMS`, off until #709. In use: the formula pinning the tarball, and the feed workflow verifying against the pinned fingerprint.
 - **Shipped with the dispatcher (#706):** the root guard checks `.rigforge-impl`, `bin` and `bin/rigforge-rs` before `setup`, `upgrade` and `control-upgrade` act as root. It does not check other names under `bin/`, and the pre-exec re-check is owed by the pull request that makes `setup`, `upgrade` or `control-upgrade` native (the verbs that run as root over that tree; see the Root guard section of `docs/dev/rust-port/PARITY.md`).
 - **Still to implement:** the git-route fetch, verify and paired swap, landing with the port that flips a channel's default; the fetch-layer port (#718); the `.deb` contents (#731); the appliance bake-in, updater delivery and its Rust-default gate (pithead#4212).
 - **The default flip is gated per channel.** No port flips a default on a channel that cannot yet deliver a verified binary.
@@ -66,7 +66,7 @@ x86_64 is **required**: a release that cannot build x86_64 does not publish — 
 
 ## References
 
-- Issues: #707 (this decision), #669 (port epic), #708 (shipped release assets), #710 (paired Pithead issue), #711–#713 and #718 (ports), #731/#732 under epic #778 (DIY channels).
+- Issues: #707 (this decision), #669 (port epic), #708 (release assets, off until #709), #710 (paired Pithead issue), #711–#713 and #718 (ports), #731/#732 under epic #778 (DIY channels).
 - Cross-repo: pithead#4212 (appliance delivery), pithead#4013 (appliance updater).
 - Precedent: [ADR 0002](0002-remote-worker-upgrade.md) (D5 trust model, D10 platform guarantees), [ADR 0003](0003-package-ownership-upgrade-authority-and-key-custody.md) (D1 package ownership, D2 package upgrade behaviour, D3–D6 custody and signing, D8 Tor, D9 support matrix).
 - Code: `scripts/build-release-bundle.sh`, `.github/workflows/release.yml`, `util/fetch-proxy.sh`, `util/root-guard.sh`, `util/upgrade-check.sh`.

@@ -107,12 +107,12 @@ email_allow() {
     esac
     case "$domain" in
     example.com | invalid | test | *.example.com | *.invalid | *.test) return 0 ;;
-    sha256 | SHA256) return 0 ;; # a Docker/OCI digest pin (name@sha256:<hex>), truncated at the ':'
-    v) return 0 ;;               # Go's own `@v` module-version pin syntax, shown generically in prose
+    sha256 | SHA256) return 0 ;;
+    v) return 0 ;;
     esac
-    [[ $domain =~ ^[0-9a-fA-F]{40}$ ]] && return 0                          # a SHA-pinned GitHub Action
-    [[ $domain =~ ^v?[0-9]+(\.[0-9]+){1,3}(-[A-Za-z0-9.]+)?$ ]] && return 0 # a package@version pin
-    [[ "${domain,,}" == *bot ]] && return 0                                 # a Telegram /command@FooBot mention
+    [[ $domain =~ ^[0-9a-fA-F]{40}$ ]] && return 0
+    [[ $domain =~ ^v?[0-9]+(\.[0-9]+){0,3}(-[A-Za-z0-9.]+)?$ ]] && return 0
+    [[ "${domain,,}" == *bot ]] && return 0
     return 1
 }
 
@@ -244,7 +244,7 @@ if [ "${1:-}" = "--self-test" ]; then
 
     printf 'reach jsmith@homebox42 for access\n' >"$tmp/email-hit.txt"
     expect "a real-looking user@host string is flagged" hit "$(scan "$EMAIL_RE" email_allow "$tmp/email-hit.txt")"
-    printf 'ssh as user@10.0.0.5, or root@, mail admin@example.com, pin actions/checkout@%s, biome@2.5.0, /status@RigforgeBot, go get X@v Y@v\n' \
+    printf 'ssh as user@10.0.0.5, or root@, mail admin@example.com, pin actions/checkout@%s, biome@2.5.0, openssl@3, /status@RigforgeBot, go get X@v Y@v\n' \
         "$(printf 'a%.0s' $(seq 1 40))" >"$tmp/email-clean.txt"
     expect "placeholders, example.com, a SHA pin, a package pin, a bot mention, and Go's bare @v syntax are not flagged" clean \
         "$(scan "$EMAIL_RE" email_allow "$tmp/email-clean.txt")"
