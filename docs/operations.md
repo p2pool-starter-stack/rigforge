@@ -1037,8 +1037,7 @@ How a change flows:
      The pinned coordinator address and the trust to control the rig are cleared together, so the
      rig stays uncontrolled until someone re-pairs it locally;
    - stops the control receiver first, so nothing new can be staged with the old token, then drops
-     every `/apply`, `/upgrade`, `/restart` or `/release` request already staged (not an accepted `/update`, which can
-     still run), and runs the normal `apply`,
+     every `/apply`, `/upgrade`, `/update`, `/restart` or `/release` request already staged, and runs the normal `apply`,
      which restarts the sister API and the miner with the new token and removes the control units.
      A receiver that cannot be stopped ends the run `failed` without applying: stop
      `rigforge-control.service` by hand, then run `rigforge.sh apply`; requests staged with the old token are dropped either way.
