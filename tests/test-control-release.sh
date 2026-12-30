@@ -34,7 +34,7 @@ crl_run() {
     printf '{"version":"v9.9.9"}\n' >"$d/state/spool/upgrade-bbbbbbbbbbbbbbbb.json"
     printf '{"restart":true}\n' >"$d/state/spool/restart-cccccccccccccccc.json"
     printf '{}\n' >"$d/state/spool/update-dddddddddddddddd.json"
-    printf '{}\n' >"$SANDBOX/crl-proc/update-eeeeeeeeeeeeeeee.json"
+    printf '{}\n' >"$SANDBOX/crl-proc/eeeeeeeeeeeeeeee.json"
     (
         source "$SCRIPT"
         OS_TYPE=Linux
@@ -94,7 +94,7 @@ assert_eq "release: the coordinator pin and control trust are cleared, named tok
 assert_eq "release: every other key is untouched" "$(crl_cfg '[.pools[0].url, .api, .watchdog] | join("|")')" "h:3333|enabled|enabled"
 assert_eq "release: the old config is snapshotted, and the old token is in no status record" "$(grep -l "$OLD_TOK" "$SANDBOX"/crl-run/config-backups/*.json 2>/dev/null | wc -l | tr -d ' ')|$(grep -rl "$OLD_TOK\|$NEW_TOK" "$SANDBOX/crl-run/state" 2>/dev/null | wc -l | tr -d ' ')" "1|0"
 assert_eq "release: the receiver is stopped while the old-token requests are still staged, then they are dropped and the re-keying apply runs, and the ordinary apply does not follow" "$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "stop:4 apply:$NEW_TOK|disabled||disabled "
-assert_eq "release: a staged update of the old token is dropped, but an update already claimed for running is left alone" "$([ -e "$SANDBOX/crl-proc/update-eeeeeeeeeeeeeeee.json" ] && echo kept || echo gone)|$(ls "$SANDBOX/crl-run/state/spool/update-"* 2>/dev/null | wc -l | tr -d ' ')" "kept|0"
+assert_eq "release: a staged update of the old token is dropped, but an update already claimed for running is left alone" "$([ -e "$SANDBOX/crl-proc/eeeeeeeeeeeeeeee.json" ] && echo kept || echo gone)|$(ls "$SANDBOX/crl-run/state/spool/update-"* 2>/dev/null | wc -l | tr -d ' ')" "kept|0"
 assert_eq "release: requests staged with the old token are dropped, and the spool and in-flight marker are clear" "$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')|$(find "$SANDBOX/crl-run/state" -maxdepth 1 -name 'active-*' | wc -l | tr -d ' ')" "0|0"
 crl_run applyfail
 assert_eq "release: an apply that does not complete is failed, never applied, and the revocation stays in force" "$(crl_status .status)|$(crl_cfg .ACCESS_TOKEN | grep -c "^$OLD_TOK$")|$(grep -c 'restart rigforge-api.service' "$SANDBOX/crl-run/sudo")" "failed|0|1"
