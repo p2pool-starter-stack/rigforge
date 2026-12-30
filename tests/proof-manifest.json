@@ -1606,6 +1606,7 @@
       "tests/test-benchmark-support.sh",
       "tests/test-benchmark-verification.sh",
       "tests/test-build-deb.sh",
+      "tests/test-bundle-handover.sh",
       "tests/test-codeql-workflow.sh",
       "tests/test-config-apply-state.sh",
       "tests/test-config-atomic.sh",
