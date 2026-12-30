@@ -191,7 +191,7 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
         String::from_utf8_lossy(&stamp)
     ));
     match write_archive(&stage.0, &archive) {
-        Ok(()) => {}
+        Ok(()) => hand_to_sudo_user(&archive),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             return fail(
                 env,
@@ -252,6 +252,25 @@ fn stage_copy(source: &Path, dest: &Path) -> std::io::Result<()> {
 
 fn version_line(text: &[u8]) -> Vec<u8> {
     text.strip_suffix(b"\n").unwrap_or(text).to_vec()
+}
+
+fn hand_to_sudo_user(archive: &Path) {
+    if command_text("id", &["-u"]).as_deref() != Some(b"0") {
+        return;
+    }
+    let Some(user) = std::env::var_os("SUDO_USER") else {
+        return;
+    };
+    if user.is_empty() || user == "root" {
+        return;
+    }
+    let _ = Command::new("chown")
+        .arg(user)
+        .arg(archive)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 fn write_archive(stage: &Path, archive: &Path) -> std::io::Result<()> {

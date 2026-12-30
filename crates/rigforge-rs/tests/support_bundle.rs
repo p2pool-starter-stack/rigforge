@@ -2,6 +2,9 @@
 
 mod support_common;
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
 use support_common::*;
 
 #[test]
@@ -178,4 +181,44 @@ fn the_exported_topology_is_collected_like_bash() {
     let manifest = text(&rust.members["manifest.json"]);
     assert!(manifest.contains("\"xmrig-topology.xml\""), "{manifest}");
     assert!(!manifest.contains("xmrig-topology.xml("), "{manifest}");
+}
+
+fn handover_run(name: &str, sudo_user: Option<&str>) -> (u32, String) {
+    let rig = Rig::new(name, FULL);
+    populate(&rig);
+    rig.stub("id", "if [ \"$1\" = -u ]; then echo 0; fi");
+    rig.stub("chown", "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"");
+    let mut cmd = rig.command("rust", &["support-bundle"]);
+    cmd.env("CHOWN_LOG", rig.root.join("chown.log"));
+    match sudo_user {
+        Some(user) => cmd.env("SUDO_USER", user),
+        None => cmd.env_remove("SUDO_USER"),
+    };
+    let out = cmd.output().expect("rust runs");
+    assert!(out.status.success(), "{out:?}");
+    let archives = rig.archives();
+    assert_eq!(archives.len(), 1);
+    let mode = fs::metadata(&archives[0])
+        .expect("meta")
+        .permissions()
+        .mode()
+        & 0o777;
+    let log = fs::read_to_string(rig.root.join("chown.log")).unwrap_or_default();
+    (mode, log.replace(&rig.root.display().to_string(), "ROOT"))
+}
+
+#[test]
+fn sudo_bundle_is_handed_to_the_invoking_user() {
+    let (mode, log) = handover_run("handover", Some("rfop"));
+    assert_eq!(mode, 0o600);
+    assert!(
+        log.starts_with("chown rfop ROOT/rigforge-support-") && log.lines().count() == 1,
+        "{log:?}"
+    );
+}
+
+#[test]
+fn bundle_ownership_is_untouched_without_a_sudo_user() {
+    assert_eq!(handover_run("handover-none", None).1, "");
+    assert_eq!(handover_run("handover-root", Some("root")).1, "");
 }

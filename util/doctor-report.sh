@@ -69,10 +69,17 @@ _bundle_member() {
     [ "$rc" -ne 2 ] || _skip "$name(not-regular-file)"
 }
 
+_bundle_reown() {
+    [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown "$SUDO_USER" "$1" 2>/dev/null || true
+}
+
 _bundle_publish() {
     [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
-    ln "$1" "$2" 2>/dev/null && return 0
-    [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$1" "$2" 2>/dev/null
+    ln "$1" "$2" 2>/dev/null && {
+        _bundle_reown "$2"; return 0
+    }
+    [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$1" "$2" 2>/dev/null || return 1
+    _bundle_reown "$2"
 }
 
 doctor_json() (
