@@ -18,7 +18,7 @@ elif [ -f "$ROOT/util/log-ring.py" ]; then
         bad "log-ring harness produced no results (#691)" "$(tail -n 3 "$LR_OUT/err" 2>/dev/null)"
     fi
 fi
-run_lr() { # <logs_mode> <appliance>
+run_lr() {
     (
         source "$SCRIPT"
         OS_TYPE=Linux
