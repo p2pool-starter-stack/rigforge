@@ -397,7 +397,7 @@ fn the_state_directory_holds_the_archive_when_it_differs_from_the_home() {
 }
 
 #[test]
-fn a_symlinked_tuning_file_is_refused() {
+fn a_symlinked_tuning_file_is_skipped() {
     let t = tree("linked-tune");
     let tmp = scratch("linked-tune-tmp");
     worker_config(&t, true);
@@ -407,12 +407,11 @@ fn a_symlinked_tuning_file_is_refused() {
     fs::remove_file(&linked).expect("remove regular tune");
     std::os::unix::fs::symlink(&outside, &linked).expect("link tune");
     let out = run(&t, "rust", &tmp, &["backup"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("Could not stage tune-overrides.json"),
-        "{out:?}"
-    );
-    assert!(archives(&t).is_empty(), "{out:?}");
+    assert!(out.status.success(), "{out:?}");
+    let found = archives(&t);
+    assert_eq!(found.len(), 1, "{out:?}");
+    let names = members(&found[0]);
+    assert!(!names.contains(&"./tune-overrides.json".to_string()));
     assert_eq!(
         fs::read_to_string(&outside).expect("outside tune"),
         "{\"attacker\": true}\n"

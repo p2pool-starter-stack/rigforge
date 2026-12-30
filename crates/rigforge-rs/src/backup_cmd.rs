@@ -162,7 +162,7 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     let mut included = vec!["config.json"];
     for name in TUNING_FILES {
         let source = root.join(name);
-        if source.is_file() {
+        if fs::symlink_metadata(&source).is_ok_and(|m| m.file_type().is_file()) {
             if stage_copy(&source, &stage.0.join(name)).is_err() {
                 return fail(
                     env,
