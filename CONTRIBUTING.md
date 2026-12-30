@@ -143,7 +143,8 @@ actionlint, gitleaks) are pinned and checksum-verified; the lint job unpacks she
 match never reaches the public log, and zizmor runs its online audits with `GH_TOKEN` so an advisory
 against a pinned action fails the gate. gitleaks skips the weekly schedule, which exists only for
 zizmor's advisory re-audit; history does not change between pushes. Checkouts set
-`persist-credentials: false` because CI never pushes. `.github/actionlint.yaml` allows the hosted
+`persist-credentials: false` because CI never pushes, and `ci.yml` grants every job read-only contents
+because its jobs only lint, test and build. `.github/actionlint.yaml` allows the hosted
 `ubuntu-26.04` label, which the pinned actionlint does not know; delete the file once a newer pin does.
 The Ubuntu test suite still drives the
 best-effort Darwin paths through stubs (#493), and the container e2e runs the standard deploy,

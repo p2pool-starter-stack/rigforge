@@ -9,6 +9,7 @@ ROOT = os.environ.get("PROOF_MANIFEST_ROOT") or os.path.dirname(os.path.dirname(
 OUT = os.environ.get("PROOF_MANIFEST_FILE") or os.path.join(ROOT, "tests", "proof-manifest.json")
 VERSION = 1
 FILE_REF = re.compile(r"(?<![\w./-])((?:tests|scripts)/[A-Za-z0-9_./-]+\.(?:sh|py))\b")
+MATRIX_OS = re.compile(r"^\$\{\{ matrix\.os(?: \|\| '([\w.-]+)')? \}\}$")
 PROOF_COMMAND = re.compile(r"^(?:sudo\s+|timeout\s+\d+\s+|[A-Z_]+=\S+\s+)*(?:make|bash|python3?|cargo|docker|diff-cover|npx|yamllint|shellcheck|actionlint)\b")
 MAKE_REF = re.compile(r"(?:^|[\s;&|(])make\s+((?:[a-z][\w-]*\s*)+)")
 
@@ -138,9 +139,13 @@ def workflow(path, targets):
                 for sub in group.split():
                     make_targets.append(sub)
                     files += make_files(targets, sub)
+        platforms = item["platforms"]
+        runner = MATRIX_OS.match(platforms[0]) if platforms else None
+        if runner:
+            platforms = [v for v in [runner.group(1)] if v and v not in item["os"]] + item["os"]
         out[key] = {
             "name": item["name"],
-            "platforms": item["os"] if item["platforms"] == ["${{ matrix.os }}"] else item["platforms"],
+            "platforms": platforms,
             "variants": sorted(set(item["variants"])),
             "make_targets": sorted(set(make_targets)),
             "files": sorted(set(files)),

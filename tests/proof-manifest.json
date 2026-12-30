@@ -132,13 +132,13 @@
             "bash scripts/verify-apt-channel.sh selftest",
             "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
           ],
-          "digest": "81f686c55704eb301423b5686102cb925d606bcbfe053be5d9d5ec141ab05c39",
+          "digest": "8d27c94f9b758b194519717d031775510e66c858295f68967c0f382bad1cde06",
           "files": [
             "scripts/ci-categorize.sh",
             "scripts/verify-apt-channel.sh"
           ],
           "make_targets": [],
-          "name": "APT channel lifecycle (local file:// feed)${{ matrix.suffix }}",
+          "name": "APT channel lifecycle (local file:// feed)${{ matrix.os == 'ubuntu-26.04' && ' on 26.04' || '' }}",
           "platforms": [
             "ubuntu-24.04",
             "ubuntu-26.04"
@@ -150,9 +150,7 @@
           ],
           "variants": [
             "os=ubuntu-24.04",
-            "os=ubuntu-26.04",
-            "suffix=\" on 26.04\"",
-            "suffix=\"\""
+            "os=ubuntu-26.04"
           ]
         },
         "apt-feed": {
@@ -340,7 +338,7 @@
             "timeout 1800 bash tests/test-stock-home.sh \"$TEST_REVISION\" \"$TEST_EXPECTATION\"",
             "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
           ],
-          "digest": "24e0b2bea492ffecdc559f59ffea2520dc538a856c8724ee12e44a99bd2d00d3",
+          "digest": "eb628957cef564110db3ed44ed1223f6745deafb3fedc66cd5b72553e48012aa",
           "files": [
             "scripts/ci-categorize.sh",
             "tests/test-stock-home.sh"
@@ -361,7 +359,6 @@
             "label=current",
             "label=current on 26.04",
             "label=historical",
-            "os=ubuntu-24.04",
             "os=ubuntu-26.04",
             "revision=HEAD",
             "revision=b2d4c3d9ca1da74d0e6d5ccce772d401acc8be03"

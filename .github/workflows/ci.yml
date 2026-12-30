@@ -6,9 +6,6 @@ on:
   pull_request:
   workflow_dispatch: # dispatched onto bot branches (xmrig-bump #225) whose token-created PRs can't self-trigger
 
-# Least privilege: every job here only reads the repo to lint/test/build — nothing publishes or
-# writes. Set the floor once at the top so all jobs inherit a read-only GITHUB_TOKEN (zizmor:
-# excessive-permissions).
 permissions:
   contents: read
 
@@ -184,18 +181,13 @@ jobs:
         run: bash scripts/ci-categorize.sh "$GITHUB_JOB"
 
   apt-channel:
-    name: APT channel lifecycle (local file:// feed)${{ matrix.suffix }}
+    name: APT channel lifecycle (local file:// feed)${{ matrix.os == 'ubuntu-26.04' && ' on 26.04' || '' }}
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
-      fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            suffix: ""
-          - os: ubuntu-26.04
-            suffix: " on 26.04"
+        os: [ubuntu-24.04, ubuntu-26.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: setup_checkout
@@ -219,24 +211,20 @@ jobs:
 
   stock-home:
     name: Stock home setup (${{ matrix.label }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
           - label: historical
-            os: ubuntu-24.04
             revision: b2d4c3d9ca1da74d0e6d5ccce772d401acc8be03
             expect: broken
           - label: current
-            os: ubuntu-24.04
             revision: HEAD
             expect: working
           - label: current on 26.04
             os: ubuntu-26.04
-            revision: HEAD
-            expect: working
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         id: setup_checkout
@@ -246,9 +234,7 @@ jobs:
           fetch-depth: 0
       - name: "setup: Verify native prerequisites"
         id: setup_prereqs
-        run: |
-          command -v git curl
-          systemctl --version
+        run: command -v git curl && systemctl --version
       - name: "assert: documented setup beneath a private home"
         id: assert_stock_home
         env:
