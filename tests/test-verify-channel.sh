@@ -165,14 +165,43 @@ if command -v gpg >/dev/null 2>&1; then
     printf '%s\n' "$first" >"$T/fpr-first"
     gpg --batch --armor --export "$first" >"$T/one.asc"
     gpg --batch --armor --export "$first" "$second" >"$T/two.asc"
-    bash "$APT" key-check "$T/one.asc" "$T/fpr-first" >/dev/null 2>&1 || fail "the committed single key was refused"
+    bash "$APT" key-check "$T/one.asc" "$T/fpr-first" >"$T/out.asc" 2>"$T/err" || fail "the committed single key was refused"
+    cmp -s "$T/out.asc" "$T/one.asc" || fail "the key check did not print the export of the committed key"
     rc=0
     bash "$APT" key-check "$T/two.asc" "$T/fpr-first" >/dev/null 2>"$T/err" || rc=$?
-    [ "$rc" = 1 ] && grep -q 'not exactly one' "$T/err" || fail "a key file with an extra key behind the committed key was accepted"
+    [ "$rc" = 1 ] && grep -q 'differs from the export of the committed fingerprint' "$T/err" || fail "a key file with an extra key behind the committed key was accepted"
     printf '%s\n' "$second" >"$T/fpr-second"
     bash "$APT" key-check "$T/one.asc" "$T/fpr-second" >/dev/null 2>&1 && fail "a key with a different fingerprint was accepted"
+    python3 -I - "$T/two.asc" "$T/crafted.asc" <<'PYEOF2' || fail "could not build the crafted key file"
+import base64, pathlib, re, subprocess, sys
+src, dst = sys.argv[1], sys.argv[2]
+raw = base64.b64decode("".join(l for l in pathlib.Path(src).read_text().splitlines() if l and not l.startswith("-----") and not l.startswith("=")))
+packets = []
+for line in subprocess.run(["gpg", "--list-packets", src], capture_output=True, text=True).stdout.splitlines():
+    m = re.match(r"# off=(\d+) ctb=\w+ tag=(\d+) hlen=(\d+) plen=(\d+)", line)
+    if m:
+        off, tag, hlen, plen = map(int, m.groups())
+        packets.append((tag, raw[off:off + hlen + plen]))
+first_uid = next(i for i, (tag, _) in enumerate(packets) if tag == 13)
+sig = packets.pop(next(i for i, (tag, _) in enumerate(packets) if tag == 2))
+packets.insert(first_uid, sig)
+reordered = b"".join(body for _, body in packets)
+crc = 0xb704ce
+for byte in reordered:
+    crc ^= byte << 16
+    for _ in range(8):
+        crc <<= 1
+        if crc & 0x1000000:
+            crc ^= 0x1864cfb
+    crc &= 0xffffff
+block = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n" + base64.encodebytes(reordered).decode() + "= " + base64.b64encode(crc.to_bytes(3, "big")).decode() + "\n-----END PGP PUBLIC KEY BLOCK-----\n"
+pathlib.Path(dst).write_text(pathlib.Path(src.replace("two.asc", "one.asc")).read_text() + block)
+PYEOF2
+    rc=0
+    bash "$APT" key-check "$T/crafted.asc" "$T/fpr-first" >/dev/null 2>"$T/err" || rc=$?
+    [ "$rc" = 1 ] && grep -q 'differs from the export of the committed fingerprint' "$T/err" || fail "a crafted key file hiding a second key behind the committed key was accepted"
     unset GNUPGHOME
-    printf 'PASS: the key check accepts exactly the committed key and refuses an extra key or a different fingerprint\n'
+    printf 'PASS: the key check prints only the export of the committed key and refuses an extra key, a different fingerprint and a crafted file\n'
 else
     printf 'SKIP: the key check test needs gpg\n'
 fi

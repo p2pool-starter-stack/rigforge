@@ -298,21 +298,29 @@ NFT
 }
 
 check_key_file() {
-    local asc=$1 fpr_file=$2 want pubs got
+    local asc=$1 fpr_file=$2 want home exported
     want=$(tr -d '[:space:]' <"$fpr_file" | tr '[:lower:]' '[:upper:]')
     [[ $want =~ ^[0-9A-F]{40}$ ]] || die "the committed fingerprint is not a 40-hex fingerprint: $want"
-    pubs=$(gpg --batch --show-keys --with-colons "$asc" | awk -F: '$1 == "pub" { n++ } END { print n + 0 }')
-    [[ $pubs -eq 1 ]] || die "the key file holds $pubs public keys, not exactly one"
-    got=$(gpg --batch --show-keys --with-colons "$asc" | awk -F: '$1 == "fpr" { print $10; exit }')
-    [[ $got == "$want" ]] || die "the published key fingerprint $got differs from the committed $want"
+    [[ -f $asc ]] || die "no such key file: $asc"
+    home=$(mktemp -d "$SCRATCH/keyring.XXXXXX")
+    chmod 700 "$home"
+    GNUPGHOME=$home gpg --batch --quiet --import "$asc" >/dev/null 2>&1 ||
+        die "the served key file does not import as a usable keyring"
+    exported="$SCRATCH/exported.asc"
+    GNUPGHOME=$home gpg --batch --armor --export "$want" >"$exported" 2>/dev/null ||
+        die "the served key file does not hold the committed fingerprint $want"
+    [[ -s $exported ]] || die "exporting the committed fingerprint $want produced nothing"
+    cmp -s "$exported" "$asc" ||
+        die "the served key file differs from the export of the committed fingerprint $want"
+    cat "$exported"
 }
 
 install_real_key() {
     local fpr_file=$1
     curl_real "$PAGES_URL/apt/rigforge.asc" "$SCRATCH/rigforge.asc"
-    check_key_file "$SCRATCH/rigforge.asc" "$fpr_file"
+    check_key_file "$SCRATCH/rigforge.asc" "$fpr_file" >"$SCRATCH/pinned.asc"
     "${SUDO[@]}" install -d -m 0755 /etc/apt/keyrings
-    "${SUDO[@]}" install -m 0644 "$SCRATCH/rigforge.asc" "$KEYRING"
+    "${SUDO[@]}" install -m 0644 "$SCRATCH/pinned.asc" "$KEYRING"
     ok "the key in $KEYRING is exactly the committed key"
 }
 
