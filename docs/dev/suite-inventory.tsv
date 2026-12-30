@@ -155,7 +155,7 @@ section	unit: doctor MSR unverifiable — guard-input failures named (#367)	run.
 section	unit: doctor miner_user + root-side MSR preset (#140)	run.sh	unit: doctor miner_user + root-side MSR preset (#140)	5	-
 section	unit: doctor exposure posture advisory (#sec)	run.sh	unit: doctor exposure posture advisory (#sec)	6	-
 section	unit: MSR preset table values (#66)	run.sh	unit: MSR preset table values (#66)	12	-
-section	black-box: uninstall reverts system changes (#12)	run.sh	black-box: uninstall reverts system changes (#12)	40	-
+section	black-box: uninstall reverts system changes (#12)	run.sh	black-box: uninstall reverts system changes (#12)	44	-
 chained	tests/test-uninstall-state.sh	run.sh	black-box: uninstall reverts system changes (#12)	-	1
 section	black-box: uninstall without --yes aborts on 'n' (reverts nothing)	run.sh	black-box: uninstall without --yes aborts on 'n' (reverts nothing)	3	-
 section	black-box: appliance uninstall disables with --runtime too (#353)	run.sh	black-box: appliance uninstall disables with --runtime too (#353)	2	-
@@ -233,8 +233,8 @@ section	unit: control_apply FULL path — a deliberately stopped rig is not roll
 section	unit: apply() and _control_do_apply propagate a watchdog render failure (#395)	run.sh	unit: apply() and _control_do_apply propagate a watchdog render failure (#395)	7	-
 section	unit: control_apply orchestration + rollback (#236)	run.sh	unit: control_apply orchestration + rollback (#236)	83	-
 sourced	tests/test-control-upgrade.sh	run.sh	unit: control_apply orchestration + rollback (#236)	69	-
-sourced	tests/test-control-restart.sh	run.sh	unit: control_apply orchestration + rollback (#236)	34	-
-sourced	tests/test-control-update.sh	run.sh	unit: control_apply orchestration + rollback (#236)	87	-
+sourced	tests/test-control-restart.sh	run.sh	unit: control_apply orchestration + rollback (#236)	71	-
+sourced	tests/test-control-update.sh	run.sh	unit: control_apply orchestration + rollback (#236)	88	-
 sourced	tests/test-fetch-proxy.sh	run.sh	unit: control_apply orchestration + rollback (#236)	101	-
 sourced	tests/test-package-mode.sh	run.sh	unit: control_apply orchestration + rollback (#236)	38	-
 sourced	tests/test-log-redact.sh	run.sh	unit: control_apply orchestration + rollback (#236)	158	-
