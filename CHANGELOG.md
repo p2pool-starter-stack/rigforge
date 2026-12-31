@@ -12,9 +12,9 @@ All notable changes to RigForge are documented here. The format is based on
 ### Upgrade notes
 
 - **A new install refuses a code folder that a normal user can write to (#783, #827).**
-  On Linux, `setup` and `upgrade` install units that run as root from the RigForge folder. They now stop when a non-root user could change that code or a folder above it, and name the first path that fails. Clone with `sudo` into `/opt`, as [Getting Started](docs/getting-started.md) now shows, or pass `--no-root-guard` to accept the folder as it is. A git install whose miner service is already installed keeps working: if `/etc/rigforge-root-guard` does not exist yet, it is allowed once with a warning, the allowance is recorded in that file, and its remote upgrades continue. An install without `.git`, for example from the release archive, gets no such allowance: make its folder root-owned or pass `--no-root-guard`. See [Operations › Privileges](docs/operations.md#privileges).
-- **Homebrew: save your configuration before you upgrade from 1.19.0 or older.**
-  Those releases keep `config.json` and the backups inside the folder that `brew upgrade` replaces. The steps are in [Getting Started › Upgrading brew](docs/getting-started.md#upgrading-brew-from-v1190-or-older). From this release on, both survive an upgrade.
+  On Linux, `setup` and `upgrade` install units that run as root from the RigForge folder. They now stop when a non-root user could change that code or a folder above it, and name the first path that fails. Clone with `sudo` into `/opt`, as [Getting Started](docs/getting-started.md) now shows, or pass `--no-root-guard` to accept the folder as it is. That exception is recorded and also covers later upgrades. A git install whose miner service is already installed keeps working: if `/etc/rigforge-root-guard` does not exist yet, it is allowed once with a warning, the allowance is recorded in that file, and its remote upgrades continue. An install without `.git`, for example from the release archive, gets no such allowance: make its folder root-owned or pass `--no-root-guard`. See [Operations › Privileges](docs/operations.md#privileges).
+- **Homebrew: do not upgrade from 1.19.0 or older yet.**
+  Those releases keep `config.json` and the backups inside the folder that `brew upgrade` replaces. The tap still installs 1.19.0. Run `brew pin rigforge` now; the steps for the change come with the new formula (#787). See [Getting Started › Upgrading brew](docs/getting-started.md#upgrading-brew-from-v1190-or-older).
 - **`xmrig.randomx.mode: "auto"` picks light mode below about 2080 MiB of available memory (#683, #801).** A miner that already runs in fast mode keeps it. The default stays `fast`.
 - **`restore` no longer takes `HOME_DIR` from the backup (#900).**
   It keeps the value this install has, warns when the backup's was different, and puts the tuning files in this install's worker folder. If a rebuilt rig needs its own `HOME_DIR`, run `setup` with it before you restore.
@@ -24,7 +24,7 @@ All notable changes to RigForge are documented here. The format is based on
 ### Added
 
 - **Update an appliance rig over the control port (#699, #955, #956, #957).**
-  `POST :8082/update` accepts a request for an operating-system update and answers at once. The appliance's own updater then downloads and checks the update, and `GET :8082/update/status` answers with the outcome, also after the reboot. Only `ACCESS_TOKEN` and the names in the new `ACCESS_TOKENS_UPDATE` list may use them. Requests are rate-limited, a second update is refused while one runs, and a rig that is not an appliance refuses with a pointer to its git upgrade path.
+  `POST :8082/update` accepts a request for an operating-system update and answers at once. The appliance's own updater then downloads and checks the update, and `GET :8082/update/status` answers with the outcome, also after the reboot. Only `ACCESS_TOKEN` and the names in the new `ACCESS_TOKENS_UPDATE` list may use them. Requests are rate-limited, a second update is refused while one runs, and a rig that is not an appliance never runs one: it answers 403, or 202 and then the status `rejected` with a pointer to the git upgrade path.
 - **Restart the miner over the control port (#874, #921).**
   `POST :8082/restart` restarts the miner, for `ACCESS_TOKEN` and the names in the new `ACCESS_TOKENS_RESTART` list. It has a cooldown and is refused during a thermal hold.
 - **Release a rig from its Pithead (#681, #954).**
@@ -42,7 +42,7 @@ All notable changes to RigForge are documented here. The format is based on
 ### Changed
 
 - **XMRig 6.27.0 (#982, #983).**
-  `setup` and `upgrade` build it from source. On a shared host the miner stops while it builds, and stays stopped if the build fails. The new version switches to Monero's next RandomX version by itself when the network does. Hashrate on an AMD EPYC test rig is the same as with 6.26.0. Solo mining with `daemon-zmq-port` is not tested with this version.
+  `setup` and `upgrade` build it from source. On a shared host the miner stops while it builds, and stays stopped if the build fails, also when a remote upgrade then rolls back (#1000). Start it with `sudo ./rigforge.sh start`. The new version switches to Monero's next RandomX version by itself when the network does. Hashrate on an AMD EPYC test rig is the same as with 6.26.0. Solo mining with `daemon-zmq-port` is not tested with this version.
 - **The API refresh starts about a third as many programs (#818, #848)**, and the feed server and the control receiver no longer wake up twice a second (#852, #854). Both leave more of the CPU to the miner.
 - **On a root-owned code folder the worker folder stays root-owned too (#894, #895).**
   This needs every folder above the worker folder to belong to root and to be writable by root alone. The miner program, its checksum, the tune files and the log are no longer handed to the operator account there. Symbolic links inside the worker folder are removed with a warning, and a miner program that root does not own is rebuilt. `config.json` stays the operator's.
@@ -54,12 +54,12 @@ All notable changes to RigForge are documented here. The format is based on
 ### Security
 
 - **Secrets stay out of program arguments, messages and world-readable files.**
-  Pool settings, the API token and staged pool passwords no longer pass through `jq` arguments (#884, #900). A rejected token, or an address that contains a user name or password, is no longer repeated in the error (#886, #888). `config.json`, a restored `config.json` and a staged change are readable by their owner only (#837, #838, #900).
+  Pool settings, the API token and staged pool passwords no longer pass through `jq` arguments (#884, #900). A rejected token, or an address that contains a user name or password, is no longer repeated in the error (#886, #888). `config.json` and a restored `config.json` are readable by their owner only (#837, #838, #900).
 - **The API token goes to the miner's API port only while the miner runs (#838).** It used to go there every 15 seconds, also with the miner stopped.
 - **A control change to a pool's proxy must send the pool password again (#895).** Otherwise a changed proxy could have received a stored password.
 - **Root no longer trusts names inside folders that another account can write.**
   The control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config are checked before a privileged step uses them (#837, #883, #887, #900). `backup` and `support-bundle` do not replace an existing archive or write it through a link (#978, #981), and a support bundle leaves out a miner log or tuning file that is a link (#948). Run `restore` with `sudo` only where root alone can change the folder of `config.json`. The API firewall rules live in the root-owned unit folder (#895).
-- **The control port blocks an address after ten wrong tokens in a minute (#699).** It then answers 429 to every request from that address, also with the right token, until the minute has passed.
+- **The control port blocks an address after ten wrong tokens in a minute (#699).** It then answers 429 to every request from that address, also with the right token, until the minute has passed. It works from the next `setup` or `upgrade` on, which renews the control unit.
 - **A slow client can no longer hold the feed server or the control receiver (#889).** A request must arrive within ten seconds.
 
 ### Fixed

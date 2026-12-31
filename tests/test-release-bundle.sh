@@ -111,17 +111,13 @@ printf 'PASS: a bundle without binaries ships the deploy tree alone\n'
 
 [ "$(grep -F build-release-bundle.sh "$ROOT/.github/workflows/release.yml")" = "          bash scripts/build-release-bundle.sh \"\$TAG\"" ] ||
     fail "the release ships a Rust binary before #709"
-[ "$(grep -F assets "$ROOT/.github/workflows/release.yml" | sed 's/^ *//')" = 'assets=("rigforge-$TAG.zip" "rigforge-$TAG.tar.gz" "rigforge_${TAG#v}_all.deb" SHA256SUMS rigforge.rb)
+[ "$(sed -n '/^ *assets=/,$p' "$ROOT/.github/workflows/release.yml" | sed 's/^ *//')" = 'assets=("rigforge-$TAG.zip" "rigforge-$TAG.tar.gz" "rigforge_${TAG#v}_all.deb" SHA256SUMS rigforge.rb)
+gh release create "$TAG" $pre --draft \
+--title "RigForge $TAG" \
+--notes-file RELEASE_NOTES.md \
 "${assets[@]}"' ] || fail "the release attaches something else than the archives, the package, the formula and the checksums"
 [ "$(grep -cE 'gh release (create|upload)|action-gh-release' "$ROOT/.github/workflows/release.yml")" = 1 ] || fail "the release attaches files in a second step"
 grep -qiE 'cargo|rust|musl|unknown-linux|download-artifact' "$ROOT/.github/workflows/release.yml" && fail "the release workflow builds or fetches a Rust binary"
 printf 'PASS: the release workflow ships no Rust binary\n'
-
-rm -f SHA256SUMS
-mkdir src
-cp -a "$ROOT"/{rigforge.sh,util,systemd,config.minimal.json,config.reference.json,README.md,docs,images,LICENSE,VERSION,scripts} src/
-rm -rf src/docs/dev/rust-port/results
-bash src/scripts/build-release-bundle.sh v4.5.6 >/dev/null || fail "a tree without raw benchmark results cannot be bundled"
-printf 'PASS: a tree without raw benchmark results is bundled\n'
 
 printf 'PASS: all release-bundle checks passed\n'

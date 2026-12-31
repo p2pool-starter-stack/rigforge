@@ -633,7 +633,7 @@ the miner only after all of that succeeded, including the optional API and contr
 If it fails, the miner can be running the previous build or be stopped. The marker stays, `/var/lib/rigforge/upgrade-failed`
 records the failure, and both `rigforge status` and `rigforge doctor` report it. dpkg is never
 failed by it. Retry with the one command `sudo rigforge upgrade`; a successful run clears the
-marker and does not start a stopped miner. To defer upgrades, `sudo apt-mark hold rigforge` (undo with `apt-mark unhold rigforge`).
+marker and does not start a stopped miner; `sudo rigforge start` does. To defer upgrades, `sudo apt-mark hold rigforge` (undo with `apt-mark unhold rigforge`).
 
 ---
 
