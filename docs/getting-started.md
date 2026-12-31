@@ -39,14 +39,14 @@ You don't need to install build dependencies yourself. RigForge installs the too
 | Route | Pick it when | Who upgrades it | Tor |
 |---|---|---|---|
 | **apt** (Debian, Ubuntu) | A Linux rig that should track signed releases and stay current through the system's own updates ([not live yet](#install-with-apt-debian--ubuntu-on-linux)) | `apt upgrade rigforge`; the package owns the tree | [apt recipe](#running-the-install-routes-behind-tor) |
-| **brew** (macOS best effort, Linuxbrew CLI only) | A macOS machine. Brew cannot do the root tuning | `brew upgrade rigforge`; never restarts a miner | [brew recipe](#running-the-install-routes-behind-tor) |
+| **brew** (macOS best effort, Linuxbrew CLI only) | A macOS machine ([not for a new install yet](#install-with-homebrew-macos-best-effort-linux-extra)). Brew cannot do the root tuning | `brew upgrade rigforge`; never restarts a miner | [brew recipe](#running-the-install-routes-behind-tor) |
 | **git or tarball** | You want the stronger trust anchor (the release tag, or `SHA256SUMS`), a pinned version, or the tree beside your config | You, by checking out the next tag, or the opt-in remote upgrade | `tor_socks5` |
 
 | Action | apt | brew | git or tarball |
 |---|---|---|---|
 | Install | key and source below, then `sudo apt install rigforge` | tap and install below | [section 2](#2-get-the-code) |
 | First run | `sudo rigforge setup` | `sudo "$(command -v rigforge)" setup` | `sudo ./rigforge.sh` |
-| Upgrade | `sudo apt update && sudo apt upgrade rigforge` | `brew update && brew upgrade rigforge`; from v1.19.0 or older, [back up first](#upgrading-brew-from-v1190-or-older) | git: `sudo git fetch --tags && sudo git checkout vX.Y.Z`, then `sudo ./rigforge.sh upgrade` (no `sudo` before `git` in a clone that belongs to you). Tarball: [move to a clone](#upgrading-a-tarball-tree) |
+| Upgrade | `sudo apt update && sudo apt upgrade rigforge` | `brew update && brew upgrade rigforge`; from v1.19.0 or older, [back up first](#upgrading-brew-from-v1190-or-older) | git: `sudo git fetch --tags && sudo git checkout vX.Y.Z`, then `sudo ./rigforge.sh upgrade` (no `sudo` before `git` in a clone that belongs to you). Tarball: [no tested steps yet](#upgrading-a-tarball-tree) |
 | Hold | `sudo apt-mark hold rigforge` (undo: `unhold`) | `brew pin rigforge` (undo: `unpin`) | stay on your tag |
 | Remove | `sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge` | macOS: `rigforge disable`, then `rigforge stop`. Linux after setup: `sudo "$(command -v rigforge)" uninstall`. Then `brew uninstall rigforge` | Linux: `sudo ./rigforge.sh uninstall`. macOS: `./rigforge.sh disable`, then `./rigforge.sh stop` |
 | Purge | `sudo rigforge uninstall` if you ran setup, then `sudo apt purge rigforge` | remove, then `brew untap p2pool-starter-stack/rigforge` and `rm -rf "$(brew --prefix)/var/rigforge"` | remove, then delete the directory, which takes `config.json` with it |
@@ -112,13 +112,15 @@ is root's, so run `backup` and `restore` with `sudo` too.
 
 **Upgrades.** `apt upgrade rigforge` on a configured host queues the
 [package upgrade](operations.md#upgrading-through-apt), which restarts the miner automatically after it
-succeeds. On failure the previous build keeps running, except on a shared host, where the miner stops before
-the build and stays stopped; `sudo rigforge status` and `sudo rigforge doctor`
-show it, `journalctl -u rigforge-upgrade` has the log, and `sudo rigforge upgrade` retries. After a retry on a
-shared host, start the miner with `sudo rigforge start` unless you stopped it yourself. Defer upgrades
-with `sudo apt-mark hold rigforge`.
+succeeds. After a failure the miner can be running the previous build or be stopped; `sudo rigforge status`
+shows which, `journalctl -u rigforge-upgrade` has the log, and `sudo rigforge upgrade` retries. The retry does
+not start a stopped miner. Defer upgrades with `sudo apt-mark hold rigforge`.
 
 ### Install with Homebrew (macOS best effort, Linux extra)
+
+**For a new install on a Mac, use a [git clone](#2-get-the-code) for now.** There, the first run installs the build tools.
+The formula does not install them yet, so its `setup` can stop halfway
+([#787](https://github.com/p2pool-starter-stack/rigforge/issues/787)).
 
 The repository is its own Homebrew tap, installed by URL:
 
@@ -129,13 +131,13 @@ brew install p2pool-starter-stack/rigforge/rigforge
 
 **Installing is inert, and a first install does nothing until you run `rigforge setup`.** It puts a
 `rigforge` command on your `PATH` (with `bash`, `jq` and `flock`) and changes nothing else. Setup stays
-explicit: copy `config.minimal.json` to `$(brew --prefix)/var/rigforge/config.json` (the formula's
-caveats print the exact commands), set your pool in it, then run `sudo "$(command -v rigforge)" setup` (the full path, because
+explicit: it needs your own `config.json`, with your pool in it and readable by you alone, in
+`$(brew --prefix)/var/rigforge`. Then run `sudo "$(command -v rigforge)" setup` (the full path, because
 sudo's `secure_path` may not include the Homebrew prefix). There is no service block, and
 `brew upgrade rigforge` never restarts a running miner. From the first release after v1.19.0,
 `config.json`, backups and data live in `$(brew --prefix)/var/rigforge` and survive an upgrade, which
-replaces only the code. **v1.19.0, which the tap installs today, does not read that directory:** copy
-`config.minimal.json` to `$(brew --prefix)/opt/rigforge/libexec/config.json` instead. Brew cannot do the root tuning (GRUB, HugePages, MSR): on Linux, that is
+replaces only the code. **v1.19.0, which the tap installs today, does not read that directory;** it reads
+`$(brew --prefix)/opt/rigforge/libexec/config.json`. Brew cannot do the root tuning (GRUB, HugePages, MSR): on Linux, that is
 `rigforge setup`'s job, and Linuxbrew's user-owned prefix is not a safe place for code that root-run units
 execute, so prefer the apt or git route on a Linux rig.
 
@@ -171,9 +173,9 @@ above, run `sudo "$(command -v rigforge)" uninstall`, install the other route an
 
 ### Upgrading a tarball tree
 
-An unpacked release has no `.git` directory, so it cannot fetch a newer version. Move to a git clone once: make a
-[backup](operations.md#backup--restore) with `sudo ./rigforge.sh backup` and copy the archive out of the folder, run
-`sudo ./rigforge.sh uninstall`, then [clone the current release](#2-get-the-code) and run `restore` and `setup` there.
+An unpacked release has no `.git` directory, so it cannot fetch a newer version. There are no tested steps yet for moving
+one to a newer release ([#999](https://github.com/p2pool-starter-stack/rigforge/issues/999)). Use a
+[git clone](#2-get-the-code) for a rig that you want to keep up to date.
 
 ### Running the install routes behind Tor
 
@@ -207,13 +209,14 @@ own, so each route needs its proxy set by you, and `socks5h` makes the proxy res
 - **Direct download fallback.** Where a package manager cannot be routed, fetch the release tarball and
   `SHA256SUMS` from the [releases page](https://github.com/p2pool-starter-stack/rigforge/releases) through
   the proxy (`curl --proxy socks5h://127.0.0.1:9050 -LO <url>`), then run
-  `grep -Fx "$(sha256sum rigforge-vX.Y.Z.tar.gz)" SHA256SUMS`. Unpack it only when that prints its line.
+  `sha256sum rigforge-vX.Y.Z.tar.gz` (macOS: `shasum -a 256`) and unpack the file only when the result
+  is the same as its line in `SHA256SUMS`.
 
 ### Support matrix
 
 | Platform | Support |
 |---|---|
-| Ubuntu 24.04 (amd64) | Full: apt, git and tarball routes, every feature |
+| Ubuntu 24.04 (amd64) | Full: apt and git routes, every feature |
 | Ubuntu 26.04 | Full on the apt route when [#733](https://github.com/p2pool-starter-stack/rigforge/issues/733) ships |
 | Debian 12, Ubuntu 22.04, other Linux | Courtesy; the git route works |
 | macOS | Best effort, degraded: no root tuning (GRUB, HugePages, MSR), no systemd service; start the miner yourself |

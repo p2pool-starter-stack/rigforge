@@ -6,7 +6,7 @@ Committed measurement for the Rust port decision in #669. The script is
 phase of `tests/e2e-pithead.sh`; the KVM guest run is a step in
 `tests/docs_replay.py`. This report records only runs of that script, plus the
 earlier baseline and control-arm numbers cited from #818 and #847 where the
-script did not exist.
+script did not exist. The raw rows that it names are in the repository, not in the release archives.
 
 ## Method
 
