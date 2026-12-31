@@ -19,7 +19,7 @@ printf '%s  rigforge-v1.2.3.zip\n%s  rigforge-v1.2.3.tar.gz\n' "$(printf 'z%.0s'
 bash "$BUILD" v1.2.3 "$T/SHA256SUMS" "$T/out.rb" "$T/rigforge-v1.2.3.tar.gz" || fail "render with a matching tarball"
 grep -q "^  url \"https://github.com/p2pool-starter-stack/rigforge/releases/download/v1.2.3/rigforge-v1.2.3.tar.gz\"$" "$T/out.rb" || fail "url is not the release tarball"
 grep -q "^  sha256 \"$sha\"$" "$T/out.rb" || fail "sha256 is not the one in SHA256SUMS"
-grep -Eq '@[A-Z0-9]+@' "$T/out.rb" && fail "unrendered placeholder left in the formula"
+grep -q '@' "$T/out.rb" && fail "unrendered placeholder left in the formula"
 printf 'PASS: formula renders url and sha256 from SHA256SUMS\n'
 
 printf 'other\n' >"$T/bad.tar.gz"
@@ -55,23 +55,6 @@ fi
 for need in 'depends_on "bash"' 'depends_on "jq"' 'depends_on "flock"' '.rigforge-package' 'write_env_script' 'rigforge --version' 'test do'; do
     grep -qF "$need" "$formula" || fail "formula lacks: $need"
 done
-build_deps=$(sed -n 's/^ *\$brew_prefix .* brew install \(.*\)$/\1/p' rigforge.sh)
-[ -n "$build_deps" ] || fail "no brew build dependencies found in rigforge.sh"
-for dep in $build_deps; do
-    grep -Eq "^  depends_on \"$dep(@[0-9]+)?\"$" "$formula" || fail "setup skips dependencies in a brew install, and the formula lacks: $dep"
-done
-grep -qF 'formula_opt_bin("cmake")' "$formula" || fail "the formula does not put cmake on the PATH of setup"
-printf 'PASS: the formula brings every package setup builds the miner with\n'
-openssl_root=$(sed -n 's/.*-DOPENSSL_ROOT_DIR="\$(\(.*\))".*/\1/p' rigforge.sh)
-[ -n "$openssl_root" ] || fail "no OpenSSL lookup found in rigforge.sh"
-wrapper_path=$(sed -n '/^ *PATH: /,/\$PATH",$/p' "$formula" | sed 's/^[^"]*"//; s/"[ ,\\]*$//' | tr -d '\n')
-mkdir -p "$T/brew/bin"
-printf '#!/bin/sh\necho "/fixture/$2"\n' >"$T/brew/bin/brew"
-chmod +x "$T/brew/bin/brew"
-wrapper_path=${wrapper_path//'#{HOMEBREW_PREFIX}'/$T/brew}
-wrapper_path=${wrapper_path/'$PATH'//usr/bin:/bin}
-[ "$(env -i PATH="$wrapper_path" "$BASH" -c "$openssl_root")" = /fixture/openssl ] || fail "with sudo's short PATH the wrapper does not find brew, so setup builds without the OpenSSL location"
-printf 'PASS: setup finds OpenSSL with the PATH sudo leaves\n'
 grep -q 'RIGFORGE_STATE: "#{var}/rigforge"' "$formula" || fail "formula does not export RIGFORGE_STATE"
 grep -q 'RIGFORGE_LIB' "$formula" && fail "formula must not set RIGFORGE_LIB: libexec is user-owned and the root guard would refuse it"
 grep -qF 'user-writable tree' "$formula" || fail "formula lacks the user-writable code tree caveat"

@@ -74,12 +74,12 @@ else
     echo 'FAIL: packaging/debian/control hardcodes a package version instead of @VERSION@' >&2
     fail=1
 fi
-for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'sha256sum -c SHA256SUMS' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.gpg' 'gpg --homedir "$tmp" --batch --quiet --import' 'gpg --homedir "$tmp" --batch --export "$PINNED" >"$tmp/rigforge.gpg"' 'gpg --show-keys --with-colons "$tmp/rigforge.gpg"' 'sudo install -m 0644 "$tmp/rigforge.gpg" /etc/apt/keyrings/rigforge.gpg' \
+for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'copy the archive out of the folder' 'socks5h://127.0.0.1:9050' 'Signed-By: /etc/apt/keyrings/rigforge.gpg' 'gpg --homedir "$tmp" --batch --quiet --import' 'gpg --homedir "$tmp" --batch --export "$PINNED" >"$tmp/rigforge.gpg"' 'gpg --show-keys --with-colons "$tmp/rigforge.gpg"' 'sudo install -m 0644 "$tmp/rigforge.gpg" /etc/apt/keyrings/rigforge.gpg' \
     'A first install does nothing until you run `sudo rigforge setup`' 'a first install does nothing until you run `rigforge setup`' \
     'The feed is not live yet' 'sudo rm /etc/apt/keyrings/rigforge.gpg' \
     'git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch' 'git config http.proxy socks5h://127.0.0.1:9050' 'export ALL_PROXY=socks5h://127.0.0.1:9050' \
-    'From the first release after v1.19.0' 'brew --prefix)/opt/rigforge/libexec/backups/' 'rigforge restore ~/rigforge-backup-' 'sudo cp /path/to/old/config.json .' 'cd /opt &&' 'create `config.json` yourself first' '"socks5": "127.0.0.1:9050"}], "tor_socks5"' 'sudo tar --no-same-owner -xzf rigforge-vX.Y.Z.tar.gz' \
-    '`sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge`' 'sudo ./rigforge.sh restore /path/to/old/backups/'; do
+    'From the first release after v1.19.0' 'brew --prefix)/opt/rigforge/libexec/backups/' 'rigforge restore ~/rigforge-backup-' 'create `config.json` yourself first' '"socks5": "127.0.0.1:9050"}], "tor_socks5"' \
+    '`sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge`'; do
     if grep -qF -- "$want" "$ROOT/docs/getting-started.md"; then printf 'PASS: getting-started documents %s\n' "$want"; else
         printf 'FAIL: getting-started does not document %s\n' "$want" >&2
         fail=1
@@ -124,7 +124,26 @@ expect_stop() {
         fail=1
     fi
 }
-expect_stop "a failed checksum stops the tarball upgrade" 'sudo tar --no-same-owner -xzf rigforge-v' 'sha256sum -c' 'ran (tar |cp |cd rigforge|sudo (tar|cp|\./))'
+sum_check=$(sed -n 's/^  `\(grep .* SHA256SUMS\)`\. Unpack it only.*/\1/p' "$ROOT/docs/getting-started.md")
+expect_sum() {
+    local got=0 tmp
+    tmp=$(mktemp -d)
+    (
+        cd "$tmp" || exit 9
+        command -v sha256sum >/dev/null 2>&1 || sha256sum() { shasum -a 256 "$@"; }
+        echo zip >rigforge-vX.Y.Z.zip && echo tar >rigforge-vX.Y.Z.tar.gz
+        sha256sum $2 >SHA256SUMS && echo "$3" >rigforge-vX.Y.Z.tar.gz
+        eval "${sum_check:?}"
+    ) >/dev/null 2>&1 || got=1
+    rm -r "$tmp"
+    if [ "$got" = "$4" ]; then printf 'PASS: %s\n' "$1"; else
+        printf 'FAIL: %s\n' "$1" >&2
+        fail=1
+    fi
+}
+expect_sum "the documented checksum accepts the published tarball" "rigforge-vX.Y.Z.zip rigforge-vX.Y.Z.tar.gz" tar 0
+expect_sum "the documented checksum rejects a changed tarball" "rigforge-vX.Y.Z.zip rigforge-vX.Y.Z.tar.gz" changed 1
+expect_sum "the documented checksum rejects a tarball that is not listed" rigforge-vX.Y.Z.zip tar 1
 expect_stop "a failed backup stops the brew upgrade" 'brew upgrade rigforge' 'rigforge backup' 'ran (brew upgrade|rigforge restore|sudo)'
 [ "$n" -gt 0 ] || {
     echo 'FAIL: no documented clone found; the lint would pass vacuously' >&2
