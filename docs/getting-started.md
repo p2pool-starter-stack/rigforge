@@ -118,9 +118,9 @@ not start a stopped miner; `sudo rigforge start` does. Defer upgrades with `sudo
 
 ### Install with Homebrew (macOS best effort, Linux extra)
 
-**For a new install on a Mac, use a [git clone](#2-get-the-code) for now.** There, the first run installs the build tools.
-The formula does not install them yet, so its `setup` can stop halfway
-([#787](https://github.com/p2pool-starter-stack/rigforge/issues/787)).
+**For a new install on a Mac, use a [git clone](#2-get-the-code) for now.** The tap installs v1.19.0,
+which keeps `config.json` and the backups in the folder that a later `brew upgrade` replaces. Later releases leave
+the build tools to the formula, which does not install them yet ([#787](https://github.com/p2pool-starter-stack/rigforge/issues/787)).
 
 The repository is its own Homebrew tap, installed by URL:
 
@@ -131,7 +131,7 @@ brew install p2pool-starter-stack/rigforge/rigforge
 
 **Installing is inert, and a first install does nothing until you run `rigforge setup`.** It puts a
 `rigforge` command on your `PATH` (with `bash`, `jq` and `flock`) and changes nothing else. Setup stays
-explicit: it needs your own `config.json`, with your pool in it and readable by you alone.
+explicit: without a `config.json`, its first run asks for your pool and writes one.
 **v1.19.0, which the tap installs today, reads it from `$(brew --prefix)/opt/rigforge/libexec`;** later
 releases read it from `$(brew --prefix)/var/rigforge`. Then run `sudo "$(command -v rigforge)" setup` (the
 full path, because sudo's `secure_path` may not include the Homebrew prefix). There is no service block, and

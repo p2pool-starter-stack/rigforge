@@ -96,7 +96,7 @@ bash "$BUILD" v3.2.1 >/dev/null || fail "a bundle without binaries failed"
 tar -tzf rigforge-v3.2.1.tar.gz | sort >tar.list
 unzip -Z1 rigforge-v3.2.1.zip | sort >zip.list
 cmp -s tar.list zip.list || fail "the two archives hold different files"
-for f in rigforge.sh config.minimal.json VERSION $(cd "$ROOT" && ls util/*.sh systemd/*.template); do
+for f in rigforge.sh config.minimal.json config.reference.json README.md LICENSE VERSION $(cd "$ROOT" && find util systemd images -type f ! -name '*.pyc'); do
     grep -qx "rigforge-v3.2.1/$f" tar.list || fail "the bundle without binaries lost $f"
 done
 grep -qx "rigforge-v3.2.1/docs/dev/rust-port/refresh-baseline.md" tar.list || fail "the bundle lost the benchmark summary"

@@ -58,7 +58,7 @@ Once the delivery is on, x86_64 is **required**: a release that cannot build x86
 
 ## Consequences
 
-- **Built before this record:** #708 — per-tag static binaries staged in `bin/` and listed in `SHA256SUMS`, off until #709. In use: the formula pinning the tarball, and the feed workflow verifying against the pinned fingerprint.
+- **Built before this record:** #708 — per-tag static binaries staged in `bin/` and listed in `SHA256SUMS`, off until #709. In the tree: the formula pinning the tarball, and the feed workflow, which verifies against the pinned fingerprint once the feed is live.
 - **Shipped with the dispatcher (#706):** the root guard checks `.rigforge-impl`, `bin` and `bin/rigforge-rs` before `setup`, `upgrade` and `control-upgrade` act as root. It does not check other names under `bin/`, and the pre-exec re-check is owed by the pull request that makes `setup`, `upgrade` or `control-upgrade` native (the verbs that run as root over that tree; see the Root guard section of `docs/dev/rust-port/PARITY.md`).
 - **Still to implement:** the git-route fetch, verify and paired swap, landing with the port that flips a channel's default; the fetch-layer port (#718); the `.deb` contents (#731); the appliance bake-in, updater delivery and its Rust-default gate (pithead#4212).
 - **The default flip is gated per channel.** No port flips a default on a channel that cannot yet deliver a verified binary.

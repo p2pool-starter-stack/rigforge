@@ -339,6 +339,9 @@ updates a pull request from the fixed branch `homebrew/formula-bump` against `ma
 pushes to `main`. The formula is live for `brew tap` users only after that PR merges. Drafts,
 prereleases and a repository without the bot configured skip the job.
 
+Do not merge the v1.20.0 bump until #787 is done: from that merge, `brew upgrade` replaces the folder that
+holds `config.json` and the backups of an unpinned install of v1.19.0 or older.
+
 Owner-only steps before the first bump (one time): create a GitHub App with contents and pull
 requests write access on this repository only, install it here, then add the repository variable
 `FORMULA_BOT_APP_ID` and the secret `FORMULA_BOT_PRIVATE_KEY`.
