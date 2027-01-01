@@ -220,12 +220,29 @@ _shared_host_run() {
         "$(_lib_dir)/rigforge.sh" shared-host-run "$@"
 }
 
-_compile_build_fail() {
-    if [ "${_COMPILE_STOPPED_MINER:-0}" = 1 ] && ! _control_restart_hot; then
-        log "Shared host: build failed - restarting the miner on the previous build."
-        sudo systemctl start "$SERVICE_NAME.service" || warn "Shared host: build failed and restarting the miner on the previous build also failed; start it by hand."
+_compile_arm_restart() {
+    _COMPILE_PREV_EXIT=$(trap -p EXIT)
+    _COMPILE_RESTART_ARMED=1
+    trap '_compile_restart_on_exit $?' EXIT
+}
+
+_compile_disarm_restart() {
+    [ "${_COMPILE_RESTART_ARMED:-0}" = 1 ] || return 0
+    _COMPILE_RESTART_ARMED=0
+    trap - EXIT
+    [ -z "${_COMPILE_PREV_EXIT:-}" ] || eval "$_COMPILE_PREV_EXIT"
+}
+
+_compile_restart_on_exit() {
+    local rc="$1"
+    if [ -f "$WORKER_ROOT/watchdog.thermal-hold" ]; then
+        warn "Shared host: the build failed; the thermal protection holds the miner stopped, so it stays stopped."
+    elif sudo systemctl start "$SERVICE_NAME.service"; then
+        log "Shared host: the build failed - the miner runs again on the previous build."
+    else
+        warn "Shared host: the build failed and restarting the miner on the previous build also failed; start it by hand."
     fi
-    return 1
+    exit "$rc"
 }
 
 _shared_host_exec() {

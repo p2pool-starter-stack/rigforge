@@ -928,13 +928,13 @@ compile_xmrig() {
     mv xmrig.new/src/donate.h.new xmrig.new/src/donate.h
     grep -Fxq "constexpr const int kDefaultDonateLevel = $DONATION;" xmrig.new/src/donate.h &&
         grep -Fxq 'constexpr const int kMinimumDonateLevel = 0;' xmrig.new/src/donate.h || error "XMRig donation patch verification failed; refusing to build."
-    local cores jobs _COMPILE_STOPPED_MINER=0
+    local cores jobs
     if [ "$OS_TYPE" == "Darwin" ]; then
         cores=$(sysctl -n hw.ncpu)
         jobs=$(compute_build_jobs "$cores")
         log "Compiling binary ($jobs of $cores cores; output -> $BUILD_LOG)..."
         mkdir -p xmrig.new/build && cd xmrig.new/build
-        cmake .. -DWITH_HWLOC=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl)" >>"$BUILD_LOG" 2>&1 || _compile_build_fail
+        cmake .. -DWITH_HWLOC=ON -DOPENSSL_ROOT_DIR="$(brew --prefix openssl)" >>"$BUILD_LOG" 2>&1
     else
         cores=$(nproc)
         jobs=$(compute_build_jobs "$cores")
@@ -942,17 +942,20 @@ compile_xmrig() {
         if [ "${SHARED_HOST:-false}" = true ] && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
             log "Shared host: stopping the miner so the build gets the whole memory ceiling."
             sudo systemctl stop "$SERVICE_NAME.service" || error "Could not stop the miner before the shared-host build."
-            _COMPILE_STOPPED_MINER=1
+            _compile_arm_restart
         fi
         mkdir -p xmrig.new/build && cd xmrig.new/build
-        _shared_host_run cmake .. -DWITH_HWLOC=ON >>"$BUILD_LOG" 2>&1 || _compile_build_fail
+        _shared_host_run cmake .. -DWITH_HWLOC=ON >>"$BUILD_LOG" 2>&1
     fi
-    _shared_host_run make -j"$jobs" >>"$BUILD_LOG" 2>&1 || _compile_build_fail
+
+    _shared_host_run make -j"$jobs" >>"$BUILD_LOG" 2>&1
+
     echo "$XMRIG_COMMIT" >"$WORKER_ROOT/xmrig.new/.rigforge-commit"
     printf '0\n' >"$WORKER_ROOT/xmrig.new/.rigforge-donate-min"
     [ ! -f "$WORKER_ROOT/xmrig.new/build/xmrig" ] || _sha256 "$WORKER_ROOT/xmrig.new/build/xmrig" >"$WORKER_ROOT/xmrig.new/.rigforge-sha256"
-    (cd "$WORKER_ROOT/xmrig.new/build" && generate_xmrig_config stage) || _compile_build_fail
-    _activate_xmrig_build || _compile_build_fail
+    (cd "$WORKER_ROOT/xmrig.new/build" && generate_xmrig_config stage)
+    _activate_xmrig_build
+    _compile_disarm_restart
 }
 
 _config_render_fail() {
@@ -2033,7 +2036,9 @@ upgrade() {
     _shared_host_prepare
     decide_rebuild
     local was_active=no
-    case "${RIGFORGE_UPGRADE_WAS_ACTIVE:-}" in yes | no) was_active="$RIGFORGE_UPGRADE_WAS_ACTIVE" ;; *) [ "$OS_TYPE" = Linux ] && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null && was_active=yes ;; esac
+    if [ "$OS_TYPE" = Linux ] && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+        was_active=yes
+    fi
     SERVICE_NO_START=true
     prepare_workspace
     compile_xmrig
@@ -4504,8 +4509,6 @@ control_upgrade() {
     old_tag=$(git -C "$(_lib_dir)" -c safe.directory="$(_lib_dir)" describe --tags --exact-match 2>/dev/null || git -C "$(_lib_dir)" -c safe.directory="$(_lib_dir)" rev-parse HEAD 2>/dev/null || true)
     log "control-upgrade: $cid -> $target (from ${old_tag:-unknown}); fetching + building..."
     local RIGFORGE_CONFIG_SOURCE=control RIGFORGE_CONFIG_CHANGE_ID="$cid" RIGFORGE_UPGRADE_UNMOVED=""
-    local pre_upgrade_active=no
-    systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null && pre_upgrade_active=yes
     if _control_upgrade_do "$target" && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}"; then
         _control_status "$status" applied "$cid" version "upgraded to $target" ""
         log "control-upgrade: $cid applied — now on $target."
@@ -4514,9 +4517,7 @@ control_upgrade() {
         warn "control-upgrade: $cid failed before checkout ($RIGFORGE_UPGRADE_UNMOVED); nothing to roll back."
     else
         warn "control-upgrade: $target did not come up cleanly — rolling back to ${old_tag:-previous}."
-        local rollback_active=no
-        [ "$pre_upgrade_active" = yes ] && [ ! -f "$WORKER_ROOT/watchdog.thermal-hold" ] && rollback_active=yes
-        if [ -n "$old_tag" ] && RIGFORGE_UPGRADE_WAS_ACTIVE="$rollback_active" _control_upgrade_do "$old_tag" && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}"; then
+        if [ -n "$old_tag" ] && _control_upgrade_do "$old_tag" && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}"; then
             _control_status "$status" rolled_back "$cid" version "upgrade to $target failed; rolled back to $old_tag and live" ""
             warn "control-upgrade: $cid rolled back to $old_tag."
         else
