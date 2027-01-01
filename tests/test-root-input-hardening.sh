@@ -265,7 +265,7 @@ for own in "new" "old keep"; do
     # shellcheck disable=SC2086
     log=$(reown_log $own)
     [ "$(grep '^\[chown\]' <<<"$log" | grep -v '/config-backups$' | sed 's/^\[chown\] -R /[chown] /' | sort -u)" = "[chown] rfop:rfop $TEST_DIR/fr-own-${own%% *}/config.json" ] || bad "own-$own: root restore re-owned more than config.json: $log"
-    [ "$(sort -u <<<"$log" | grep '^\[as\]' | tr '\n' ' ')" = '[as] rfop mkdir [as] rfop mktemp [as] rfop mv [as] rfop rm [as] rfop sh ' ] || bad "own-$own: root restore did not write the tuning as the operator: $log"
+    [ "$(sort -u <<<"$log" | grep '^\[as\]' | tr '\n' ' ')" = '[as] rfop mkdir [as] rfop mv [as] rfop rm [as] rfop sh ' ] || bad "own-$own: root restore did not write the tuning as the operator: $log"
 done
 
 BENCH_DIR="$TEST_DIR/bench"

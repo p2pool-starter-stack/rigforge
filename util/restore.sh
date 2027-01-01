@@ -5,7 +5,7 @@ _restore_validate() {
 }
 
 _restore_put() {
-    local dir="$2" out="$2/$3" near="$2" real as=()
+    local dir="$2" out="$2/$3" near="$2" real as=() tmp
     while [ ! -e "$near" ]; do near=$(dirname "$near"); done
     real=$(cd -P "$near" 2>/dev/null && pwd -P) || return 1
     if _rg_keeps_root "$near" "$real"; then
@@ -14,12 +14,7 @@ _restore_put() {
         as=(sudo -u "$REAL_USER")
     fi
     ${as[@]+"${as[@]}"} mkdir -p "$dir" || return 1
-    local tmp
-    tmp=$(${as[@]+"${as[@]}"} mktemp -u "$dir/.rigforge-restore.XXXXXX") || return 1
-    if ! ${as[@]+"${as[@]}"} sh -c 'umask 022 && set -C && cat >"$1"' sh "$tmp" <"$1"; then
-        ${as[@]+"${as[@]}"} rm -f "$tmp" || true
-        return 1
-    fi
+    tmp=$(${as[@]+"${as[@]}"} sh -c 'umask 022 && t=$(mktemp -u "$1/.rigforge-restore.XXXXXX") && set -C && { cat >"$t" || { rm -f "$t"; exit 1; }; } && printf %s "$t"' sh "$dir" <"$1") || return 1
     if [ -d "$out" ] && [ ! -L "$out" ]; then
         ${as[@]+"${as[@]}"} rm -f "$tmp" || true
         return 1

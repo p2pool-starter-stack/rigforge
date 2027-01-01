@@ -24,47 +24,43 @@ CFG='{ "DONATION": 7, "pools": [{"url": "poolbox.lan:3333"}] }'
 TUNE='{ "cpu": { "rx": 4 } }'
 
 put_case() {
-    local pc="$TEST_DIR/put-$1"
+    local pc="$TEST_DIR/put-$1" out
     mkdir -p "$pc/worker"
     printf 'keep\n' >"$pc/outside"
     printf '%s\n' "$TUNE" >"$pc/src"
     ln -s "$pc/outside" "$pc/worker/tune-overrides.json"
     : >"$pc/worker/tune-overrides-pre.json"
-    PUT_LOG=$(
+    out=$(
         source "$SCRIPT" >/dev/null 2>&1
         REAL_USER=$2 KEEPS=$3 PUT_UID=$4
         id() { printf '%s\n' "$PUT_UID"; }
         _rg_keeps_root() { [ "$KEEPS" = yes ]; }
         [ "$1" != link-returns ] || rm() { :; }
         sudo() {
-            if [ "$1" = mktemp ] || { [ "$1" = -u ] && [ "$3" = mktemp ]; }; then
-                printf "mktemp\n" >>"$pc/sudo-marker"
-                [ "$1" = -u ] && shift 2
-                "$@"
-                return
-            fi
             if [ "$1" = -u ]; then
                 local who=$2
                 shift 2
-                "$@" && printf 'as-%s ' "$who"
+                "$@" && printf 'as-%s ' "$who" >>"$pc/as-log"
             else
-                "$@" && printf 'as-root '
+                "$@" && printf 'as-root ' >>"$pc/as-log"
             fi
+        }
+        sh() {
+            printf '%s\n' "$@" >>"$pc/sh-argv"
+            command sh "$@"
         }
         rc=0
         _restore_put "$pc/src" "$pc/worker" tune-overrides.json || rc=$?
         printf 'rc=%s' "$((rc != 0))"
     )
+    PUT_LOG="$(cat "$pc/as-log" 2>/dev/null || true)$out"
     PUT_FILE=$([ -L "$pc/worker/tune-overrides.json" ] && echo link || jq -r .cpu.rx "$pc/worker/tune-overrides.json")
     [ "$(cat "$pc/outside")" = keep ] || bad "put-$1: the restore wrote through a link"
 }
 expect_put() {
     put_case "$1" "$2" "$3" "$4"
     [ "$PUT_LOG|$PUT_FILE" = "$5" ] || bad "put-$1: expected [$5], got [$PUT_LOG|$PUT_FILE]"
-    case "$5" in
-    as-*) grep -qx mktemp "$TEST_DIR/put-$1/sudo-marker" 2>/dev/null || bad "put-$1: mktemp did not run under the privilege prefix" ;;
-    *) [ ! -e "$TEST_DIR/put-$1/sudo-marker" ] || bad "put-$1: mktemp ran under a privilege prefix unexpectedly" ;;
-    esac
+    [ -z "$(grep '\.rigforge-restore\.' "$TEST_DIR/put-$1/sh-argv" 2>/dev/null | grep -v XXXXXX)" ] || bad "put-$1: a generated temporary name reached a command line"
 }
 expect_put root-only rfop yes 0 'rc=0|4'
 expect_put sudo-only rfop yes 1000 'as-root as-root as-root as-root rc=0|4'
@@ -129,17 +125,19 @@ put_realdir
 
 put_tmplink() {
     local pc="$TEST_DIR/put-tmplink"
-    mkdir -p "$pc/worker"
+    mkdir -p "$pc/worker" "$pc/bin"
     printf '%s\n' "$TUNE" >"$pc/src"
     printf 'keep\n' >"$pc/outside"
     chmod 600 "$pc/outside"
     ln -s "$pc/outside" "$pc/worker/.rigforge-restore.planted"
+    printf '#!/bin/sh\necho %s\n' "$pc/worker/.rigforge-restore.planted" >"$pc/bin/mktemp"
+    chmod +x "$pc/bin/mktemp"
     (
         source "$SCRIPT" >/dev/null 2>&1
         REAL_USER=root
         id() { printf '0\n'; }
         _rg_keeps_root() { return 1; }
-        mktemp() { printf '%s\n' "$pc/worker/.rigforge-restore.planted"; }
+        PATH="$pc/bin:$PATH"
         _restore_put "$pc/src" "$pc/worker" tune-overrides.json
     ) >/dev/null 2>&1 && bad "tmplink: restore succeeded through a planted temporary-file link"
     [ "$(cat "$pc/outside")" = keep ] || bad "tmplink: the link target was overwritten"
