@@ -167,11 +167,17 @@ def previous_release(root, url, commit):
     for sha, major, minor, patch in re.findall(
             r"^([0-9a-f]{40})\trefs/tags/v(\d+)\.(\d+)\.(\d+)(?:\^\{\})?$", result.stdout, re.MULTILINE):
         tags[int(major), int(minor), int(patch)] = sha
-    version = tuple(int(part) for part in (root / "VERSION").read_text().strip().split("."))
-    older = [tag for tag, sha in tags.items() if tag <= version and sha != commit]
-    if not older:
-        raise ReplayError("no published release to start the replay from")
-    return "v%d.%d.%d" % max(older)
+    number = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", (root / "VERSION").read_text().strip())
+    if not number:
+        raise ReplayError("VERSION is not three numbers")
+    version = tuple(map(int, number.groups()))
+    for tag in sorted((tag for tag in tags if tag <= version), reverse=True):
+        contains = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", commit, tags[tag]],
+                                  capture_output=True, timeout=60).returncode
+        # A tag of this VERSION that the checkout does not know may sit on a descendant.
+        if contains == 1 or (contains and tag < version):
+            return "v%d.%d.%d" % tag
+    raise ReplayError("no published release to start the replay from")
 
 
 def from_previous_release(root, clone, commit):

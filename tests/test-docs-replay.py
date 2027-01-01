@@ -92,10 +92,10 @@ class Candidate(unittest.TestCase):
 
 
 class PreviousRelease(unittest.TestCase):
-    def start(self, version, published, commit="ff" * 20):
+    def start(self, version, published, commit="ff" * 20, ancestry=()):
         listing = "".join(f"{sha * 20}\trefs/tags/{ref}\n" for ref, sha in published)
-        completed = Mock(return_value=Mock(returncode=0, stdout=listing))
-        with tempfile.TemporaryDirectory() as root, patch.object(docs_replay.subprocess, "run", completed):
+        with tempfile.TemporaryDirectory() as root, patch.object(docs_replay.subprocess, "run", lambda run, **_: Mock(
+                stdout=listing, returncode=0 if "ls-remote" in run else dict(ancestry).get(run[-1][:2], int(run[-1] != run[-2])))):
             (Path(root) / "VERSION").write_text(version + "\n")
             return docs_replay.previous_release(Path(root), "url", commit)
 
@@ -104,12 +104,12 @@ class PreviousRelease(unittest.TestCase):
         tagged = before + [("v1.20.0", "33"), ("v1.20.0^{}", "ff")]
         for version, published in (("1.20.0", before), ("1.20.0", tagged), ("1.19.0", before), ("1.19.0", tagged)):
             self.assertEqual(self.start(version, published), "v1.19.0")
-        self.assertEqual(self.start("1.20.0", tagged, commit="ee" * 20), "v1.20.0")
-        with self.assertRaises(ReplayError):
-            self.start("1.20.0", [("v1.20.0", "ff")])
-        hung = Mock(side_effect=docs_replay.subprocess.TimeoutExpired("git", 60))
-        with patch.object(docs_replay.subprocess, "run", hung), self.assertRaises(PlatformError):
-            docs_replay.previous_release(Path("/fixture"), "url", "ff" * 20)
+        self.assertRaises(ReplayError, self.start, "1.20.0", [("v1.20.0", "ff")])
+        for published, ancestry, tag in ((tagged, {}, 20), (tagged, {"ff": 0}, 19), (tagged, {"ff": 128}, 19), (before, {"22": 128}, 19)):
+            self.assertEqual(self.start("1.20.0", published, "ee" * 20, ancestry), f"v1.{tag}.0")
+        self.assertRaisesRegex(ReplayError, "three numbers", self.start, "1.20.0-rc1", before)
+        with patch.object(docs_replay.subprocess, "run", Mock(side_effect=docs_replay.subprocess.TimeoutExpired("git", 60))):
+            self.assertRaises(PlatformError, docs_replay.previous_release, Path("/fixture"), "url", "ff" * 20)
 
 
 class Agent(unittest.TestCase):
