@@ -182,6 +182,26 @@ put_mvfail() {
 }
 put_mvfail
 
+put_catfail() {
+    local pc="$TEST_DIR/put-catfail"
+    mkdir -p "$pc/worker" "$pc/bin"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    printf 'old\n' >"$pc/worker/tune-overrides.json"
+    printf '#!/bin/sh\nprintf partial\nexit 1\n' >"$pc/bin/cat"
+    chmod +x "$pc/bin/cat"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        PATH="$pc/bin:$PATH"
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "catfail: restore succeeded when the write failed"
+    [ "$(cat "$pc/worker/tune-overrides.json")" = old ] || bad "catfail: the destination changed when the write failed"
+    [ -z "$(find "$pc/worker" -name '.rigforge-restore.*' -print)" ] || bad "catfail: a temporary file was left behind"
+}
+put_catfail
+
 backup_link() {
     local fr="$TEST_DIR/fr-backup"
     mkdir -p "$fr/backups" "$fr/bin"
