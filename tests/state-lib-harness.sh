@@ -32,4 +32,5 @@ mkdir -p "$OUT"
     install_watchdog
     install_api
     install_control
+    install_log_ring
 ) >"$OUT/.log" 2>&1
