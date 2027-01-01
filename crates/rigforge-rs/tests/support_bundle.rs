@@ -215,7 +215,7 @@ fn sudo_bundle_is_handed_to_the_invoking_user() {
     let (mode, log) = handover_run("handover", Some("rfop"), false);
     assert_eq!(mode, 0o600);
     assert!(
-        log.starts_with("chown rfop ROOT/rigforge-support-") && log.lines().count() == 1,
+        log.starts_with("chown -h rfop ROOT/rigforge-support-") && log.lines().count() == 1,
         "{log:?}"
     );
 }
@@ -225,7 +225,7 @@ fn sudo_bundle_is_handed_to_the_invoking_user_when_ln_is_blocked() {
     let (mode, log) = handover_run("handover-mv", Some("rfop"), true);
     assert_eq!(mode, 0o600);
     assert!(
-        log.starts_with("chown rfop ROOT/rigforge-support-") && log.lines().count() == 1,
+        log.starts_with("chown -h rfop ROOT/rigforge-support-") && log.lines().count() == 1,
         "{log:?}"
     );
 }

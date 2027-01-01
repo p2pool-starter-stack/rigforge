@@ -14,6 +14,7 @@ pub fn hand_to_sudo_user(archive: &Path) {
         return;
     }
     let _ = Command::new("chown")
+        .arg("-h")
         .arg(user)
         .arg(archive)
         .stdin(Stdio::null())

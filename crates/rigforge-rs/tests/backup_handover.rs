@@ -106,7 +106,7 @@ fn sudo_backup_is_handed_to_the_invoking_user() {
         0o600
     );
     let log = fs::read_to_string(t.join("chown.log")).expect("chown log");
-    assert_eq!(log, format!("chown rfop {}\n", found[0].display()));
+    assert_eq!(log, format!("chown -h rfop {}\n", found[0].display()));
 }
 
 #[test]

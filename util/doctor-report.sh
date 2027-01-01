@@ -70,7 +70,7 @@ _bundle_member() {
 }
 
 _bundle_reown() {
-    [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown "$SUDO_USER" "$1" 2>/dev/null || true
+    [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown -h "$SUDO_USER" "$1" 2>/dev/null || true
 }
 
 _bundle_publish() {

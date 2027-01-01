@@ -19,9 +19,9 @@ tmp=$(mktemp "$1/.rigforge-support.XXXXXX") || exit
 tar -czf "$tmp" -C "$3" . || exit
 kill -0 "$PPID" 2>/dev/null || exit 143
 [ ! -e "$2" ] && [ ! -L "$2" ] || exit 75
-ln "$tmp" "$2" 2>/dev/null && { [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown "$SUDO_USER" "$2" 2>/dev/null; exit 0; }
+ln "$tmp" "$2" 2>/dev/null && { [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown -h "$SUDO_USER" "$2" 2>/dev/null; exit 0; }
 [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$tmp" "$2" 2>/dev/null || exit 75
-[ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown "$SUDO_USER" "$2" 2>/dev/null || true"#;
+[ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown -h "$SUDO_USER" "$2" 2>/dev/null || true"#;
 const PUBLISH_TAKEN: i32 = 75;
 
 pub struct Paths<'a> {

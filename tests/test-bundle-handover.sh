@@ -52,8 +52,8 @@ publish() {
     printf '%s|%s|%s|%s\n' "$rc" "$mode" "$(cat "$TMP/chown.log")" "$dest"
 }
 
-check "root with SUDO_USER: archive handed over, mode preserved" "$(publish 0 rfop "" sudo)" "0|600|chown rfop $TMP/sudo.tar.gz|$TMP/sudo.tar.gz"
-check "root with SUDO_USER, ln blocked: mv fallback hands over" "$(publish 0 rfop x mv)" "0|600|chown rfop $TMP/mv.tar.gz|$TMP/mv.tar.gz"
+check "root with SUDO_USER: archive handed over, mode preserved" "$(publish 0 rfop "" sudo)" "0|600|chown -h rfop $TMP/sudo.tar.gz|$TMP/sudo.tar.gz"
+check "root with SUDO_USER, ln blocked: mv fallback hands over" "$(publish 0 rfop x mv)" "0|600|chown -h rfop $TMP/mv.tar.gz|$TMP/mv.tar.gz"
 check "root without SUDO_USER: ownership untouched" "$(publish 0 UNSET "" nosudo)" "0|600||$TMP/nosudo.tar.gz"
 check "root with SUDO_USER=root: ownership untouched" "$(publish 0 root "" root)" "0|600||$TMP/root.tar.gz"
 check "non-root with SUDO_USER: ownership untouched" "$(publish 1000 rfop "" nonroot)" "0|600||$TMP/nonroot.tar.gz"
