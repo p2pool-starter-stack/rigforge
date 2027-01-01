@@ -237,31 +237,80 @@ compile_fail_case 1 0 yes no
 rollback_env_case() {
     local d
     d=$(mktemp -d "$D/curbenv.XXXXXX")
-    mkdir -p "$d/state/spool" "$d/processing"
+    mkdir -p "$d/state/spool" "$d/processing" "$d/worker"
     mkdir -m 700 "$d/upgrade-state"
     chmod 700 "$d/processing"
     printf '1.0.0' >"$d/VERSION"
-    printf '{"pools":[{"url":"h:3333"}]}\n' >"$d/config.json"
+    printf '{"HOME_DIR":"%s","pools":[{"url":"h:3333"}]}\n' "$d" >"$d/config.json"
     printf '{"version":"v9.9.9"}\n' >"$d/state/spool/upgrade-abc123def4567890.json"
-    ROLLBACK_D="$d" ROLLBACK_SCRIPT="$SCRIPT" bash -c '
+    ROLLBACK_D="$d" ROLLBACK_SCRIPT="$SCRIPT" ROLLBACK_ACTIVE_RC="$1" ROLLBACK_HOLD="$2" bash -c '
         RIGFORGE_HOME="$(dirname "$ROLLBACK_SCRIPT")"
         RIGFORGE_APPLIANCE=0
         source "$ROLLBACK_SCRIPT"
         OS_TYPE=Linux SCRIPT_DIR="$ROLLBACK_D" CONFIG_JSON="$ROLLBACK_D/config.json"
         RIGFORGE_CONTROL_STATE="$ROLLBACK_D/state" RIGFORGE_CONTROL_PROCESSING="$ROLLBACK_D/processing" RIGFORGE_CONTROL_UPGRADE_STATE="$ROLLBACK_D/upgrade-state"
         CONTROL_UPGRADE_MIN_INTERVAL=0 UDO=0
-        _control_upgrade_do() { UDO=$((UDO + 1)); printf "%s\n" "${RIGFORGE_UPGRADE_WAS_ACTIVE:-unset}" >>"$ROLLBACK_D/udo-env"; [ "$UDO" -eq 1 ] && return 1; return 0; }
+        _control_upgrade_do() {
+            UDO=$((UDO + 1))
+            printf "%s\n" "${RIGFORGE_UPGRADE_WAS_ACTIVE:-unset}" >>"$ROLLBACK_D/udo-env"
+            [ "$UDO" -eq 1 ] || return 0
+            [ "$ROLLBACK_HOLD" != yes ] || touch "$ROLLBACK_D/worker/watchdog.thermal-hold"
+            return 1
+        }
         _wait_miner_live() { return 0; }
-        systemctl() { return 0; }
+        systemctl() { return "$ROLLBACK_ACTIVE_RC"; }
         stat() { case "$*" in *"%u:%g:%a:%h"*) echo 0:0:600:1 ;; *"%u:%g:%a"*) echo 0:0:700 ;; *) /usr/bin/stat "$@" ;; esac; }
         git() { case "$*" in *describe*) echo v0.0.1 ;; *rev-parse*) echo deadbeefcafe ;; *) return 0 ;; esac; }
         set +e
         control_upgrade >/dev/null 2>&1
     '
-    [ "$(jq -r .status "$d/state/status.json" 2>/dev/null)" = rolled_back ] || fail 'rollback with a running pre-upgrade miner did not report rolled_back'
-    [ "$(tr '\n' ',' <"$d/udo-env" 2>/dev/null)" = 'unset,yes,' ] || fail 'rollback did not carry the pre-upgrade running state'
+    ROLLBACK_ENV=$(tr '\n' ',' <"$d/udo-env" 2>/dev/null)
+    ROLLBACK_STATUS=$(jq -r .status "$d/state/status.json" 2>/dev/null)
 }
-rollback_env_case
+rollback_env_case 0 no
+[ "$ROLLBACK_ENV" = 'unset,yes,' ] || fail 'rollback did not carry the pre-upgrade running state'
+[ "$ROLLBACK_STATUS" = rolled_back ] || fail 'rollback with a running pre-upgrade miner did not report rolled_back'
+rollback_env_case 1 no
+[ "$ROLLBACK_ENV" = 'unset,no,' ] || fail 'rollback carried a running state for a miner the operator had stopped before the upgrade'
+rollback_env_case 0 yes
+[ "$ROLLBACK_ENV" = 'unset,no,' ] || fail 'rollback restarted a miner the thermal protection held during the failed upgrade'
+
+upgrade_state_case() {
+    : >"$D/upgrade-restart"
+    (
+        set +e
+        _persist_appliance_mode() { :; }
+        check_prerequisites() { :; }
+        _root_guard_check() { :; }
+        parse_config() { :; }
+        _shared_host_prepare() { :; }
+        decide_rebuild() { :; }
+        prepare_workspace() { :; }
+        compile_xmrig() { :; }
+        generate_xmrig_config() { :; }
+        install_api_firewall() { :; }
+        install_service() { :; }
+        install_autotune() { :; }
+        install_watchdog() { :; }
+        install_api() { :; }
+        install_control() { :; }
+        _reown_worker() { :; }
+        _pkg_restart_gate() { :; }
+        _upgrade_restart() { printf '%s\n' "$1" >"$D/upgrade-restart"; }
+        _post_upgrade_retune() { :; }
+        _shared_host_remove() { :; }
+        _control_failed() { :; }
+        _sister_api_failed() { :; }
+        _pkg_upgrade_clear() { :; }
+        systemctl() { return "$UPGRADE_ACTIVE_RC"; }
+        XMRIG_REBUILD=false XMRIG_VERSION=v0 XMRIG_COMMIT=fixture
+        UPGRADE_ACTIVE_RC="$2" RIGFORGE_UPGRADE_WAS_ACTIVE="$1" upgrade >/dev/null 2>&1
+    )
+    [ "$(cat "$D/upgrade-restart")" = "$3" ] || fail "$4"
+}
+upgrade_state_case yes 1 yes 'a rollback upgrade ignored the running state carried into it and left a miner stopped by a failed build'
+upgrade_state_case no 0 no 'a rollback upgrade restarted a miner that was stopped before the upgrade'
+upgrade_state_case '' 0 yes 'an upgrade with no carried state stopped probing whether the miner is running'
 
 printf 'external slice\n' >"$SYSTEMD_DIR/rigforge.slice"
 _shared_host_remove

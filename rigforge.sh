@@ -4514,7 +4514,9 @@ control_upgrade() {
         warn "control-upgrade: $cid failed before checkout ($RIGFORGE_UPGRADE_UNMOVED); nothing to roll back."
     else
         warn "control-upgrade: $target did not come up cleanly — rolling back to ${old_tag:-previous}."
-        if [ -n "$old_tag" ] && RIGFORGE_UPGRADE_WAS_ACTIVE="$pre_upgrade_active" _control_upgrade_do "$old_tag" && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}"; then
+        local rollback_active=no
+        [ "$pre_upgrade_active" = yes ] && [ ! -f "$WORKER_ROOT/watchdog.thermal-hold" ] && rollback_active=yes
+        if [ -n "$old_tag" ] && RIGFORGE_UPGRADE_WAS_ACTIVE="$rollback_active" _control_upgrade_do "$old_tag" && _wait_miner_live "${CONTROL_LIVE_TRIES:-20}"; then
             _control_status "$status" rolled_back "$cid" version "upgrade to $target failed; rolled back to $old_tag and live" ""
             warn "control-upgrade: $cid rolled back to $old_tag."
         else

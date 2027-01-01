@@ -45,8 +45,9 @@ A rebuild during setup or `upgrade` sizes compiler parallelism from `memory_max_
 whole ceiling. Setup restarts the miner after the rebuild; `upgrade` restarts it when it was running
 before. If the build fails after the rebuild stopped a running miner, the miner starts again on the
 previous build (unless the thermal protection has taken a hold); a remote upgrade that fails this
-way rolls back with the same pre-upgrade running state, so a miner that was running before the
-upgrade runs again and one that was deliberately stopped stays stopped.
+way rolls back with the pre-upgrade running state, unless the thermal protection has taken a hold
+during the upgrade. A miner that was running before the upgrade runs again; one that was stopped
+before it, or is held by the thermal protection, stays stopped.
 
 The existing `miner_user` choice remains in force (root when omitted). The unit drops capabilities,
 uses `Nice=19` with CPU weight 10, and disables automatic restart so a failed budget check or memory
