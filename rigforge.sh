@@ -4839,9 +4839,9 @@ _api_power_json() { # <hashrate|"">
 _api_tune_json() {
     local ovr="$WORKER_ROOT/tune-overrides.json" logf="$WORKER_ROOT/rigforge-tune.json"
     local applied="" target=null best=null n=null aten=false atgt="" asched="" anext="" logc=""
-    [ -f "$ovr" ] && { [ ! -L "$ovr" ] && [ "$ovr" -ef /dev/fd/9 ] && IFS= read -r -d '' applied <&9; } 2>/dev/null 9<"$ovr" || true
+    applied=$(_bundle_regular "$ovr" cat 2>/dev/null) || applied=""
     [ -n "$applied" ] && applied=$(jq -ce . <<<"$applied" 2>/dev/null) || applied=null
-    [ -f "$logf" ] && { [ ! -L "$logf" ] && [ "$logf" -ef /dev/fd/9 ] && IFS= read -r -d '' logc <&9; } 2>/dev/null 9<"$logf" || true
+    logc=$(_bundle_regular "$logf" cat 2>/dev/null) || logc=""
     if [ -n "$logc" ] && jq -e . <<<"$logc" >/dev/null 2>&1; then
         target=$(jq -c '.target // null' <<<"$logc" 2>/dev/null || echo null)
         best=$(jq -c '.best.hashrate // null' <<<"$logc" 2>/dev/null || echo null)

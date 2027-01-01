@@ -30,6 +30,60 @@ out=$(
 ) || true
 [ "$out" = "$TUNE" ] || bad "an ordinary file is not read for a backup"
 
+mkdir -p "$TEST_DIR/perl"
+printf '%s\n' 'BEGIN {' \
+    '    *CORE::GLOBAL::lstat = sub { $ENV{FAIL_STAT} eq "path" ? () : CORE::lstat($_[0]) };' \
+    '    *CORE::GLOBAL::stat = sub { $ENV{FAIL_STAT} eq "fd" ? () : CORE::stat($_[0]) };' \
+    '}' '1;' >"$TEST_DIR/perl/FailStat.pm"
+failed_stat() {
+    local out rc
+    out=$(
+        source "$SCRIPT" >/dev/null 2>&1
+        set +eE
+        trap - ERR
+        printf '%s\n' "$TUNE" >"$TEST_DIR/regular"
+        FAIL_STAT=$1 PERL5LIB="$TEST_DIR/perl" PERL5OPT=-MFailStat _bundle_regular "$TEST_DIR/regular" cat
+    ) && rc=0 || rc=$?
+    [ "$rc|$out" = "2|" ] || bad "a file was read although the $1 metadata read failed: rc=$rc out=$out"
+}
+failed_stat path
+failed_stat fd
+
+swapped() {
+    local f="$TEST_DIR/swap-$1" rc=0 pid i
+    printf '%s\n' "$TUNE" >"$f"
+    : >"$f.armed"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        set +eE
+        trap - ERR
+        eval '[() {
+            local r=0
+            builtin [ "$@" || r=$?
+            if builtin [ "x$1" = x-f ] && builtin [ -e "$f.armed" ]; then
+                rm -f "$f.armed" "$f"
+                if builtin [ "$kind" = fifo ]; then mkfifo "$f"; else ln -s "$TEST_DIR/regular" "$f"; fi
+            fi
+            return "$r"
+        }'
+        kind=$1
+        _bundle_regular "$f" cat >"$f.out"
+    ) &
+    pid=$!
+    for ((i = 0; i < 50; i++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        bad "a $1 put there after the check stalls the staging"
+        printf 'streamed\n' >"$f"
+    fi
+    wait "$pid" || rc=$?
+    [ "$rc" = 2 ] && [ ! -s "$f.out" ] || bad "a $1 put there after the check was read: rc=$rc"
+}
+swapped fifo
+swapped link
+
 put_case() {
     local pc="$TEST_DIR/put-$1" out
     mkdir -p "$pc/worker"

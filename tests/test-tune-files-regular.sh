@@ -108,16 +108,14 @@ reset
 printf '{"randomx":{"scratchpad_prefetch_mode":1}}\n' >"$OVR"
 printf '{"target":"perf","best":{"hashrate":5},"results":[1]}\n' >"$LOG"
 printf '{"marker":"replacement"}\n' >"$D/replacement.json"
-eval '[() {
-    if builtin [ -e "$D/swap-armed" ] && builtin [ "$2" = -ef ]; then
-        rm -f "$D/swap-armed" "$OVR"
-        cp "$D/replacement.json" "$OVR"
-    fi
-    builtin [ "$@"
-}'
+printf '%s\n' 'BEGIN {' \
+    '    *CORE::GLOBAL::lstat = sub {' \
+    '        if (unlink $ENV{SWAP_ARMED}) { unlink $_[0]; system("cp", $ENV{SWAP_SRC}, $_[0]) }' \
+    '        CORE::lstat($_[0]);' \
+    '    };' \
+    '}' '1;' >"$D/Swap.pm"
 : >"$D/swap-armed"
-out=$(feed)
-unset -f [
+out=$(SWAP_ARMED="$D/swap-armed" SWAP_SRC="$D/replacement.json" PERL5LIB="$D" PERL5OPT=-MSwap feed)
 check "a swap to another file between open and check reads as absent" "null" "$(printf '%s' "$out" | "$real_jq" -c '.applied')"
 
 exit "$fail"
