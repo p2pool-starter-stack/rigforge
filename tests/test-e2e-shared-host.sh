@@ -125,6 +125,24 @@ check "the archive from before the run stays" [ -d "$W/xmrig-keep" ]
 check "the archive from the run is removed" absent "$W/xmrig-new"
 
 rig
+mkdir "$W/xmrig-keep"
+_shared_host_save_build "$W"
+echo 4242 >"$_SHARED_SAVED/upgrades"
+ps() {
+    echo "$$ bash"
+    [ ! -e "$W/xmrig-20270101_000000" ] || return 0
+    echo "4242 bash /x/$RIGFORGE upgrade --no-root-guard"
+    mv "$W/xmrig" "$W/xmrig-20270101_000000"
+    mkdir -p "$W/xmrig/build"
+    echo new >"$W/xmrig/build/xmrig"
+}
+check "a restore waits for an upgrade that is swapping its build in" _shared_host_restore_build
+unset -f ps
+check "an archive made while the restore waits is removed" absent "$W/xmrig-20270101_000000"
+check "the archive from before that upgrade stays" [ -d "$W/xmrig-keep" ]
+check "the original build replaces that upgrade's build" holds "$W/xmrig/build/xmrig" old
+
+rig
 echo '{}' >"$W/xmrig/build/config.json"
 _shared_host_save_build "$W"
 check "the saved copy is not mistaken for a worker tree" \
@@ -222,6 +240,45 @@ RIGFORGE="$D/upgrade"
 check "an upgrade that cannot be recorded is a failure" eval '! _shared_host_upgrade_to_make "$D/log"'
 wait "$_SHARED_PID" 2>/dev/null
 check "an upgrade that cannot be recorded is not launched" absent "$D/launched"
+
+printf '#!/bin/sh\n[ "$1" != "$REFUSED" ] || exit 1\necho "$1" >"%s/miner"\n' "$D" >"$D/verb"
+chmod +x "$D/verb"
+RIGFORGE="$D/verb"
+export REFUSED=""
+ok() { :; }
+bad() {
+    echo "$1" >>"$D/bad"
+    return 1
+}
+_shared_host_rebuild_rows() {
+    cat "$D/miner" >"$D/rows"
+    cat "$1/xmrig/build/xmrig" >>"$D/rows"
+    rebuild
+}
+recovery_run() {
+    rig
+    rm -f "$D/bad" "$D/rows"
+    _SHARED_SAVED="$W/.e2e-shared-host-saved"
+    [ "$1" = fresh ] || _shared_host_save_build "$W"
+    [ "$1" = fresh ] || rebuild
+    echo running >"$D/miner"
+    _shared_host_rebuild "$W" >"$D/out" 2>&1
+}
+recovery_run fresh
+check "a run without a saved copy leaves the miner alone before the rows" holds "$D/rows" "running
+old"
+check "a run without a saved copy reports no failure" absent "$D/bad"
+recovery_run interrupted
+check "a run after an interrupted one starts the miner on the restored build before the rows" holds "$D/rows" "start
+old"
+check "a run after an interrupted one reports no failure" absent "$D/bad"
+check "a run after an interrupted one restores the build again" holds "$W/xmrig/build/xmrig" old
+for REFUSED in stop start; do
+    recovery_run interrupted
+    check "a refused $REFUSED after an interrupted run fails the phase" \
+        holds "$D/bad" "could not restore the build an interrupted run saved and start the miner on it"
+    check "a refused $REFUSED after an interrupted run skips the rows" absent "$D/rows"
+done
 
 journalctl() {
     printf '{"UNIT":"rigforge-build-%s-make.service","MESSAGE":"Deactivated successfully."}\n' 7 70

@@ -86,8 +86,10 @@ there before, and restores the dedicated configuration. The copy it restores fro
 worker tree until every step has succeeded. Before it replaces anything it confirms that the copy is
 complete, that the upgrades it started and their build units have ended, and that the miner is
 stopped. If a check fails or cannot be made, the phase fails and leaves the worker tree, its archives
-and the copy as they are. The next run tries the restore again; if it is refused again, inspect the
-copy and remove it by hand. It
+and the copy as they are. It lists the archives to remove only after those upgrades have ended, so an
+archive made while it waits is removed too. The next run tries the restore again and starts the miner
+on the restored build before its rebuild checks; if the restore is refused again, inspect the copy
+and remove it by hand. The phase
 compares HugePages, governors, the MSR module, the kernel command line and the fstab, limits,
 modules and GRUB files before, during and after. Measured coexistence with a foreground workload
 is the separate bench coexistence scenario owned by #579; the CPU quota and

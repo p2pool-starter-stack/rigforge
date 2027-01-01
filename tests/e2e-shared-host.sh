@@ -169,8 +169,6 @@ _shared_host_restore_build() {
     worker=$(dirname "$saved")
     pids=$(cat "$saved/upgrades") || _shared_host_keep_copy 'the upgrade record cannot be read' || return 1
     case "$pids" in *[!0-9$'\n']*) _shared_host_keep_copy 'the upgrade record is not a list of process IDs' || return 1 ;; esac
-    archives=$(_shared_host_archives "$worker") || _shared_host_keep_copy 'the archives cannot be listed' || return 1
-    extra=$(grep -vxF -f "$saved/archives" <<<"$archives") || [ $? = 1 ] || _shared_host_keep_copy 'the archives cannot be compared' || return 1
     for pid in $pids; do
         systemctl stop "rigforge-build-$pid-cmake.service" "rigforge-build-$pid-make.service" 2>/dev/null || true
         _shared_host_upgrade_gone "$pid" || _shared_host_keep_copy 'an upgrade this test started is not confirmed ended' || return 1
@@ -178,6 +176,8 @@ _shared_host_restore_build() {
             _shared_host_unit_down "rigforge-build-$pid-$step.service" || _shared_host_keep_copy "the $step unit of an upgrade this test started is not confirmed stopped" || return 1
         done
     done
+    archives=$(_shared_host_archives "$worker") || _shared_host_keep_copy 'the archives cannot be listed' || return 1
+    extra=$(grep -vxF -f "$saved/archives" <<<"$archives") || [ $? = 1 ] || _shared_host_keep_copy 'the archives cannot be compared' || return 1
     { "$RIGFORGE" stop >/dev/null 2>&1 && _shared_host_unit_down xmrig; } || _shared_host_keep_copy 'the miner is not confirmed stopped' || return 1
     rm -rf "$worker/xmrig.new" && cp -a "$saved/tree" "$worker/xmrig.new" || return 1
     rm -rf "$worker/xmrig" && mv "$worker/xmrig.new" "$worker/xmrig" || return 1
@@ -198,7 +198,10 @@ _shared_host_rebuild() {
     prev=$(trap -p EXIT)
     eval "set -- $prev"
     _SHARED_PREV_EXIT=${3:-}
-    if ! _shared_host_restore_build || ! _shared_host_save_build "$worker"; then
+    if [ -d "$_SHARED_SAVED" ] && ! { _shared_host_restore_build && "$RIGFORGE" start >/dev/null 2>&1; }; then
+        bad "could not restore the build an interrupted run saved and start the miner on it" || return 0
+    fi
+    if ! _shared_host_save_build "$worker"; then
         bad "could not save the rig's XMRig build before the rebuild rows" || return 0
     fi
     trap 'rc=$?; _shared_host_restore_build || rc=1; _shared_host_status "$rc" && :; eval "$_SHARED_PREV_EXIT"' EXIT
