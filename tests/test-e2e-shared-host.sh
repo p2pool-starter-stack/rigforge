@@ -72,10 +72,14 @@ echo kept >"$D/guard"
 mkdir "$W/xmrig-keep"
 _shared_host_save_build "$W"
 rebuild
-cp() { return 1; }
-check "a failed copy back fails the restore" eval '! _shared_host_restore_build'
-unset -f cp
-check "a failed restore keeps the recovery copy" holds "$_SHARED_SAVED/xmrig/build/xmrig" old
+for broken in xmrig build.log root-guard; do
+    cp() {
+        case "$2" in */"$broken") return 1 ;; *) command cp "$@" ;; esac
+    }
+    check "a failed copy back of $broken fails the restore" eval '! _shared_host_restore_build'
+    unset -f cp
+    check "a failed copy back of $broken keeps the recovery copy" holds "$_SHARED_SAVED/xmrig/build/xmrig" old
+done
 check "a second restore then succeeds" _shared_host_restore_build
 check "the original build.log is back" holds "$W/build.log" before
 check "the original guard record is back" holds "$D/guard" kept
@@ -83,7 +87,7 @@ check "an existing archive stays" [ -d "$W/xmrig-keep" ]
 
 rig
 _shared_host_save_build "$W"
-printf '#!/bin/sh\nexec /bin/sleep 30\n' >"$D/upgrade"
+printf '#!/bin/sh\n[ "$1" = upgrade ] || exit 0\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do /bin/sleep 1; done\n' >"$D/upgrade"
 chmod +x "$D/upgrade"
 RIGFORGE="$D/upgrade" WLOG="$D/wlog" OURS=1
 pgrep() {
@@ -96,8 +100,13 @@ check "the running make of this upgrade is found" _shared_host_upgrade_to_make "
 check "another build's client is not picked" [ "$_SHARED_CLIENT" = 222 ]
 check "the unit is named after this upgrade" [ "$_SHARED_UNIT" = "rigforge-build-$_SHARED_PID-make.service" ]
 check "the upgrade is recorded for cleanup" holds "$_SHARED_SAVED/upgrades" "$_SHARED_PID"
+echo new >"$W/xmrig/build/xmrig"
+check "a restore is refused while this upgrade still runs" eval '! _shared_host_restore_build'
+check "the running upgrade's tree is not replaced" holds "$W/xmrig/build/xmrig" new
 kill "$_SHARED_PID" 2>/dev/null
 wait "$_SHARED_PID" 2>/dev/null
+check "the restore succeeds once the upgrade has ended" _shared_host_restore_build
+_shared_host_save_build "$W"
 
 OURS=0 RIGFORGE=true
 check "only another build running is not a match" eval '! _shared_host_upgrade_to_make "$D/log"'

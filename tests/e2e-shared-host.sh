@@ -137,6 +137,14 @@ _shared_host_snapshot_complete() {
         { [ -f "$1/root-guard" ] || [ -f "$1/root-guard.absent" ]; }
 }
 
+_shared_host_upgrade_gone() {
+    local waited
+    for ((waited = 0; waited < 120; waited += 2)); do
+        case "$(ps -o args= -p "$1" 2>/dev/null)" in *"$RIGFORGE upgrade "*) sleep 2 ;; *) return 0 ;; esac
+    done
+    return 1
+}
+
 _shared_host_restore_build() {
     local saved="${_SHARED_SAVED:-}" worker dir pid
     [ -d "$saved" ] || return 0
@@ -148,6 +156,10 @@ _shared_host_restore_build() {
     if [ -f "$saved/upgrades" ]; then
         while IFS= read -r pid; do
             systemctl stop "rigforge-build-$pid-cmake.service" "rigforge-build-$pid-make.service" 2>/dev/null || true
+            if ! _shared_host_upgrade_gone "$pid"; then
+                echo 'shared-host: an upgrade this test started is still running; the saved build is kept'
+                return 1
+            fi
         done <"$saved/upgrades"
     fi
     "$RIGFORGE" stop >/dev/null 2>&1 || true
@@ -158,7 +170,7 @@ _shared_host_restore_build() {
         grep -qxF "$dir" "$saved/archives" || rm -rf "$dir" || return 1
     done < <(find "$worker" -maxdepth 1 -name 'xmrig-*')
     [ "${_SHARED_MARKER_OWNED:-0}" = 0 ] || rm -rf "$worker/.rigforge-shared-host"
-    rm -rf "$saved"
+    rm -rf "$saved.used" && mv "$saved" "$saved.used" && rm -rf "$saved.used"
 }
 
 _shared_host_status() { return "$1"; }
