@@ -334,4 +334,19 @@ backup_ordinary_tune() {
 }
 backup_ordinary_tune
 
+bundle_missing_miner() {
+    local fr="$TEST_DIR/fr-bundle" x="$TEST_DIR/fr-bundle/x" RC=0
+    mkdir -p "$x"
+    cp "$ROOT/VERSION" "$fr/"
+    printf '%s\n' "$CFG" >"$fr/config.json"
+    OUT=$(cd "$fr" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" "$BASH" "$SCRIPT" support-bundle </dev/null 2>&1) || RC=$?
+    [ "$RC" -eq 0 ] || bad "support-bundle: failed without a built miner: $OUT"
+    tar -xzf "$fr"/rigforge-support-*.tar.gz -C "$x"
+    jq -e '.not_collected | index("xmrig-topology.xml(miner-not-built)")' "$x/manifest.json" >/dev/null || bad "support-bundle: the manifest does not name the skipped topology"
+    case "$OUT" in
+    *"rigforge aborted"*) bad "support-bundle: printed an abort footer: $OUT" ;;
+    esac
+}
+bundle_missing_miner
+
 exit "$FAIL"
