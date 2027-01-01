@@ -52,7 +52,6 @@ _bundle_topology() {
 _bundle_regular() {
     [ ! -L "$1" ] || return 2
     [ -f "$1" ] || return 3
-    # Perl, because a shell redirect cannot open without blocking on a FIFO put there after the check.
     perl -MFcntl -e '
         my $f = shift;
         sysopen(my $h, $f, O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit(-l $f ? 2 : 3);

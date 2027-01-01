@@ -174,7 +174,6 @@ def previous_release(root, url, commit):
     for tag in sorted((tag for tag in tags if tag <= version), reverse=True):
         contains = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", commit, tags[tag]],
                                   capture_output=True, timeout=60).returncode
-        # A tag of this VERSION that the checkout does not know may sit on a descendant.
         if contains == 1 or (contains and tag < version):
             return "v%d.%d.%d" % tag
     raise ReplayError("no published release to start the replay from")
