@@ -61,6 +61,7 @@ expect_put() {
     put_case "$1" "$2" "$3" "$4"
     [ "$PUT_LOG|$PUT_FILE" = "$5" ] || bad "put-$1: expected [$5], got [$PUT_LOG|$PUT_FILE]"
     [ -z "$(grep '\.rigforge-restore\.' "$TEST_DIR/put-$1/sh-argv" 2>/dev/null | grep -v XXXXXX)" ] || bad "put-$1: a generated temporary name reached a command line"
+    grep -q '\.rigforge-restore\.X\{16\}")' "$TEST_DIR/put-$1/sh-argv" 2>/dev/null || bad "put-$1: the temporary name does not have 16 random characters"
 }
 expect_put root-only rfop yes 0 'rc=0|4'
 expect_put sudo-only rfop yes 1000 'as-root as-root as-root as-root rc=0|4'
