@@ -827,8 +827,8 @@ How a change flows:
    within 60 seconds, every request from that address gets `429` until its oldest failure ages out
    of the window, and each failure is logged to the journal with the source address (never the
    token). Update-scoped routes (`GET /update/status`, `POST /update` and `POST /update-check`) accept only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`:
-   a missing, wrong or derived read token gets `401`, an ungranted named token `403`, and a request
-   that would start an update while one is staged or running `409`. `/upgrade` keeps its current
+   a missing, wrong or derived read token gets `401`, an ungranted named token `403`, and either
+   `POST` while an update is staged or running `409`. `/upgrade` keeps its current
    any-configured-token access. At most
    1024 source addresses are tracked; further ones share one bucket, so once it fills, ten failures
    there return `429` to every new source for the window, valid token included. A control unit
