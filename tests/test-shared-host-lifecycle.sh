@@ -220,7 +220,8 @@ install_compile_stubs() {
         [ "$FAIL_STEP" != generate ] || return 1
     }
     mv() {
-        if [ "$FAIL_STEP" = activate ] && [ "$1" = xmrig.new ]; then return 1; fi
+        if [ "$FAIL_STEP" = activate ] && [ "$1" = xmrig ]; then return 1; fi
+        if [ "$FAIL_STEP" = swap ] && [ "$1" = xmrig.new ]; then return 1; fi
         command mv "$@"
     }
 }
@@ -396,6 +397,7 @@ compile_restart_case make active no 50 true yes active 'a failed shared-host mak
 compile_restart_case cmake active no 50 true yes active 'a failed shared-host cmake left the miner stopped'
 compile_restart_case generate active no 50 true yes active 'a failed config stage left the miner stopped'
 compile_restart_case activate active no 50 true yes active 'a failed activation ran past the failed step or left the miner stopped'
+compile_restart_case swap active no 50 true yes active 'a failed swap-in moved the previous build back and started the miner'
 compile_restart_case make active no 95 true yes active 'a hot miner with no thermal hold stayed stopped after a failed build'
 compile_restart_case make active yes 95 true no inactive 'a failed build restarted a miner the thermal protection held'
 compile_restart_case make active during 50 true no inactive 'a thermal hold written during the failed build kept the miner stopped'
