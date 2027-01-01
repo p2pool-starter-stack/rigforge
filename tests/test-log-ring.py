@@ -1,9 +1,12 @@
+import contextlib
+import io
 import json
 import shutil
 import os
 import runpy
 import subprocess
 import sys
+import time
 
 mod, out = sys.argv[1:3]
 m = runpy.run_path(mod)
@@ -131,6 +134,105 @@ with open(follow_shim, "w", encoding="utf-8") as handle:
 os.chmod(follow_shim, 0o700)
 follow_args = list(m["_journal_lines"]("xmrig", follow_shim, True))
 check("journal follow starts at the end, with no backlog re-appended (#691)", lambda: (follow_args == [b"-u xmrig --no-pager -o cat -n 0 -f"]))
+
+fail_shim = os.path.join(d, "journalctl-fail")
+with open(fail_shim, "w", encoding="utf-8") as handle:
+    handle.write('#!/bin/sh\nprintf "journal one\\n"\nprintf "journalctl boom\\n" >&2\nexit 1\n')
+os.chmod(fail_shim, 0o700)
+fail_ring = os.path.join(d, "journal-fail.jsonl")
+fail_run = cli("--source", "journal", "--unit", "xmrig", "--journalctl", fail_shim, "--ring", fail_ring, "--max-bytes", "4096")
+check("a journal follow that ends exits non-zero, so systemd restarts the writer (#691)", lambda: fail_run.returncode != 0)
+check("a journal follow that ends keeps journalctl's stderr in the writer's output (#691)", lambda: "journalctl boom" in fail_run.stderr)
+check("a journal follow that ends keeps the lines it already read (#691)", lambda: [e["line"] for e in read_raw(fail_ring)] == ["journal one"])
+kill_shim = os.path.join(d, "journalctl-kill")
+with open(kill_shim, "w", encoding="utf-8") as handle:
+    handle.write('#!/bin/sh\nprintf "journal before kill\\n"\nkill -9 $$\n')
+os.chmod(kill_shim, 0o700)
+kill_run = cli("--source", "journal", "--unit", "xmrig", "--journalctl", kill_shim, "--ring", os.path.join(d, "journal-kill.jsonl"), "--max-bytes", "4096")
+check("a journal follow killed by a signal exits non-zero (#691)", lambda: kill_run.returncode != 0)
+
+
+class StopFollow(Exception):
+    pass
+
+
+def lines_of(path):
+    return [e["line"] for e in read_raw(path)] if os.path.exists(path) else []
+
+
+def rewrite(path, text):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def append_to(path, text):
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def follow(path, ring, steps):
+    pending = iter(steps)
+
+    def fake_sleep(_seconds):
+        step = next(pending, None)
+        if step is None:
+            raise StopFollow()
+        step()
+
+    real_sleep = time.sleep
+    time.sleep = fake_sleep
+    try:
+        m["_follow_file"](path, ring, 4096, 0, False)
+    except StopFollow:
+        pass
+    finally:
+        time.sleep = real_sleep
+
+
+follow_dir = os.path.join(d, "follow")
+os.makedirs(follow_dir, exist_ok=True)
+start_log = os.path.join(follow_dir, "start.log")
+rewrite(start_log, "old one\nold two\n")
+start_ring = os.path.join(follow_dir, "start.jsonl")
+follow(start_log, start_ring, [lambda: append_to(start_log, "new one\n")])
+check("a file follow starts at the end and does not re-append old lines (#691)", lambda: lines_of(start_ring) == ["new one"])
+
+trunc_log = os.path.join(follow_dir, "trunc.log")
+rewrite(trunc_log, "first one\nfirst two\n")
+trunc_ring = os.path.join(follow_dir, "trunc.jsonl")
+follow(trunc_log, trunc_ring, [lambda: rewrite(trunc_log, "after truncate\n")])
+check("a file follow that finds the file truncated reads it again from the top (#691)", lambda: lines_of(trunc_ring) == ["after truncate"])
+
+partial_log = os.path.join(follow_dir, "partial.log")
+rewrite(partial_log, "")
+partial_ring = os.path.join(follow_dir, "partial.jsonl")
+follow(partial_log, partial_ring, [lambda: append_to(partial_log, "half"), lambda: append_to(partial_log, " line\n")])
+check("a line completed across two polls is stored whole, once (#691)", lambda: lines_of(partial_ring) == ["half line"])
+
+stuck_ring = os.path.join(d, "stuck.jsonl")
+os.makedirs(stuck_ring + ".tmp", exist_ok=True)
+stuck_err = io.StringIO()
+with contextlib.redirect_stderr(stuck_err):
+    for i in range(12):
+        m["append_entry"](stuck_ring, 1000, "stuck line %02d %s" % (i, "-" * 60), ts=slack_ts)
+stuck_entries, _, stuck_lost = m["read_ring"](stuck_ring, 0)
+check("a compaction that cannot write its copy still holds the byte bound (#691)", lambda: os.path.getsize(stuck_ring) <= 1000)
+check("a compaction that cannot write its copy is reported, not swallowed (#691)", lambda: "compaction could not use" in stuck_err.getvalue())
+check("a compaction that cannot write its copy keeps the newest entries in order and reports the loss (#691)", lambda: (
+    [e["seq"] for e in stuck_entries] == list(range(stuck_entries[0]["seq"], 13))
+    and stuck_entries[-1]["line"].startswith("stuck line 11")
+    and stuck_lost == stuck_entries[0]["seq"] - 1 > 0
+))
+
+blocked_ring = os.path.join(d, "blocked-state.jsonl")
+os.makedirs(blocked_ring + ".state.json.tmp", exist_ok=True)
+blocked_raised = 0
+for i in range(14):
+    try:
+        m["append_entry"](blocked_ring, 1000, "blocked line %02d %s" % (i, "-" * 60), ts=slack_ts)
+    except OSError:
+        blocked_raised += 1
+check("a state file that cannot be saved still holds the byte bound (#691)", lambda: blocked_raised > 0 and os.path.getsize(blocked_ring) <= 1000)
 
 with open(os.path.join(out, "results"), "w", encoding="utf-8") as handle:
     handle.write("\n".join(rows) + "\n")

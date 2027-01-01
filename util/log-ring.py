@@ -110,6 +110,20 @@ def _rebuild_state(ring_path):
     return {"next_seq": top + 1, "total": top, "oldest_seq": entries[0]["seq"]}
 
 
+def _write_entries(handle, entries):
+    for entry in entries:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def _rewrite_in_place(ring_path, tmp, entries):
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    with open(ring_path, "w", encoding="utf-8") as handle:
+        _write_entries(handle, entries)
+
+
 def _compact(ring_path, state, max_bytes):
     entries = _scan(ring_path)
     if not entries:
@@ -123,12 +137,14 @@ def _compact(ring_path, state, max_bytes):
         drop += 1
     kept = entries[drop:]
     tmp = ring_path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        for entry in kept:
-            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    os.replace(tmp, ring_path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            _write_entries(handle, kept)
+        os.replace(tmp, ring_path)
+    except OSError as error:
+        _rewrite_in_place(ring_path, tmp, kept)
+        sys.stderr.write("log-ring: compaction could not use %s (%s); rewrote the ring in place with %d entries\n" % (tmp, error, len(kept)))
     state["oldest_seq"] = kept[0]["seq"]
-    _save_state(ring_path, state)
 
 
 def append_entry(ring_path, max_bytes, line, ts=None):
@@ -156,12 +172,9 @@ def append_entry(ring_path, max_bytes, line, ts=None):
     state["next_seq"] += 1
     state["total"] += 1
     state["oldest_seq"] = entry["seq"] if state["total"] == 1 else min(state["oldest_seq"], entry["seq"])
+    if os.path.getsize(ring_path) > max_bytes:
+        _compact(ring_path, state, max_bytes)
     _save_state(ring_path, state)
-    try:
-        if os.path.getsize(ring_path) > max_bytes:
-            _compact(ring_path, state, max_bytes)
-    except OSError:
-        pass
     return entry
 
 
@@ -210,7 +223,7 @@ def _journal_lines(unit, journalctl, follow):
     args = [journalctl, "-u", unit, "--no-pager", "-o", "cat"]
     if follow:
         args.extend(["-n", "0", "-f"])
-    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE)
     try:
         for raw in proc.stdout:
             yield raw.rstrip(b"\n")
@@ -243,6 +256,9 @@ def main(argv=None):
         for raw in _journal_lines(args.unit, args.journalctl, not args.drain):
             if raw:
                 append_entry(args.ring, args.max_bytes, raw)
+        if not args.drain:
+            sys.stderr.write("log-ring: journal follow ended; exiting so systemd restarts the writer\n")
+            return 1
     return 0
 
 
