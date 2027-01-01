@@ -7,7 +7,7 @@ All notable changes to RigForge are documented here. The format is based on
 
 ## [Unreleased]
 
-## [1.20.0] - 2026-12-30
+## [1.20.0] - 2027-01-01
 
 ### Upgrade notes
 
@@ -33,6 +33,8 @@ All notable changes to RigForge are documented here. The format is based on
   The release carries a `.deb`, and there is a Homebrew tap for macOS. Its formula does not install the build tools yet, so use a git clone for a new install on a Mac (#787). Installing changes nothing until you run `rigforge setup`. A later update of the `.deb` runs the RigForge upgrade by itself, which can rebuild and restart the miner. `upgrade`, dependency handling and remote upgrades recognize a packaged install. The signed apt feed is not live yet; [Getting Started › Choose an install route](docs/getting-started.md#choose-an-install-route) says what works today.
 - **State can live apart from the code (#780, #781, #826).**
   `RIGFORGE_LIB` and `RIGFORGE_STATE` name the two folders. Package installs use them; a git checkout behaves as before.
+- **An appliance rig counts and logs its outgoing connections (#796, #910).**
+  `setup` loads the audit table that the appliance image carries. It blocks nothing.
 - **Per-thread CPU pins and topology evidence (#531, #773).**
   An explicit `xmrig.cpu.rx` list with one CPU per thread is accepted. A list longer than the `threads` cap, or than the thread count XMRig picks by itself, is cut to its first entries. The support bundle includes the hardware topology that XMRig saw.
 - **Changes replaced before they ran are reported as `superseded` (#817, #961).**
@@ -54,11 +56,11 @@ All notable changes to RigForge are documented here. The format is based on
 ### Security
 
 - **Secrets stay out of program arguments, messages and world-readable files.**
-  Pool settings, the API token and staged pool passwords no longer pass through `jq` arguments (#884, #900). A rejected token, or an address in `config.json` that contains a user name or password, is no longer repeated in the error (#886, #888). The question for the pool address in the first `setup` still shows an address that it rejects. RigForge creates and restores `config.json` readable by its owner only (#837, #838, #900). `setup` and `upgrade` also try this on an existing file; check it with `ls -l config.json`.
+  Pool passwords and the API token no longer pass through `jq` arguments (#884, #900). Pool addresses, pool user names and proxies still do. A rejected token, or an address in `config.json` that contains a user name or password, is no longer repeated in the error (#886, #888). The question for the pool address in the first `setup` still shows an address that it rejects. RigForge creates and restores `config.json` readable by its owner only (#837, #838, #900). `setup` and `upgrade` also try this on an existing file; check it with `ls -l config.json`.
 - **The API token goes to the miner's API port only while the miner runs (#838).** It used to go there every 15 seconds, also with the miner stopped.
 - **A control change to a pool's proxy must send the pool password again (#895).** Otherwise a changed proxy could have received a stored password.
 - **Root checks more of the names it uses inside folders that another account can write.**
-  More privileged steps check the control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config before they use them (#837, #883, #887, #900). `backup` and `support-bundle` do not replace an existing archive or write it through a link (#978, #981), and a support bundle leaves out a miner log or tuning file that is a link (#948). Run `restore` with `sudo` only where root alone can change the folder of `config.json`. The API firewall rules live in the root-owned unit folder (#895).
+  More privileged steps check the control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config before they use them (#837, #883, #887, #900). `backup` and `support-bundle` do not replace an existing archive or write it through a link (#978, #981). Both leave out a tuning file that is a link, and a support bundle also a miner log that is one (#948, #997). Run `restore` with `sudo` only where root alone can change the folder of `config.json`. The API firewall rules live in the root-owned unit folder (#895).
 - **The control port blocks an address after ten wrong tokens in a minute (#699).** It then answers 429 to every request from that address, also with the right token, until the minute has passed. It works from the next `setup` or `upgrade` on, which renews the control unit.
 - **A slow client can no longer hold the feed server or the control receiver (#889).** A request must arrive within ten seconds.
 
@@ -74,8 +76,9 @@ All notable changes to RigForge are documented here. The format is based on
 - **RigForge refuses to edit a GRUB line it cannot parse and keeps the first backup (#813, #830).** The rewrite used to drop kernel parameters from such a line.
 - **A remote upgrade that could not fetch says so, and an unfinished install is run again (#816, #840).** Files that a remote upgrade creates belong to the owner of the checkout (#798, #800).
 - **The control receiver refuses more invalid values at once (#821, #942).**
-  It answers 400 to a `max_temp_c` written with spaces or with digits other than 0 to 9, and to `NaN` or `Infinity`. Other invalid values, such as `watchdog_interval_min` 0, still get 202 first and the status `rejected` afterwards.
+  It answers 400 to a `max_temp_c` written with spaces or with digits other than 0 to 9, and to `NaN` or `Infinity`. Some other invalid values, such as `watchdog_interval_min` 0, still get 202 first and the status `rejected` afterwards.
 - **`api-refresh` reports a failed write, and `restore` saves the current `config.json` before it replaces it (#820, #841).**
+- **An interrupted `restore` no longer leaves a half-written tuning file (#996).**
 - **HugePages are sized correctly when the L3 cache is printed in GiB (#819, #831).**
 - **`uninstall` switches off each service on its own (#663, #742).**
   One missing unit file used to leave the others enabled, and they showed as not found after a reboot.

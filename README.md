@@ -134,7 +134,7 @@ See [SECURITY.md › Release integrity](SECURITY.md#release-integrity) for what 
 doesn't prove — deploying from a git checkout at the release tag is the stronger anchor.
 
 **Prefer `apt` or `brew`?** Debian and Ubuntu installs can track releases through the project's signed
-apt repository, and macOS through the Homebrew tap. The route table, the signing-key and tap commands
+apt repository. The Homebrew tap for macOS is not for a new install yet; use a git clone there. The route table, the signing-key and tap commands
 (check the key against [`packaging/apt/fingerprint`](packaging/apt/fingerprint)), upgrade,
 hold, remove and purge, the Tor recipes and the support matrix are in
 [Getting Started › Choose an install route](docs/getting-started.md#choose-an-install-route). A first
