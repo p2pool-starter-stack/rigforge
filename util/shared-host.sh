@@ -220,6 +220,14 @@ _shared_host_run() {
         "$(_lib_dir)/rigforge.sh" shared-host-run "$@"
 }
 
+_compile_build_fail() {
+    if [ "${_COMPILE_STOPPED_MINER:-0}" = 1 ] && ! _control_restart_hot; then
+        log "Shared host: build failed - restarting the miner on the previous build."
+        sudo systemctl start "$SERVICE_NAME.service" || warn "Shared host: build failed and restarting the miner on the previous build also failed; start it by hand."
+    fi
+    return 1
+}
+
 _shared_host_exec() {
     IFS= read -r -d '' TUNE_POWER_CMD || error "Missing shared-host helper context; refusing to run."
     export TUNE_POWER_CMD

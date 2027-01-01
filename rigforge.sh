@@ -955,13 +955,6 @@ compile_xmrig() {
     _activate_xmrig_build || _compile_build_fail
 }
 
-_compile_build_fail() {
-    if [ "${_COMPILE_STOPPED_MINER:-0}" = 1 ] && ! _control_restart_hot; then
-        log "Shared host: build failed - restarting the miner on the previous build."
-        sudo systemctl start "$SERVICE_NAME.service" || warn "Shared host: build failed and restarting the miner on the previous build also failed; start it by hand."
-    fi
-    return 1
-}
 # --- Setup: XMRig config generation (CPU / NUMA / MSR layout) ---
 
 _config_render_fail() {
