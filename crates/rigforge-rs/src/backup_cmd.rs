@@ -259,6 +259,18 @@ fn stage_copy(source: &Path, dest: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn publish(temp: &Path, archive: &Path) -> std::io::Result<()> {
+    if fs::hard_link(temp, archive).is_ok() {
+        return Ok(());
+    }
+    if !fs::symlink_metadata(temp).is_ok_and(|meta| meta.file_type().is_file())
+        || fs::symlink_metadata(archive).is_ok()
+    {
+        return Err(std::io::Error::other("could not publish the archive"));
+    }
+    fs::rename(temp, archive)
+}
+
 fn version_line(text: &[u8]) -> Vec<u8> {
     text.strip_suffix(b"\n").unwrap_or(text).to_vec()
 }
@@ -321,8 +333,52 @@ fn write_archive(stage: &Path, archive: &Path) -> std::io::Result<()> {
                 "archive already exists",
             ));
         }
-        fs::hard_link(&temp, archive)
+        publish(&temp, archive)
     })();
     let _ = fs::remove_file(&temp);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn publish_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rigforge-backup-publish-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("publish dir");
+        dir
+    }
+
+    #[test]
+    fn publish_links_the_temp_into_place() {
+        let dir = publish_dir("link");
+        let temp = dir.join(".rigforge-backup.temp");
+        let archive = dir.join("rigforge-backup-20260101-000000.tar.gz");
+        fs::write(&temp, b"archive").expect("temp");
+        publish(&temp, &archive).expect("publish");
+        assert_eq!(fs::read(&archive).expect("archive"), b"archive");
+        assert!(temp.exists(), "caller removes the temp");
+    }
+
+    #[test]
+    fn publish_refuses_an_existing_archive() {
+        let dir = publish_dir("exists");
+        let temp = dir.join(".rigforge-backup.temp");
+        let archive = dir.join("rigforge-backup-20260101-000000.tar.gz");
+        fs::write(&temp, b"new").expect("temp");
+        fs::write(&archive, b"keep").expect("archive");
+        assert!(publish(&temp, &archive).is_err());
+        assert_eq!(fs::read(&archive).expect("archive"), b"keep");
+    }
+
+    #[test]
+    fn publish_refuses_a_non_file_temp() {
+        let dir = publish_dir("nonfile");
+        let temp = dir.join(".rigforge-backup.temp");
+        let archive = dir.join("rigforge-backup-20260101-000000.tar.gz");
+        fs::create_dir(&temp).expect("temp dir");
+        assert!(publish(&temp, &archive).is_err());
+        assert!(!archive.exists());
+    }
 }

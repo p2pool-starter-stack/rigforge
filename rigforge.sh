@@ -3451,6 +3451,7 @@ backup() {
                 included="$included $f"
             else
                 rm -f "$STAGE_DIR/$f"
+                [ -L "$wr/$f" ] || [ ! -f "$wr/$f" ] || error "Could not stage $f"
             fi
         fi
     done
