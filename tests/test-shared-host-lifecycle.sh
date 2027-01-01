@@ -189,6 +189,80 @@ printf 'MemTotal: 16777216 kB\n' >"$D/meminfo16"
 [ "$(head -n1 "$D/compile-calls")" = "stop $SERVICE_NAME.service" ] || fail 'shared build started beside a running miner'
 grep -qFx 'make -j1' "$D/compile-calls" || fail 'shared build parallelism exceeded the memory ceiling'
 
+compile_fail_case() {
+    : >"$D/compile-calls"
+    rm -f "$WORKER_ROOT/watchdog.thermal-hold"
+    [ "$3" = yes ] && touch "$WORKER_ROOT/watchdog.thermal-hold"
+    (
+        make_rc="$1" is_active_rc="$2"
+        git() {
+            case "$1" in
+            clone)
+                mkdir -p xmrig.new/src
+                printf 'constexpr const int kDefaultDonateLevel = 1;\nconstexpr const int kMinimumDonateLevel = 1;\n' >xmrig.new/src/donate.h
+                ;;
+            -C) printf '%s\n' "$XMRIG_COMMIT" ;;
+            esac
+        }
+        nproc() { printf '8\n'; }
+        systemctl() {
+            case "$1" in
+            is-active) return "$is_active_rc" ;;
+            stop) printf 'stop %s\n' "$2" >>"$D/compile-calls" ;;
+            start) printf 'start %s\n' "$2" >>"$D/compile-calls" ;;
+            esac
+        }
+        _shared_host_run() {
+            printf '%s\n' "$*" >>"$D/compile-calls"
+            [ "$1" = make ] && return "$make_rc"
+            return 0
+        }
+        generate_xmrig_config() { :; }
+        _activate_xmrig_build() { :; }
+        set +e
+        MEMINFO="$D/meminfo16" RIGFORGE_APPLIANCE=0 SHARED_HOST=true SHARED_MEMORY_MAX_MB=3072 XMRIG_REBUILD=true XMRIG_VERSION=v0 XMRIG_COMMIT=fixture DONATION=3 compile_xmrig >/dev/null
+        rc=$?
+        [ "$rc" -ne 0 ] || printf 'unexpected success\n' >>"$D/compile-calls"
+    )
+    if [ "$4" = yes ]; then
+        grep -qFx "start $SERVICE_NAME.service" "$D/compile-calls" || fail 'failed shared build did not restart the miner it stopped'
+    else
+        if grep -qFx "start $SERVICE_NAME.service" "$D/compile-calls"; then fail 'failed shared build restarted a miner it did not stop or that was thermally held'; fi
+    fi
+}
+compile_fail_case 1 0 no yes
+compile_fail_case 1 1 no no
+compile_fail_case 1 0 yes no
+
+rollback_env_case() {
+    local d
+    d=$(mktemp -d "$D/curbenv.XXXXXX")
+    mkdir -p "$d/state/spool" "$d/processing"
+    mkdir -m 700 "$d/upgrade-state"
+    chmod 700 "$d/processing"
+    printf '1.0.0' >"$d/VERSION"
+    printf '{"pools":[{"url":"h:3333"}]}\n' >"$d/config.json"
+    printf '{"version":"v9.9.9"}\n' >"$d/state/spool/upgrade-abc123def4567890.json"
+    ROLLBACK_D="$d" ROLLBACK_SCRIPT="$SCRIPT" bash -c '
+        RIGFORGE_HOME="$(dirname "$ROLLBACK_SCRIPT")"
+        RIGFORGE_APPLIANCE=0
+        source "$ROLLBACK_SCRIPT"
+        OS_TYPE=Linux SCRIPT_DIR="$ROLLBACK_D" CONFIG_JSON="$ROLLBACK_D/config.json"
+        RIGFORGE_CONTROL_STATE="$ROLLBACK_D/state" RIGFORGE_CONTROL_PROCESSING="$ROLLBACK_D/processing" RIGFORGE_CONTROL_UPGRADE_STATE="$ROLLBACK_D/upgrade-state"
+        CONTROL_UPGRADE_MIN_INTERVAL=0 UDO=0
+        _control_upgrade_do() { UDO=$((UDO + 1)); printf "%s\n" "${RIGFORGE_UPGRADE_WAS_ACTIVE:-unset}" >>"$ROLLBACK_D/udo-env"; [ "$UDO" -eq 1 ] && return 1; return 0; }
+        _wait_miner_live() { return 0; }
+        systemctl() { return 0; }
+        stat() { case "$*" in *"%u:%g:%a:%h"*) echo 0:0:600:1 ;; *"%u:%g:%a"*) echo 0:0:700 ;; *) /usr/bin/stat "$@" ;; esac; }
+        git() { case "$*" in *describe*) echo v0.0.1 ;; *rev-parse*) echo deadbeefcafe ;; *) return 0 ;; esac; }
+        set +e
+        control_upgrade >/dev/null 2>&1
+    '
+    [ "$(jq -r .status "$d/state/status.json" 2>/dev/null)" = rolled_back ] || fail 'rollback with a running pre-upgrade miner did not report rolled_back'
+    [ "$(tr '\n' ',' <"$d/udo-env" 2>/dev/null)" = 'unset,yes,' ] || fail 'rollback did not carry the pre-upgrade running state'
+}
+rollback_env_case
+
 printf 'external slice\n' >"$SYSTEMD_DIR/rigforge.slice"
 _shared_host_remove
 [ -f "$SYSTEMD_DIR/rigforge.slice" ] || fail 'unowned slice was removed'

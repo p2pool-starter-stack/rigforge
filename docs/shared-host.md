@@ -43,8 +43,10 @@ periodic autotune only perform the limited prefetch work supported by the profil
 A rebuild during setup or `upgrade` sizes compiler parallelism from `memory_max_mb` (one job per
 2 GiB, at least one) instead of host RAM, and stops a running miner first so the compiler has the
 whole ceiling. Setup restarts the miner after the rebuild; `upgrade` restarts it when it was running
-before. If setup or `upgrade` fails after the build has stopped the miner, the miner stays stopped;
-fix the cause and run `sudo ./rigforge.sh start`.
+before. If the build fails after the rebuild stopped a running miner, the miner starts again on the
+previous build (unless the thermal protection has taken a hold); a remote upgrade that fails this
+way rolls back with the same pre-upgrade running state, so a miner that was running before the
+upgrade runs again and one that was deliberately stopped stays stopped.
 
 The existing `miner_user` choice remains in force (root when omitted). The unit drops capabilities,
 uses `Nice=19` with CPU weight 10, and disables automatic restart so a failed budget check or memory
