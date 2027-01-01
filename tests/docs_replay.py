@@ -157,7 +157,10 @@ def source_commit(root):
 
 
 def previous_release(root, url, commit):
-    result = subprocess.run(["git", "ls-remote", "--tags", url], capture_output=True, text=True, timeout=60)
+    try:
+        result = subprocess.run(["git", "ls-remote", "--tags", url], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PlatformError("published tags are unavailable") from exc
     if result.returncode:
         raise PlatformError("published tags are unavailable")
     tags = {}

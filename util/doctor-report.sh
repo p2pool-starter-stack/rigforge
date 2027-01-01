@@ -60,8 +60,8 @@ _bundle_regular() {
         my @o = stat($h);
         @p && @o && -f $h && "@p[0,1]" eq "@o[0,1]" or exit 2;
         open(STDIN, "<&", $h) or exit 3;
-        exec @ARGV;
-        exit 3' "$@"
+        exec { $ARGV[0] } @ARGV;
+        exit 3' -- "$@"
 }
 
 _bundle_member() {

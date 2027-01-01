@@ -395,8 +395,9 @@ requires `main`'s formula to pin the tag, so an older tag fails by design.
 
 While the formula is held at v1.19.0 (#787), a hand run for a later `vX.Y.Z` reports the brew tap legs
 failed (`the tap formula pins v1.19.0, not vX.Y.Z`) and opens `Release verification failed: vX.Y.Z`.
-Those legs say nothing about the publish: judge the run by its apt and brew release asset legs, and
-close the issue only when they passed. A push to `main` that changes `Formula/rigforge.rb` runs the
+Those legs say nothing about the publish. Nor do the apt legs while the feed is not live
+(`packaging/apt/fingerprint` reads `pending-key-generation`). Judge the run by its brew release asset
+legs, and by its apt legs once the feed is live, and close the issue only when those passed. A push to `main` that changes `Formula/rigforge.rb` runs the
 tap legs for the tag the formula pins, so it checks v1.19.0, not the new release.
 
 ## Notes

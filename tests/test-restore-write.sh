@@ -32,8 +32,11 @@ out=$(
 
 mkdir -p "$TEST_DIR/perl"
 printf '%s\n' 'BEGIN {' \
-    '    *CORE::GLOBAL::lstat = sub { $ENV{FAIL_STAT} eq "path" ? () : CORE::lstat($_[0]) };' \
-    '    *CORE::GLOBAL::stat = sub { $ENV{FAIL_STAT} eq "fd" ? () : CORE::stat($_[0]) };' \
+    '    *CORE::GLOBAL::lstat = sub {' \
+    '        if ($ENV{FAIL_STAT} eq "swap") { unlink $_[0]; open my $h, ">", $_[0]; print $h "other\n" }' \
+    '        $ENV{FAIL_STAT} =~ /^(path|both)$/ ? () : CORE::lstat($_[0]);' \
+    '    };' \
+    '    *CORE::GLOBAL::stat = sub { $ENV{FAIL_STAT} =~ /^(fd|both)$/ ? () : CORE::stat($_[0]) };' \
     '}' '1;' >"$TEST_DIR/perl/FailStat.pm"
 failed_stat() {
     local out rc
@@ -44,10 +47,20 @@ failed_stat() {
         printf '%s\n' "$TUNE" >"$TEST_DIR/regular"
         FAIL_STAT=$1 PERL5LIB="$TEST_DIR/perl" PERL5OPT=-MFailStat _bundle_regular "$TEST_DIR/regular" cat
     ) && rc=0 || rc=$?
-    [ "$rc|$out" = "2|" ] || bad "a file was read although the $1 metadata read failed: rc=$rc out=$out"
+    [ "$rc|$out" = "2|" ] || bad "a file was read although the identity check had to refuse it ($1): rc=$rc out=$out"
 }
 failed_stat path
 failed_stat fd
+failed_stat both
+failed_stat swap
+
+shell_words=$(
+    source "$SCRIPT" >/dev/null 2>&1
+    set +eE
+    trap - ERR
+    cd "$TEST_DIR" && printf 'dashed\n' >-n && _bundle_regular -n cat && _bundle_regular regular 'echo shell; false'
+) || true
+[ "$shell_words" = dashed ] || bad "a file name or command word was taken for a switch or a shell line: $shell_words"
 
 swapped() {
     local f="$TEST_DIR/swap-$1" rc=0 pid i
@@ -348,5 +361,25 @@ bundle_missing_miner() {
     esac
 }
 bundle_missing_miner
+
+bundle_linked_records() {
+    local fr="$TEST_DIR/fr-bundle-link" x="$TEST_DIR/fr-bundle-link/x" RC=0
+    mkdir -p "$x" "$fr/data/worker/xmrig/build"
+    cp "$ROOT/VERSION" "$fr/"
+    printf '%s\n' "$CFG" >"$fr/config.json"
+    printf '{"marker":"outside"}\n' >"$fr/outside.json"
+    printf '{"seed":"ab","hash":"0123456789abcdef","verdict":"verified","id":"outside"}\n' >"$fr/outside-bench.json"
+    ln -s "$fr/outside.json" "$fr/data/worker/xmrig/build/config.json"
+    ln -s "$fr/outside-bench.json" "$fr/data/worker/rigforge-bench.json"
+    OUT=$(cd "$fr" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" "$BASH" "$SCRIPT" support-bundle </dev/null 2>&1) || RC=$?
+    [ "$RC" -eq 0 ] || bad "support-bundle: failed with linked records: $OUT"
+    tar -xzf "$fr"/rigforge-support-*.tar.gz -C "$x"
+    [ ! -e "$x/xmrig-config.redacted.json" ] && [ ! -e "$x/xmrig-logging.json" ] && [ ! -e "$x/rigforge-bench.json" ] || bad "support-bundle: followed a link in the worker folder"
+    jq -e '.not_collected | index("xmrig-config.redacted.json(not-regular-file)") and index("rigforge-bench.json(absent-or-invalid)")' "$x/manifest.json" >/dev/null || bad "support-bundle: the manifest does not name the linked records"
+    case "$OUT" in
+    *"rigforge aborted"*) bad "support-bundle: printed an abort footer: $OUT" ;;
+    esac
+}
+bundle_linked_records
 
 exit "$FAIL"
