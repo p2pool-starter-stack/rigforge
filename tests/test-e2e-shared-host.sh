@@ -92,9 +92,17 @@ UP_UNIT=xmrig
 refuses "a miner still active after the stop"
 UP_UNIT="" LOST_UNIT=xmrig
 refuses "an unreadable miner state"
-LOST_UNIT="" UP_UNIT=rigforge-build-4242-make.service
-refuses "a build unit still active"
+LOST_UNIT=""
+for step in cmake make; do
+    UP_UNIT="rigforge-build-4242-$step.service"
+    refuses "a $step unit still active"
+done
 UP_UNIT=""
+cat() {
+    case "$1" in */upgrades) return 1 ;; *) command cat "$@" ;; esac
+}
+refuses "an unreadable upgrade record"
+unset -f cat
 grep() { return 2; }
 refuses "a failed archive comparison"
 unset -f grep
@@ -144,12 +152,37 @@ for broken in tree build.log root-guard; do
     }
     check "a failed copy back of $broken fails the restore" eval '! _shared_host_restore_build'
     unset -f cp
+    [ "$broken" != tree ] || check "a failed copy back of the tree leaves the live build" holds "$W/xmrig/build/xmrig" new
     check "a failed copy back of $broken keeps the recovery copy" holds "$_SHARED_SAVED/tree/build/xmrig" old
+done
+_SHARED_MARKER_OWNED=1
+mkdir "$W/.rigforge-shared-host"
+for stuck in xmrig.new xmrig xmrig-new .rigforge-shared-host; do
+    rm() {
+        case "$*" in *"/$stuck") return 1 ;; *) command rm "$@" ;; esac
+    }
+    check "a failed removal of $stuck fails the restore" eval '! _shared_host_restore_build'
+    unset -f rm
+    check "a failed removal of $stuck keeps the recovery copy" holds "$_SHARED_SAVED/tree/build/xmrig" old
+    check "a failed removal of $stuck nests no tree" absent "$W/xmrig/tree"
+    check "a failed removal of $stuck nests no staged tree" absent "$W/xmrig/xmrig.new"
 done
 check "a second restore then succeeds" _shared_host_restore_build
 check "the original build.log is back" holds "$W/build.log" before
 check "the original guard record is back" holds "$D/guard" kept
 check "an existing archive stays" [ -d "$W/xmrig-keep" ]
+check "the run's own marker is removed" absent "$W/.rigforge-shared-host"
+_SHARED_MARKER_OWNED=0
+
+rig
+mkdir "$W/xmrig-keep"
+_shared_host_save_build "$W"
+rebuild
+ln -s "$W" "$D/link"
+_SHARED_SAVED="$D/link/.saved"
+check "a restore through another path to the worker succeeds" _shared_host_restore_build
+check "a restore through another path keeps the existing archive" [ -d "$W/xmrig-keep" ]
+check "a restore through another path removes the run's archive" absent "$W/xmrig-new"
 
 rig
 _shared_host_save_build "$W"
@@ -168,6 +201,10 @@ check "the unit is named after this upgrade" [ "$_SHARED_UNIT" = "rigforge-build
 check "the upgrade is recorded for cleanup" holds "$_SHARED_SAVED/upgrades" "$_SHARED_PID"
 echo new >"$W/xmrig/build/xmrig"
 check "a restore is refused while this upgrade still runs" eval '! _shared_host_restore_build'
+ln -s "$D" "$D/alias"
+RIGFORGE="$D/alias/upgrade"
+check "a restore is refused when the upgrade was started by another path" eval '! _shared_host_restore_build'
+RIGFORGE="$D/upgrade"
 check "the running upgrade's tree is not replaced" holds "$W/xmrig/build/xmrig" new
 kill "$_SHARED_PID" 2>/dev/null
 wait "$_SHARED_PID" 2>/dev/null

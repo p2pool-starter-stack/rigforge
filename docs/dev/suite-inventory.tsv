@@ -283,7 +283,7 @@ make	tests/test-stock-home-report.sh	Makefile	test-suite	-	12
 make	tests/test-docs-replay.py	Makefile	test-suite	-	18
 make	tests/test-api-allowlist-probe.sh	Makefile	test-suite	-	-
 make	tests/test-e2e-docs-guest.sh	Makefile	test-suite	-	150
-make	tests/test-e2e-shared-host.sh	Makefile	test-suite	-	124
+make	tests/test-e2e-shared-host.sh	Makefile	test-suite	-	156
 make	tests/test-control-readiness.py	Makefile	test-suite	-	3
 make	tests/test-worker-proof.py	Makefile	test-suite	-	24
 make	tests/test-serve-poll.py	Makefile	test-suite	-	3
