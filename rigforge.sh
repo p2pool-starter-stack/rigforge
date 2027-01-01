@@ -955,8 +955,6 @@ compile_xmrig() {
     _activate_xmrig_build || _compile_build_fail
 }
 
-# --- Setup: XMRig config generation (CPU / NUMA / MSR layout) ---
-
 _config_render_fail() {
     rm -f "$1"
     [ -n "${3:-}" ] || [ -z "$1" ] || rm -f "$1.bak"
