@@ -896,11 +896,12 @@ How a change flows:
    so the master `ACCESS_TOKEN` always has at least 10 requests a minute left from an address
    that is not itself over its limit. A request over a limit gets `429` with the seconds to wait
    in its `error` text. A request is counted once its token is valid, holds the update scope and,
-   for a route that starts an update, finds no update in flight. It is counted before the route
+   for the two `POST` routes, finds no update in flight. It is counted before the route
    does its work, so a poll answered `200`, `503` or `500` all count, and a client that polls
-   before the first record exists can still reach `429`. Requests answered `401`, `403`, `409` or
-   `429` are not counted: a missing or wrong token is the failed-authentication limit's business.
-   After that limit, the checks run in this order: `401`, `403`, `409`, `429`. Status polls have
+   before the first record exists can still reach `429`. A refusal by the route itself counts too,
+   such as a `400`, or the `409` for an update check in flight. The checks before the count refuse
+   without counting. After the failed-authentication limit they run in this order: `401`, `403` for
+   a token without the scope, `409` for an update in flight, `429`. Status polls have
    no `409`. The counters are not persisted: they start empty whenever the receiver starts,
    including after a reboot, and hold at most 110 timestamps.
 

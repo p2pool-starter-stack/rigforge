@@ -151,6 +151,8 @@ with tempfile.TemporaryDirectory() as d:
         assert call("/restart", MASTER)[0] == 202 and not staged("update-check-")
         assert call("/update-check", MASTER)[0] == 202, "a staged restart neither blocks nor is blocked by an update check"
         assert call("/restart", MASTER)[0] == 409 and call("/restart", MASTER)[1]["error"] == "a restart is already in flight"
+        codes = [call("/update-check", MASTER)[0] for _ in range(21)]
+        assert set(codes) <= {409, 429} and codes[-1] == 429, codes
     finally:
         proc.terminate()
         err = proc.communicate(timeout=5)[1].decode()
