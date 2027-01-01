@@ -125,14 +125,14 @@ _shared_host_restore_file() {
 
 _shared_host_save_build() {
     local part="$_SHARED_SAVED.partial"
-    rm -rf "$part" && mkdir "$part" && cp -a "$1/xmrig" "$part/xmrig" || return 1
+    rm -rf "$part" && mkdir "$part" && cp -a "$1/xmrig" "$part/tree" || return 1
     _shared_host_save_file "$1/build.log" "$part/build.log" || return 1
     _shared_host_save_file "$_SHARED_GUARD" "$part/root-guard" || return 1
     find "$1" -maxdepth 1 -name 'xmrig-*' >"$part/archives" && mv "$part" "$_SHARED_SAVED"
 }
 
 _shared_host_snapshot_complete() {
-    [ -f "$1/xmrig/build/xmrig" ] && [ -f "$1/archives" ] &&
+    [ -f "$1/tree/build/xmrig" ] && [ -f "$1/archives" ] &&
         { [ -f "$1/build.log" ] || [ -f "$1/build.log.absent" ]; } &&
         { [ -f "$1/root-guard" ] || [ -f "$1/root-guard.absent" ]; }
 }
@@ -163,7 +163,7 @@ _shared_host_restore_build() {
         done <"$saved/upgrades"
     fi
     "$RIGFORGE" stop >/dev/null 2>&1 || true
-    rm -rf "$worker/xmrig" "$worker/xmrig.new" && cp -a "$saved/xmrig" "$worker/xmrig" || return 1
+    rm -rf "$worker/xmrig" "$worker/xmrig.new" && cp -a "$saved/tree" "$worker/xmrig" || return 1
     _shared_host_restore_file "$saved/build.log" "$worker/build.log" || return 1
     _shared_host_restore_file "$saved/root-guard" "$_SHARED_GUARD" || return 1
     while IFS= read -r dir; do

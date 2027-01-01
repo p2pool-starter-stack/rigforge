@@ -38,7 +38,7 @@ rebuild() {
     mkdir "$W/xmrig-new"
 }
 
-for lost in archives build.log.absent root-guard.absent xmrig; do
+for lost in archives build.log.absent root-guard.absent tree; do
     rig
     mkdir "$W/xmrig-keep"
     _shared_host_save_build "$W"
@@ -54,7 +54,10 @@ for lost in archives build.log.absent root-guard.absent xmrig; do
 done
 
 rig
+echo '{}' >"$W/xmrig/build/config.json"
 _shared_host_save_build "$W"
+check "the saved copy is not mistaken for a worker tree" \
+    eval '[ "$(find "$W" -path "*/xmrig/build/config.json")" = "$W/xmrig/build/config.json" ]'
 rebuild
 echo 4242 >"$_SHARED_SAVED/upgrades"
 check "restore from a complete copy succeeds" _shared_host_restore_build
@@ -72,13 +75,13 @@ echo kept >"$D/guard"
 mkdir "$W/xmrig-keep"
 _shared_host_save_build "$W"
 rebuild
-for broken in xmrig build.log root-guard; do
+for broken in tree build.log root-guard; do
     cp() {
         case "$2" in */"$broken") return 1 ;; *) command cp "$@" ;; esac
     }
     check "a failed copy back of $broken fails the restore" eval '! _shared_host_restore_build'
     unset -f cp
-    check "a failed copy back of $broken keeps the recovery copy" holds "$_SHARED_SAVED/xmrig/build/xmrig" old
+    check "a failed copy back of $broken keeps the recovery copy" holds "$_SHARED_SAVED/tree/build/xmrig" old
 done
 check "a second restore then succeeds" _shared_host_restore_build
 check "the original build.log is back" holds "$W/build.log" before
