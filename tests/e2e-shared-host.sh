@@ -25,11 +25,148 @@ _shared_host_wait_share() {
     grep -q 'accepted (' "$WLOG" 2>/dev/null
 }
 
+_shared_host_build_journal() {
+    journalctl -q --since "@$1" _PID=1 -o json 2>/dev/null |
+        jq -r 'select((.UNIT | type) == "string" and (.UNIT | startswith("rigforge-build-"))) | "\(.UNIT) job=\(.JOB_TYPE // "-") \(.MESSAGE)"'
+}
+
+_shared_host_miner_bounded() {
+    local pid
+    pid=$(systemctl show xmrig -p MainPID --value)
+    systemctl is-active --quiet xmrig && [ "$(systemctl show xmrig -p Slice --value)" = rigforge.slice ] &&
+        grep -q '^0::/rigforge.slice/' "/proc/${pid:-0}/cgroup" 2>/dev/null && [ "/proc/$pid/exe" -ef "$1" ]
+}
+
+_shared_host_upgrade_to_make() {
+    local waited
+    _SHARED_CLIENT="" _SHARED_UNIT=""
+    KEEP_ARCHIVES=1000 "$RIGFORGE" upgrade --no-root-guard >"$1" 2>&1 &
+    _SHARED_PID=$!
+    for ((waited = 0; waited < 1800; waited += 2)); do
+        _SHARED_CLIENT=$(pgrep -f '^([^ ]*/)?systemd-run .*--unit=rigforge-build-[0-9]+-make ' | head -n 1)
+        if [ -n "$_SHARED_CLIENT" ]; then
+            _SHARED_UNIT=$(tr '\0' '\n' <"/proc/$_SHARED_CLIENT/cmdline" | sed -n 's/^--unit=//p').service
+            if systemctl is-active --quiet "$_SHARED_UNIT"; then
+                : >"$WLOG"
+                return 0
+            fi
+        fi
+        kill -0 "$_SHARED_PID" 2>/dev/null || return 1
+        sleep 2
+    done
+    return 1
+}
+
+_shared_host_rebuild_rows() {
+    local worker=$1 log=$2 bin="$1/xmrig/build/xmrig" since old rc journal step
+    rm -f "$worker/xmrig/.rigforge-commit"
+    old=$(stat -c %i "$bin")
+    since=$(date +%s)
+    if ! _shared_host_upgrade_to_make "$log"; then bad "make was never seen running in a named build unit"; fi
+    rc=0
+    wait "$_SHARED_PID" || rc=$?
+    journal=$(_shared_host_build_journal "$since")
+    printf '%s\n' "$journal" | sed 's/^/shared-host: journal /'
+    if [ "$rc" = 0 ] && [ "$(stat -c %i "$bin")" != "$old" ]; then ok "upgrade rebuilt XMRig under shared_host"; else
+        tail -n 30 "$log" "$worker/build.log" | sed 's/^/shared-host: upgrade /'
+        bad "forced rebuild under shared_host failed (upgrade exit $rc)"
+    fi
+    for step in cmake make; do
+        if grep -qE "^rigforge-build-[0-9]+-$step\.service .*Deactivated successfully" <<<"$journal"; then
+            ok "$step finished in its named build unit"
+        else
+            bad "no finished rigforge-build $step unit in the journal"
+        fi
+    done
+    if _shared_host_miner_bounded "$bin" && wait_for_job 120; then ok "rebuilt miner runs under the shared profile"; else
+        _shared_host_diagnose
+        bad "miner is not mining under the shared profile after the rebuild"
+    fi
+
+    rm -f "$worker/xmrig/.rigforge-commit"
+    old=$(sha256sum <"$bin")
+    since=$(date +%s)
+    if _shared_host_upgrade_to_make "$log" && kill -KILL "$_SHARED_CLIENT"; then
+        ok "interrupted the build while make ran in its named unit"
+    else
+        bad "the build could not be interrupted while make ran in a named unit"
+    fi
+    rc=0
+    wait "$_SHARED_PID" || rc=$?
+    journal=$(_shared_host_build_journal "$since")
+    printf '%s\n' "$journal" | sed 's/^/shared-host: journal /'
+    tail -n 15 "$log" | sed 's/^/shared-host: upgrade /'
+    if [ "$rc" != 0 ] && grep -qF 'started again on the previous build' "$log"; then ok "failed build reported the restart on the previous build"; else bad "failed build did not report a restart (upgrade exit $rc)"; fi
+    if [ -n "$_SHARED_UNIT" ] && grep -q "^$_SHARED_UNIT job=stop " <<<"$journal" &&
+        [ -z "$(systemctl list-units --all --no-legend 'rigforge-build-*')" ]; then
+        ok "still-running build unit was stopped and none is left"
+    else
+        systemctl list-units --all --no-legend 'rigforge-build-*' | sed 's/^/shared-host: left /'
+        bad "a build unit survived the failed build or was never stopped"
+    fi
+    if [ "$(sha256sum <"$bin")" = "$old" ] && _shared_host_miner_bounded "$bin" && wait_for_job 120; then
+        ok "miner is active again on the previous build under the shared profile"
+    else
+        _shared_host_diagnose
+        bad "miner is not running the previous build after the failed build"
+    fi
+}
+
+_shared_host_save_build() {
+    local part="$_SHARED_SAVED.partial"
+    rm -rf "$part" && mkdir "$part" && cp -a "$1/xmrig" "$part/xmrig" || return 1
+    [ ! -f "$1/build.log" ] || cp -p "$1/build.log" "$part/build.log" || return 1
+    [ ! -f /etc/rigforge-root-guard ] || cp -p /etc/rigforge-root-guard "$part/root-guard" || return 1
+    find "$1" -maxdepth 1 -name 'xmrig-*' >"$part/archives" && mv "$part" "$_SHARED_SAVED"
+}
+
+_shared_host_restore_build() {
+    local saved="${_SHARED_SAVED:-}" worker dir
+    [ -d "$saved" ] || return 0
+    worker=$(dirname "$saved")
+    systemctl stop 'rigforge-build-*' 2>/dev/null || true
+    "$RIGFORGE" stop >/dev/null 2>&1 || true
+    if [ -d "$saved/xmrig" ]; then
+        rm -rf "$worker/xmrig" "$worker/xmrig.new" && mv "$saved/xmrig" "$worker/xmrig" || return 1
+    fi
+    [ ! -f "$saved/build.log" ] || cp -p "$saved/build.log" "$worker/build.log" || return 1
+    if [ -f "$saved/root-guard" ]; then
+        cp -p "$saved/root-guard" /etc/rigforge-root-guard || return 1
+    else
+        rm -f /etc/rigforge-root-guard || return 1
+    fi
+    while IFS= read -r dir; do
+        grep -qxF "$dir" "$saved/archives" || rm -rf "$dir"
+    done < <(find "$worker" -maxdepth 1 -name 'xmrig-*')
+    [ "${_SHARED_MARKER_OWNED:-0}" = 0 ] || rm -rf "$worker/.rigforge-shared-host"
+    rm -rf "$saved"
+}
+
+_shared_host_status() { return "$1"; }
+
+_shared_host_rebuild() {
+    local worker=$1 log prev
+    _SHARED_SAVED="$worker/.e2e-shared-host-saved"
+    prev=$(trap -p EXIT)
+    eval "set -- $prev"
+    _SHARED_PREV_EXIT=${3:-}
+    if ! _shared_host_restore_build || ! _shared_host_save_build "$worker"; then
+        bad "could not save the rig's XMRig build before the rebuild rows" || return 0
+    fi
+    trap 'rc=$?; _shared_host_restore_build || rc=1; _shared_host_status "$rc" && :; eval "$_SHARED_PREV_EXIT"' EXIT
+    log=$(mktemp)
+    _shared_host_rebuild_rows "$worker" "$log" || true
+    if _shared_host_restore_build; then ok "rig's original XMRig build restored"; else bad "original XMRig build not restored; it is kept beside the worker tree" || true; fi
+    eval "${prev:-trap - EXIT}"
+    rm -f "$log"
+}
+
 phase_shared_host() {
     phase "shared-host — bounded miner in rigforge.slice, unrelated host settings unchanged (#577)"
     local before during after total huge mem pid cg worker marker_owned=0 peak init st
     worker=$(dirname "$(dirname "$(dirname "$GEN_CFG")")")
     [ -e "$worker/.rigforge-shared-host" ] || marker_owned=1
+    _SHARED_MARKER_OWNED=$marker_owned
     before=$(_shared_host_state)
     printf 'shared-host: host state before\n%s\n' "$before"
     total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
@@ -44,7 +181,7 @@ phase_shared_host() {
         printf 'shared-host: stopping an empty rigforge.slice left without a unit file by an earlier run\n'
         systemctl stop rigforge.slice || bad "could not stop the empty leftover rigforge.slice"
     fi
-    if ! set_cfg ".shared_host = {cpu_quota_percent: 200, memory_max_mb: $mem, existing_host_tuning: \"preserve\"} | .threads //= 2 | .pools[0].url = \"$PITHEAD_URL\"" soft; then
+    if ! set_cfg ".shared_host = {cpu_quota_percent: 200, memory_max_mb: $mem, existing_host_tuning: \"preserve\"} | .threads //= 2 | .autotune = \"disabled\" | .pools[0].url = \"$PITHEAD_URL\"" soft; then
         [ "$marker_owned" = 0 ] || rm -rf "$worker/.rigforge-shared-host"
         bad "shared_host apply was refused on this rig (see set_cfg above)"
         return 0
@@ -86,6 +223,7 @@ phase_shared_host() {
         _shared_host_diagnose
         bad "no accepted share within ${E2E_SHARED_SHARE_TIMEOUT:-600}s under shared_host"
     fi
+    _shared_host_rebuild "$worker"
     peak=$(cat "$cg/memory.peak" 2>/dev/null || echo unavailable)
     printf 'shared-host: slice memory.peak=%s bytes, memory.max=%s bytes\n' "$peak" "$((mem * 1048576))"
     during=$(_shared_host_state)

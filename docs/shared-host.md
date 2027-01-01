@@ -76,10 +76,14 @@ upgrade, and reboot preserve the selected profile.
 
 The opt-in `shared-host` phase of `tests/e2e-pithead.sh` (not part of `all`)
 switches a provisioned rig to the profile, checks the effective slice limits, the miner's cgroup,
-the generated XMRig settings, `status`, and an accepted share, then restores the dedicated
-configuration. It compares HugePages, governors, the MSR module, the kernel command line and the
-fstab, limits, modules and GRUB files before, during and after. Measured coexistence with a
-foreground workload is the separate bench coexistence scenario owned by #579; the CPU quota and
+the generated XMRig settings, `status`, and an accepted share. It then forces a rebuild through
+`upgrade` and checks in the journal that `cmake` and `make` finished in their named build units,
+forces a second one and kills its `systemd-run` client while `make` runs, and checks that the
+compiler unit is stopped and the miner runs the previous build. It puts the rig's original XMRig
+build, `build.log` and root-guard record back and restores the dedicated configuration. It
+compares HugePages, governors, the MSR module, the kernel command line and the fstab, limits,
+modules and GRUB files before, during and after. Measured coexistence with a foreground workload
+is the separate bench coexistence scenario owned by #579; the CPU quota and
 memory ceiling alone do not establish that workload's service-level budget.
 
 The XMRig controls follow the [XMRig CPU configuration](https://xmrig.com/docs/miner/config/cpu).
