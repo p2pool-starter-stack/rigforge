@@ -79,7 +79,10 @@ for want in 'apt-mark hold rigforge' 'brew pin rigforge' 'socks5h://127.0.0.1:90
     'The feed is not live yet' 'sudo rm /etc/apt/keyrings/rigforge.gpg' \
     'git clone -c http.proxy=socks5h://127.0.0.1:9050 --branch' 'git config http.proxy socks5h://127.0.0.1:9050' 'export ALL_PROXY=socks5h://127.0.0.1:9050' \
     'From the first release after v1.19.0' 'Run `brew pin rigforge` now' 'create `config.json` yourself first' '"socks5": "127.0.0.1:9050"}], "tor_socks5"' 'There are no tested steps yet for moving' 'use a [git clone](#2-get-the-code) for now.' \
-    '`sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge`'; do
+    '`sudo rigforge uninstall` if you ran setup, then `sudo apt remove rigforge`' \
+    '`sha256sum rigforge-vX.Y.Z.tar.gz` (macOS: `shasum -a 256 rigforge-vX.Y.Z.tar.gz`) and unpack the' \
+    'file only when the result is the same as its line in `SHA256SUMS`.' \
+    'deletes, so run `rigforge backup` first and copy the archive'; do
     if grep -qF -- "$want" "$ROOT/docs/getting-started.md"; then printf 'PASS: getting-started documents %s\n' "$want"; else
         printf 'FAIL: getting-started does not document %s\n' "$want" >&2
         fail=1

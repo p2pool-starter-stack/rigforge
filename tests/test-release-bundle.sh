@@ -96,7 +96,9 @@ bash "$BUILD" v3.2.1 >/dev/null || fail "a bundle without binaries failed"
 tar -tzf rigforge-v3.2.1.tar.gz | sort >tar.list
 unzip -Z1 rigforge-v3.2.1.zip | sort >zip.list
 cmp -s tar.list zip.list || fail "the two archives hold different files"
-grep -qx "rigforge-v3.2.1/rigforge.sh" tar.list || fail "the bundle without binaries lost the deploy tree"
+for f in rigforge.sh config.minimal.json VERSION $(cd "$ROOT" && ls util/*.sh systemd/*.template); do
+    grep -qx "rigforge-v3.2.1/$f" tar.list || fail "the bundle without binaries lost $f"
+done
 grep -qx "rigforge-v3.2.1/docs/dev/rust-port/refresh-baseline.md" tar.list || fail "the bundle lost the benchmark summary"
 grep -q "^rigforge-v3.2.1/bin" tar.list && fail "the bundle without binaries has a bin/"
 grep -q "/results/" tar.list && fail "the bundle ships raw benchmark results"

@@ -55,8 +55,8 @@ What each remove keeps: `apt remove` stops and disables the units `setup` render
 keeps `/var/lib/rigforge` (config and state). `apt purge` deletes that directory too, including
 `config.json`. From the first release after v1.19.0, `brew uninstall` removes the code and keeps
 `config.json`, backups and data in `$(brew --prefix)/var/rigforge`; v1.19.0 and older keep them inside
-the installed tree, which `brew uninstall` deletes, so
-[back up and copy the archive out](#upgrading-brew-from-v1190-or-older) first. `rigforge uninstall` removes
+the installed tree, which `brew uninstall` deletes, so run `rigforge backup` first and copy the archive
+from `$(brew --prefix)/opt/rigforge/libexec/backups/` to a folder of your own. `rigforge uninstall` removes
 the service and the system changes and keeps `config.json`.
 
 **On macOS, stop the miner before you remove the code.** `uninstall` is Linux only, and neither
@@ -131,13 +131,12 @@ brew install p2pool-starter-stack/rigforge/rigforge
 
 **Installing is inert, and a first install does nothing until you run `rigforge setup`.** It puts a
 `rigforge` command on your `PATH` (with `bash`, `jq` and `flock`) and changes nothing else. Setup stays
-explicit: it needs your own `config.json`, with your pool in it and readable by you alone, in
-`$(brew --prefix)/var/rigforge`. Then run `sudo "$(command -v rigforge)" setup` (the full path, because
-sudo's `secure_path` may not include the Homebrew prefix). There is no service block, and
+explicit: it needs your own `config.json`, with your pool in it and readable by you alone.
+**v1.19.0, which the tap installs today, reads it from `$(brew --prefix)/opt/rigforge/libexec`;** later
+releases read it from `$(brew --prefix)/var/rigforge`. Then run `sudo "$(command -v rigforge)" setup` (the
+full path, because sudo's `secure_path` may not include the Homebrew prefix). There is no service block, and
 `brew upgrade rigforge` never restarts a running miner. From the first release after v1.19.0,
-`config.json`, backups and data live in `$(brew --prefix)/var/rigforge` and survive an upgrade, which
-replaces only the code. **v1.19.0, which the tap installs today, does not read that directory;** it reads
-`$(brew --prefix)/opt/rigforge/libexec/config.json`. Brew cannot do the root tuning (GRUB, HugePages, MSR): on Linux, that is
+`config.json`, backups and data survive an upgrade, which replaces only the code. Brew cannot do the root tuning (GRUB, HugePages, MSR): on Linux, that is
 `rigforge setup`'s job, and Linuxbrew's user-owned prefix is not a safe place for code that root-run units
 execute, so prefer the apt or git route on a Linux rig.
 
@@ -190,8 +189,8 @@ own, so each route needs its proxy set by you, and `socks5h` makes the proxy res
 - **Direct download fallback.** Where a package manager cannot be routed, fetch the release tarball and
   `SHA256SUMS` from the [releases page](https://github.com/p2pool-starter-stack/rigforge/releases) through
   the proxy (`curl --proxy socks5h://127.0.0.1:9050 -LO <url>`), then run
-  `sha256sum rigforge-vX.Y.Z.tar.gz` (macOS: `shasum -a 256`) and unpack the file only when the result
-  is the same as its line in `SHA256SUMS`.
+  `sha256sum rigforge-vX.Y.Z.tar.gz` (macOS: `shasum -a 256 rigforge-vX.Y.Z.tar.gz`) and unpack the
+  file only when the result is the same as its line in `SHA256SUMS`.
 
 ### Support matrix
 
