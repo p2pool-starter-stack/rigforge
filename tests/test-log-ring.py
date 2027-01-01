@@ -234,6 +234,42 @@ for i in range(14):
         blocked_raised += 1
 check("a state file that cannot be saved still holds the byte bound (#691)", lambda: blocked_raised > 0 and os.path.getsize(blocked_ring) <= 1000)
 
+peak_ring = os.path.join(d, "peak.jsonl")
+ring_globals = m["append_entry"].__globals__
+real_compact = ring_globals["_compact"]
+peaks = []
+
+
+def watching_compact(path, *args):
+    peaks.append(os.path.getsize(path))
+    return real_compact(path, *args)
+
+
+ring_globals["_compact"] = watching_compact
+for i in range(40):
+    m["append_entry"](peak_ring, 1000, "peak line %02d %s" % (i, "-" * 60), ts=slack_ts)
+ring_globals["_compact"] = real_compact
+check("the ring is compacted before an append can pass the cap (#691)", lambda: bool(peaks) and max(peaks) <= 1000)
+
+wide_ring = os.path.join(d, "wide.jsonl")
+m["append_entry"](wide_ring, 500, "short", ts=slack_ts)
+m["append_entry"](wide_ring, 500, "w " * 2000, ts=slack_ts)
+check("a line wider than the whole cap is cut to fit it (#691)", lambda: os.path.getsize(wide_ring) <= 500 and read_raw(wide_ring)[-1]["seq"] == 2 and read_raw(wide_ring)[-1]["line"].startswith("w w "))
+
+lower_ring = os.path.join(d, "lower.jsonl")
+for i in range(30):
+    m["append_entry"](lower_ring, 100000, "lower line %02d %s" % (i, "-" * 60), ts=slack_ts)
+quiet = os.path.join(d, "quiet.log")
+rewrite_quiet = open(quiet, "w", encoding="utf-8")
+rewrite_quiet.close()
+lowered = cli("--source", "file", "--file", quiet, "--ring", lower_ring, "--max-bytes", "1000", "--drain")
+check("a lowered cap is enforced at startup, before any new line (#691)", lambda: lowered.returncode == 0 and os.path.getsize(lower_ring) <= 1000)
+check("startup compaction keeps the newest entries and records the oldest seq (#691)", lambda: (
+    read_raw(lower_ring)[-1]["seq"] == 30
+    and json.load(open(lower_ring + ".state.json", encoding="utf-8"))["oldest_seq"] == read_raw(lower_ring)[0]["seq"]
+    and m["read_ring"](lower_ring, 0)[2] == read_raw(lower_ring)[0]["seq"] - 1
+))
+
 with open(os.path.join(out, "results"), "w", encoding="utf-8") as handle:
     handle.write("\n".join(rows) + "\n")
 sys.exit(0 if all(r.startswith("ok\t") for r in rows) else 1)

@@ -124,15 +124,24 @@ def _rewrite_in_place(ring_path, tmp, entries):
         _write_entries(handle, entries)
 
 
-def _compact(ring_path, state, max_bytes):
+def _encode(entry):
+    return (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _ring_size(ring_path):
+    try:
+        return os.path.getsize(ring_path)
+    except OSError:
+        return 0
+
+
+def _compact(ring_path, state, max_bytes, incoming=0):
     entries = _scan(ring_path)
-    if not entries:
-        return
-    sizes = [len((json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")) for entry in entries]
+    sizes = [len(_encode(entry)) for entry in entries]
     total_size = sum(sizes)
     drop = 0
-    target = max_bytes - max_bytes // 8
-    while total_size > target and len(entries) - drop > 1:
+    target = max_bytes - max_bytes // 8 - incoming
+    while total_size > target and drop < len(entries):
         total_size -= sizes[drop]
         drop += 1
     kept = entries[drop:]
@@ -144,19 +153,30 @@ def _compact(ring_path, state, max_bytes):
     except OSError as error:
         _rewrite_in_place(ring_path, tmp, kept)
         sys.stderr.write("log-ring: compaction could not use %s (%s); rewrote the ring in place with %d entries\n" % (tmp, error, len(kept)))
-    state["oldest_seq"] = kept[0]["seq"]
+    state["oldest_seq"] = kept[0]["seq"] if kept else state["next_seq"]
 
 
-def append_entry(ring_path, max_bytes, line, ts=None):
+def _current_state(ring_path):
     state = _load_state(ring_path)
-    if state is None:
-        state = _rebuild_state(ring_path)
-    elif state["next_seq"] <= 0:
+    if state is None or state["next_seq"] <= 0:
         state = _rebuild_state(ring_path)
     tail, clean = _tail_state(ring_path)
     if tail >= state["next_seq"]:
         state["next_seq"] = tail + 1
         state["total"] = max(state["total"], tail)
+    return state, clean
+
+
+def enforce_bound(ring_path, max_bytes):
+    if _ring_size(ring_path) <= max_bytes:
+        return
+    state, _ = _current_state(ring_path)
+    _compact(ring_path, state, max_bytes)
+    _save_state(ring_path, state)
+
+
+def append_entry(ring_path, max_bytes, line, ts=None):
+    state, clean = _current_state(ring_path)
     if isinstance(line, bytes):
         redacted = redact_line(line)
     else:
@@ -166,14 +186,20 @@ def append_entry(ring_path, max_bytes, line, ts=None):
         "ts": ts or datetime.now(timezone.utc).isoformat(),
         "line": redacted,
     }
-    prefix = "" if clean else "\n"
-    with open(ring_path, "a", encoding="utf-8") as handle:
-        handle.write(prefix + json.dumps(entry, ensure_ascii=False) + "\n")
+    data = _encode(entry)
+    while len(data) > max_bytes and entry["line"]:
+        entry["line"] = entry["line"][: max(0, len(entry["line"]) - (len(data) - max_bytes))]
+        data = _encode(entry)
+    if not clean:
+        data = b"\n" + data
+    if _ring_size(ring_path) + len(data) > max_bytes:
+        _compact(ring_path, state, max_bytes, len(data))
+        data = data.lstrip(b"\n")
+    with open(ring_path, "ab") as handle:
+        handle.write(data)
     state["next_seq"] += 1
     state["total"] += 1
     state["oldest_seq"] = entry["seq"] if state["total"] == 1 else min(state["oldest_seq"], entry["seq"])
-    if os.path.getsize(ring_path) > max_bytes:
-        _compact(ring_path, state, max_bytes)
     _save_state(ring_path, state)
     return entry
 
@@ -248,6 +274,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.max_bytes <= 0:
         parser.error("--max-bytes must be positive")
+    enforce_bound(args.ring, args.max_bytes)
     if args.source == "file":
         if not args.file:
             parser.error("--file is required for source=file")
