@@ -172,6 +172,15 @@ if command -v gpg >/dev/null 2>&1; then
     [ "$rc" = 1 ] && grep -q 'differs from the export of the committed fingerprint' "$T/err" || fail "a key file with an extra key behind the committed key was accepted"
     printf '%s\n' "$second" >"$T/fpr-second"
     bash "$APT" key-check "$T/one.asc" "$T/fpr-second" >/dev/null 2>&1 && fail "a key with a different fingerprint was accepted"
+    gpg --batch --quiet --passphrase '' --quick-generate-key "key sub <sub@example.invalid>" ed25519 cert never >/dev/null 2>&1
+    sub_primary=$(gpg --batch --with-colons --list-keys sub@example.invalid 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+    gpg --batch --quiet --passphrase '' --quick-add-key "$sub_primary" ed25519 sign never >/dev/null 2>&1
+    subkey_fpr=$(gpg --batch --with-colons --list-keys sub@example.invalid 2>/dev/null | awk -F: '$1 == "fpr" { print $10 }' | sed -n 2p)
+    printf '%s\n' "$subkey_fpr" >"$T/fpr-subkey"
+    gpg --batch --armor --export "$sub_primary" >"$T/subkey.asc"
+    rc=0
+    bash "$APT" key-check "$T/subkey.asc" "$T/fpr-subkey" >/dev/null 2>"$T/err" || rc=$?
+    [ "$rc" = 1 ] && grep -q "the exported key's primary fingerprint .* differs from the committed fingerprint" "$T/err" || fail "a key file whose primary is not the committed fingerprint was accepted when the committed fingerprint named its subkey"
     python3 -I - "$T/two.asc" "$T/crafted.asc" <<'PYEOF2' || fail "could not build the crafted key file"
 import base64, pathlib, re, subprocess, sys
 src, dst = sys.argv[1], sys.argv[2]
@@ -182,9 +191,7 @@ for line in subprocess.run(["gpg", "--list-packets", src], capture_output=True, 
     if m:
         off, tag, hlen, plen = map(int, m.groups())
         packets.append((tag, raw[off:off + hlen + plen]))
-first_uid = next(i for i, (tag, _) in enumerate(packets) if tag == 13)
-sig = packets.pop(next(i for i, (tag, _) in enumerate(packets) if tag == 2))
-packets.insert(first_uid, sig)
+packets = [(tag, body) for tag, body in packets if tag != 13]
 reordered = b"".join(body for _, body in packets)
 crc = 0xb704ce
 for byte in reordered:
@@ -197,9 +204,12 @@ for byte in reordered:
 block = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n" + base64.encodebytes(reordered).decode() + "= " + base64.b64encode(crc.to_bytes(3, "big")).decode() + "\n-----END PGP PUBLIC KEY BLOCK-----\n"
 pathlib.Path(dst).write_text(pathlib.Path(src.replace("two.asc", "one.asc")).read_text() + block)
 PYEOF2
+    shown=$(gpg --batch --with-colons --show-keys "$T/crafted.asc") || fail "gpg --show-keys refused the crafted key file"
+    [ "$(printf '%s\n' "$shown" | awk -F: '$1 == "pub" { n++ } END { print n + 0 }')" = 1 ] || fail "gpg --show-keys did not report exactly one key for the crafted key file"
+    [ "$(printf '%s\n' "$shown" | awk -F: '$1 == "fpr" { print $10; exit }')" = "$first" ] || fail "gpg --show-keys did not report the committed key for the crafted key file"
     rc=0
     bash "$APT" key-check "$T/crafted.asc" "$T/fpr-first" >/dev/null 2>"$T/err" || rc=$?
-    [ "$rc" = 1 ] && grep -q 'differs from the export of the committed fingerprint' "$T/err" || fail "a crafted key file hiding a second key behind the committed key was accepted"
+    [ "$rc" = 1 ] || fail "a crafted key file hiding a second key behind the committed key was accepted"
     unset GNUPGHOME
     printf 'PASS: the key check prints only the export of the committed key and refuses an extra key, a different fingerprint and a crafted file\n'
 else

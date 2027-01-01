@@ -298,7 +298,7 @@ NFT
 }
 
 check_key_file() {
-    local asc=$1 fpr_file=$2 want home exported
+    local asc=$1 fpr_file=$2 want home exported listing pubs first_fpr
     want=$(tr -d '[:space:]' <"$fpr_file" | tr '[:lower:]' '[:upper:]')
     [[ $want =~ ^[0-9A-F]{40}$ ]] || die "the committed fingerprint is not a 40-hex fingerprint: $want"
     [[ -f $asc ]] || die "no such key file: $asc"
@@ -310,6 +310,13 @@ check_key_file() {
     GNUPGHOME=$home gpg --batch --armor --export "$want" >"$exported" 2>/dev/null ||
         die "the served key file does not hold the committed fingerprint $want"
     [[ -s $exported ]] || die "exporting the committed fingerprint $want produced nothing"
+    listing=$(GNUPGHOME=$home gpg --batch --with-colons --show-keys "$exported" 2>/dev/null) ||
+        die "the export of the committed fingerprint $want does not list as a key"
+    pubs=$(printf '%s\n' "$listing" | awk -F: '$1 == "pub" { n++ } END { print n + 0 }')
+    [[ $pubs -eq 1 ]] || die "the export of $want holds $pubs public keys, not exactly one"
+    first_fpr=$(printf '%s\n' "$listing" | awk -F: '$1 == "fpr" { print $10; exit }')
+    [[ $first_fpr == "$want" ]] ||
+        die "the exported key's primary fingerprint $first_fpr differs from the committed fingerprint $want"
     cmp -s "$exported" "$asc" ||
         die "the served key file differs from the export of the committed fingerprint $want"
     cat "$exported"
