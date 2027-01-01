@@ -41,8 +41,8 @@ promoted to `main` and tagged. The steps below build the release commit on `deve
    sudo bash tests/e2e-real.sh teardown    # uninstall and leave the rig clean
    ```
 
-   The bench's `rigforge`/`tier4-kvm` job runs `make e2e-docs-replay` on a fresh Ubuntu 24.04
-   guest (tests/README.md › Documentation replay): documented install, reboot-persistent
+   The bench's `rigforge`/`tier4-kvm` job runs `make e2e-docs-replay` on a fresh Ubuntu
+   guest, 24.04 by default or 26.04 with the job option `ubuntu=26.04` (tests/README.md › Documentation replay): documented install, reboot-persistent
    autostart, the API allowlist from a second source, one applied and one rolled-back control
    change, the remote upgrade from the previous release tag to the candidate (noop, refused-tag
    and forward legs), the HugePages reservation through GRUB, backup/restore, the uninstall
@@ -365,7 +365,7 @@ from the checkout.
 
 After publishing, `Verify install channels` (`verify-channel.yml`) checks the real channels:
 
-- The apt legs run as the last job of `Publish APT feed` (a reusable-workflow call, so a rollback dispatch is verified too). They add the live feed, download the real
+- The apt legs run on `ubuntu-24.04` and `ubuntu-26.04`, as the last job of `Publish APT feed` (a reusable-workflow call, so a rollback dispatch is verified too). They add the live feed, download the real
   key into `/etc/apt/keyrings`, assert the file holds exactly one key and that its fingerprint equals `packaging/apt/fingerprint` on `main`,
   then run the lifecycle, upgrading from the previous version in `apt/versions`. `rigforge doctor --json`
   must run; its exit status may be 0 or 1 because a freshly installed host has no built worker yet,
@@ -382,7 +382,7 @@ After publishing, `Verify install channels` (`verify-channel.yml`) checks the re
   `Acquire::https::Proxy` to `socks5h://`. For brew, which runs as the runner user, direct egress is
   not blocked: `ALL_PROXY` and a git `http.proxy` carry the install and the tap clone, and the leg
   first proves that a dead proxy stops both a git and a curl fetch, so a fetch cannot fall back to
-  clearnet. Ubuntu 26.04 joins the apt `os` matrix when #733 ships.
+  clearnet.
 - A failed run opens (or comments on) a `Release verification failed: <tag>` issue. A failed apt leg
   that followed a release publish also redispatches `Publish APT feed` with the previous version
   from `apt/versions`, which restores the feed pointer to that version; the redeploy is verified in turn but

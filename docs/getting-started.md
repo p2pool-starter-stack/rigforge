@@ -21,7 +21,7 @@ whole process, and most of it is automated.
 
 | Requirement | Recommendation |
 |---|---|
-| **Operating system** | **Ubuntu 24.04 is fully supported** (Ubuntu 22.04+ and Debian 12 also work). **macOS is best effort**: most of it works and some features are degraded (see [Running on macOS](operations.md#running-on-macos)); other Linux distros are courtesy. |
+| **Operating system** | Ubuntu Server **24.04 LTS** and **26.04 LTS** (amd64) are fully supported. **macOS is best effort**: most of it works and some features are degraded (see [Running on macOS](operations.md#running-on-macos)). Ubuntu 22.04, Debian 12 and other Linux distros are courtesy ([support matrix](#support-matrix)). |
 | **CPU** | 64-bit x86 with **AVX2** is strongly recommended for RandomX performance. More and faster cores mean more hashrate. |
 | **RAM** | **~2.3 GB free** for RandomX fast mode (a 2080 MB dataset + 256 MB cache), plus ~2 MB of L3 cache per mining thread. **4 GB+** recommended. |
 | **Privileges** | `root` for `setup` (it installs packages and tunes the kernel, so run it with `sudo`). Looking is free: `status` and `logs` never need root. |
@@ -38,7 +38,7 @@ You don't need to install build dependencies yourself. RigForge installs the too
 
 | Route | Pick it when | Who upgrades it | Tor |
 |---|---|---|---|
-| **apt** (Debian, Ubuntu) | A Linux rig that should track signed releases and stay current through the system's own updates ([not live yet](#install-with-apt-debian--ubuntu-on-linux)) | `apt upgrade rigforge`; the package owns the tree | [apt recipe](#running-the-install-routes-behind-tor) |
+| **apt** (Ubuntu) | A Linux rig that should track signed releases and stay current through the system's own updates ([not live yet](#install-with-apt-ubuntu)) | `apt upgrade rigforge`; the package owns the tree | [apt recipe](#running-the-install-routes-behind-tor) |
 | **brew** (macOS best effort, Linuxbrew CLI only) | A macOS machine. Brew cannot do the root tuning | `brew upgrade rigforge`; never restarts a miner | [brew recipe](#running-the-install-routes-behind-tor) |
 | **git or tarball** | You want the stronger trust anchor (the release tag, or `SHA256SUMS`), a pinned version, or the tree beside your config | You, by checking out the next tag, or the opt-in remote upgrade | `tor_socks5` |
 
@@ -69,7 +69,7 @@ GRUB, HugePages, MSR, fstab, limits and sysctl as `setup` left them. Only `rigfo
 them, and remove and purge delete the `rigforge` command, so run it first. If the package is already
 gone, install it again, run `uninstall`, then remove it.
 
-### Install with apt (Debian / Ubuntu on Linux)
+### Install with apt (Ubuntu)
 
 > **The feed is not live yet.** Until the first signed release, the key URL below returns 404 and
 > [`packaging/apt/fingerprint`](../packaging/apt/fingerprint) holds `pending-key-generation`, not a
@@ -228,11 +228,14 @@ own, so each route needs its proxy set by you, and `socks5h` makes the proxy res
 
 | Platform | Support |
 |---|---|
-| Ubuntu 24.04 (amd64) | Full: apt, git and tarball routes, every feature |
-| Ubuntu 26.04 | Full on the apt route when [#733](https://github.com/p2pool-starter-stack/rigforge/issues/733) ships |
-| Debian 12, Ubuntu 22.04, other Linux | Courtesy; the git route works |
+| Ubuntu 24.04 and 26.04 (amd64) | Full: apt, git and tarball routes, every feature |
+| Ubuntu 22.04, Debian 12, other Linux | Courtesy: the git route should work, but nothing is tested there |
 | macOS | Best effort, degraded: no root tuning (GRUB, HugePages, MSR), no systemd service; start the miner yourself |
 | Linuxbrew | CLI only |
+
+Ubuntu 22.04 and Debian 12 were listed as supported until 26.04 was added. They are not in the support
+matrix of [ADR 0003, D9](adr/0003-package-ownership-upgrade-authority-and-key-custody.md#d9-support-matrix),
+so they are courtesy now.
 
 [Pithead](https://github.com/p2pool-starter-stack/pithead) is the companion product; RigForge works
 against any RandomX Stratum pool without it.

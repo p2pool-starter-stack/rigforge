@@ -20,7 +20,7 @@ report_failure() {
         token=
         printf 'diagnostic log tails withheld: no workflow-command token\n' >&2
     fi
-    for diagnostic_log in setup.log apply.log failed-apply.log recovered-apply.log control-enable.log control-disable.log journal.log cleanup.log; do
+    for diagnostic_log in setup.log apply.log failed-apply.log recovered-apply.log start-limit.log control-enable.log control-disable.log journal.log cleanup.log; do
         if [ -n "$token" ] && [ -s "$TEST_DIR/$diagnostic_log" ]; then
             printf '%s tail:\n' "$diagnostic_log" >&2
             tail -n 40 "$TEST_DIR/$diagnostic_log" 2>/dev/null | redact_runner_temp >&2 || printf '%s tail unreadable\n' "$diagnostic_log" >&2
@@ -30,6 +30,7 @@ report_failure() {
         done
     done
     if [ -n "$token" ]; then printf '::%s::\n' "$token" >&2; fi
-    systemctl show rigforge-api.service -p ActiveState -p SubState -p Result -p ExecMainStatus >&2 || true
+    systemctl show rigforge-api.service rigforge-api-refresh.timer rigforge-api-refresh.service rigforge-control.service xmrig.service -p Id -p ActiveState -p SubState -p Result -p ExecMainStatus >&2 || true
 }
-trap 'report_failure "$LINENO"' ERR
+exec 3>&2
+trap 'report_failure "$LINENO" 2>&3' ERR

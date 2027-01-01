@@ -185,10 +185,13 @@ def replay(root, guest, config):
     guest.run(f"cd {CLONE}\numask 077\nprintf %s {prepared} | base64 -d >config.json\nchown {READER} config.json\n", label="write prepared config")
     check = f"bash {quoted}/check.sh"
     args = f"{CLONE} {quoted}/state"
-    guest.run(f"{check} baseline {args}\n", label="baseline check")
+    release = guest.run(f"{check} baseline {args}\n. /etc/os-release\necho \"$VERSION_ID\"\n",
+                        label="baseline check").strip().rsplit("\n", 1)[-1]
+    if not re.fullmatch(r"\d\d\.\d\d", release):
+        raise ReplayError("the guest does not report its Ubuntu release")
     guest.run(as_reader(f"cd {CLONE}\n" + commands["dry-run"]), label="documented dry run")
     guest.run(f"{check} dry-run-check {args}\n", label="dry-run check")
-    print("PASS: documented clone and dry run preserved system state", flush=True)
+    print(f"PASS: documented clone and dry run preserved system state on Ubuntu {release}", flush=True)
     guest.run(as_reader(f"cd {CLONE}\n" + commands["setup"]), timeout=3600, label="documented setup")
     measured = guest.run(
         f"cd {quoted}\ngit clone -q https://github.com/p2pool-starter-stack/rigforge.git measure 2>&1\n"

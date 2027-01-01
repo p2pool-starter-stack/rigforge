@@ -15,7 +15,7 @@ repo may be the better home for it.
 
 ## Making changes
 
-RigForge is portable Bash that has to run on Ubuntu/Debian. macOS is best effort: it has no CI or bench
+RigForge is portable Bash that has to run on Ubuntu 24.04 and 26.04. macOS is best effort: it has no CI or bench
 coverage, but the Darwin code paths still work and stay working, so don't break them gratuitously:
 
 - Keep it portable. Avoid GNU-only flags and other Linux-isms where a
@@ -143,14 +143,17 @@ actionlint, gitleaks) are pinned and checksum-verified; the lint job unpacks she
 match never reaches the public log, and zizmor runs its online audits with `GH_TOKEN` so an advisory
 against a pinned action fails the gate. gitleaks skips the weekly schedule, which exists only for
 zizmor's advisory re-audit; history does not change between pushes. Checkouts set
-`persist-credentials: false` because CI never pushes. The Ubuntu test suite still drives the
-deprecated Darwin paths through stubs (#493), and the container e2e runs the standard deploy,
-`RIGFORGE_APPLIANCE=1` (#348) and the isolation pass.
+`persist-credentials: false` because CI never pushes. `.github/actionlint.yaml` allows the hosted
+`ubuntu-26.04` label, which the pinned actionlint does not know; delete the file once a newer pin does.
+The Ubuntu test suite still drives the
+best-effort Darwin paths through stubs (#493), and the container e2e runs the standard deploy,
+`RIGFORGE_APPLIANCE=1` (#348) and the isolation pass on both Ubuntu 24.04 and 26.04.
 
 Dependabot opens bump PRs (labelled `dependencies` so they queue first) for every manifest it can
 read: GitHub Actions, the pre-commit hooks, the Python CI tools in `tools/requirements-ci.txt`, the
 npm devDependency, and the container test images pinned by tag and digest in the Dockerfiles under
-`tests/e2e/`, `tests/coverage/` and `tests/docker/`. The tools no manifest can express —
+`tests/e2e/`, `tests/e2e-24/`, `tests/coverage/` and `tests/docker/`. For the two Ubuntu e2e pins it
+only refreshes the digest; moving a pin to another release is a support decision. The tools no manifest can express —
 shellcheck, shfmt, actionlint, gitleaks, lychee and jq, installed by curl with a sha256 check — are
 watched by the weekly `tool-bump.yml` watcher; the Rust toolchain pin in `rust-toolchain.toml` and
 cargo-deny are registered there too, and Dependabot's `cargo` entry covers `Cargo.lock`. The watcher

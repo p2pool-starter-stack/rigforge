@@ -211,7 +211,7 @@ jobs:
 
   stock-home:
     name: Stock home setup (${{ matrix.label }})
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -223,6 +223,8 @@ jobs:
           - label: current
             revision: HEAD
             expect: working
+          - label: current on 26.04
+            os: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         id: setup_checkout
@@ -232,9 +234,7 @@ jobs:
           fetch-depth: 0
       - name: "setup: Verify native prerequisites"
         id: setup_prereqs
-        run: |
-          command -v git curl
-          systemctl --version
+        run: command -v git curl && systemctl --version
       - name: "assert: documented setup beneath a private home"
         id: assert_stock_home
         env:

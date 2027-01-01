@@ -279,7 +279,7 @@ make	tests/test-xmrig-bump.sh	Makefile	test-suite	-	1
 make	tests/test-osv-file-issue.sh	Makefile	test-suite	-	5
 make	tests/test-file-security-issue.sh	Makefile	test-suite	-	3
 make	tests/test-workflow-contract.sh	Makefile	test-suite	-	2
-make	tests/test-stock-home-report.sh	Makefile	test-suite	-	12
+make	tests/test-stock-home-report.sh	Makefile	test-suite	-	13
 make	tests/test-docs-replay.py	Makefile	test-suite	-	18
 make	tests/test-api-allowlist-probe.sh	Makefile	test-suite	-	-
 make	tests/test-e2e-docs-guest.sh	Makefile	test-suite	-	150
@@ -291,7 +291,7 @@ make	tests/test-coverage-cache.sh	Makefile	test-suite	-	1
 make	tests/test-revision-key.sh	Makefile	test-suite	-	10
 make	tests/test-state-lib.sh	Makefile	test-suite	-	80
 make	tests/test-homebrew-formula.sh	Makefile	test-suite	-	6
-make	tests/test-e2e-gate.sh	Makefile	test-suite	-	44
+make	tests/test-e2e-gate.sh	Makefile	test-suite	-	66
 make	tests/manifest-selftest.sh	Makefile	test-suite	-	8
 make	tests/test-release-bundle.sh	Makefile	test-suite	-	-
 make	tests/test-impl-dispatch.sh	Makefile	test-suite	-	147
@@ -305,5 +305,5 @@ make	tests/test-suite-inventory.sh	Makefile	test-suite	-	38
 make	tests/test-suite-inventory-generate.sh	Makefile	test-suite	-	7
 make	tests/test-suite-profile.sh	Makefile	test-suite	-	10
 make	tests/test-suite-manifest.sh	Makefile	test-suite	-	40
-make	tests/test-proof-manifest.sh	Makefile	test-suite	-	22
+make	tests/test-proof-manifest.sh	Makefile	test-suite	-	23
 make	tests/test-suite-parallel.sh	Makefile	test-suite	-	42

@@ -131,7 +131,7 @@ See [Configuration](configuration.md#configuration-reference).
 ## Is macOS supported?
 
 **Best effort**: most of RigForge works on macOS and some features are degraded; there is no CI
-coverage or bench for it. Ubuntu 24.04 is the fully supported deployment target. The Darwin code paths still work today (RigForge builds
+coverage or bench for it. Ubuntu 24.04 and 26.04 LTS are the fully supported deployment targets. The Darwin code paths still work today (RigForge builds
 and configures XMRig there): the Linux-only tuning (HugePages, MSR, systemd, governor) doesn't apply
 on macOS, which the macOS CPU profile accounts for, so the hashrate is lower than a tuned Linux box.
 There's no systemd service either, so the miner doesn't auto-start; launch it with `./rigforge.sh

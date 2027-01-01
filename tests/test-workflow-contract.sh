@@ -278,6 +278,12 @@ for want in \
     grep -qxF "$want" "$CI" || fail "ci.yml contract line '$want' is gone"
 done
 
+[ "$(grep -A2 -xF '          - label: current on 26.04' "$CI")" = '          - label: current on 26.04
+            os: ubuntu-26.04
+    steps:' ] || fail "ci.yml no longer runs the real setup of HEAD, expected to work, on Ubuntu 26.04"
+grep -qxF "    runs-on: \${{ matrix.os || 'ubuntu-24.04' }}" "$CI" || fail "the stock-home matrix ignores its os value"
+grep -qxF 'revision="${1:-HEAD}"' tests/test-stock-home.sh && grep -qxF 'expect="${2:-working}"' tests/test-stock-home.sh || fail "test-stock-home.sh no longer defaults to a working HEAD, which the Ubuntu 26.04 row relies on"
+
 for want in \
     'run: gitleaks git . --redact --no-banner --verbose' \
     'run: zizmor .github/workflows/'; do

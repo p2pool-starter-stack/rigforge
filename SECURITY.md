@@ -177,7 +177,7 @@ commit-verified.
 
 #### The apt feed is signed
 
-The project's apt feed ([install route](docs/getting-started.md#install-with-apt-debian--ubuntu-on-linux)) is a flat repository whose every index ships
+The project's apt feed ([install route](docs/getting-started.md#install-with-apt-ubuntu)) is a flat repository whose every index ships
 a clear-signed `InRelease` and a detached `Release.gpg`, produced in the release pipeline by the
 `Publish APT feed` workflow and published only to Pages after the signing job's own
 `gpg --verify` check passes against the fingerprint pinned in this repo. apt refuses to install
@@ -196,7 +196,7 @@ and two passphrase-protected backups of it are stored offline by the owner, one 
 machine and one on the project NAS. Rotation: generate a new key, commit its fingerprint and
 public key under `packaging/apt/` to `main`, move the secret and the `APT_SIGNING_FINGERPRINT`
 variable, keep the backup discipline of two passphrase-protected offline copies, and approve one
-signing run; users pick the new key up by re-running the [keyring step](docs/getting-started.md#install-with-apt-debian--ubuntu-on-linux). Recovery after loss
+signing run; users pick the new key up by re-running the [keyring step](docs/getting-started.md#install-with-apt-ubuntu). Recovery after loss
 or exposure: publish a revocation note as a regular release, rotate as above with the new key,
 and have users re-pin the fingerprint — the apt trust boundary never silently follows a new key,
 and the first deploy signed with the new key drops the archived feeds signed with the old one, so only

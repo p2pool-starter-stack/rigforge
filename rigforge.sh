@@ -1356,6 +1356,7 @@ install_api() {
     sudo systemctl daemon-reload || return 1
     sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-api-refresh.timer || return 1
     sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-api.service || return 1
+    sudo systemctl reset-failed rigforge-api-refresh.timer rigforge-api.service rigforge-api-refresh.service 2>/dev/null || true
     sudo systemctl restart rigforge-api-refresh.timer rigforge-api.service || return 1
     sudo systemctl start rigforge-api-refresh.service || return 1
     _wait_sister_api
@@ -1385,7 +1386,7 @@ install_control() (
         fi
         return 0
     fi
-    command -v python3 >/dev/null 2>&1 || error "The control server needs python3 (stock on Ubuntu 24.04). Install it or set \"control\": \"disabled\"."
+    command -v python3 >/dev/null 2>&1 || error "The control server needs python3 (stock on Ubuntu 24.04 and 26.04). Install it or set \"control\": \"disabled\"."
     log "Enabling the writable control path on $CONTROL_BIND:$CONTROL_PORT (token required, pinned to $API_ALLOW_FROM; changes staged and applied off the request path)..."
     CONTROL_BIND="$CONTROL_BIND" CONTROL_PORT="$CONTROL_PORT" SCRIPT_DIR="$(_lib_dir)" RIGFORGE_STATE="$(_state_dir)" API_PORT="${API_PORT:-8081}" SYSTEMD_DIR="$SYSTEMD_DIR" NFT_PATH="$(command -v nft || echo /usr/sbin/nft)" RIGFORGE_APPLIANCE="$RIGFORGE_APPLIANCE" RIGFORGE_VERSION="$(tr -d '[:space:]' <"$(_lib_dir)/VERSION" 2>/dev/null || echo unknown)" \
         envsubst '$CONTROL_BIND $CONTROL_PORT $SCRIPT_DIR $RIGFORGE_STATE $API_PORT $SYSTEMD_DIR $NFT_PATH $RIGFORGE_APPLIANCE $RIGFORGE_VERSION' \
@@ -1412,6 +1413,7 @@ install_control() (
         sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} --now rigforge-control-upgrade.path 2>/dev/null || return 1
     fi
     sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-control.service 2>/dev/null || return 1
+    sudo systemctl reset-failed rigforge-control.service 2>/dev/null || true
     sudo systemctl restart rigforge-control.service || return 1
 )
 
@@ -3933,6 +3935,7 @@ _apply_runtime() { # [preserve-run-state]
         [ -f "$WORKER_ROOT/watchdog.thermal-hold" ] && why=" (the watchdog is holding it below max_temp_c)"
         log "Applied config. $SERVICE_NAME was stopped$why, so it was left stopped — the new config takes effect at the next 'sudo $0 start'."
     else
+        sudo systemctl reset-failed "$SERVICE_NAME" 2>/dev/null || true
         sudo systemctl restart "$SERVICE_NAME" || RIGFORGE_RESTART_FAILED=1
         [ "$RIGFORGE_RESTART_FAILED" -eq 0 ] && log "Applied config and restarted $SERVICE_NAME." || warn "Config regenerated, but restarting $SERVICE_NAME failed."
     fi

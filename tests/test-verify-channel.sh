@@ -216,6 +216,7 @@ grep -q 'workflow_run' "$VER" && fail "verify-channel.yml must not use the workf
 grep -q 'paths: \[Formula/rigforge.rb\]' "$VER" || fail "verify-channel.yml does not run when the formula bump merges"
 grep -q 'route: \[direct, tor\]' "$VER" || fail "verify-channel.yml lacks the tor route"
 [ "$(grep -c 'route: \[direct, tor\]' "$VER")" = 3 ] || fail "each of the apt, brew-asset and brew-tap jobs must run both routes"
+grep -qxF '        os: [ubuntu-24.04, ubuntu-26.04]' "$VER" || fail "verify-channel.yml does not run the apt legs on both supported Ubuntu releases"
 grep -q 'verify-apt-channel.sh real "\$TAG" packaging/apt/fingerprint' "$VER" || fail "the real apt leg does not compare against the committed fingerprint"
 grep -q 'ref: main' "$VER" || fail "the fingerprint is not read from main"
 grep -q 'gh workflow run apt-feed.yml' "$VER" && grep -q 'gh issue create' "$VER" || fail "a failure does not revert the feed and open an issue"
