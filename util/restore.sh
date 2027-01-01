@@ -5,7 +5,7 @@ _restore_validate() {
 }
 
 _restore_put() {
-    local dir="$2" out="$2/$3" near="$2" real as=()
+    local dir="$2" out="$2/$3" near="$2" real as=() tmp
     while [ ! -e "$near" ]; do near=$(dirname "$near"); done
     real=$(cd -P "$near" 2>/dev/null && pwd -P) || return 1
     if _rg_keeps_root "$near" "$real"; then
@@ -13,10 +13,17 @@ _restore_put() {
     elif [ "$(id -u)" = 0 ] && [ "$REAL_USER" != root ]; then
         as=(sudo -u "$REAL_USER")
     fi
-    ${as[@]+"${as[@]}"} mkdir -p "$dir" && ${as[@]+"${as[@]}"} rm -f "$out" || return 1
+    ${as[@]+"${as[@]}"} mkdir -p "$dir" || return 1
+    tmp=$(${as[@]+"${as[@]}"} sh -c 'umask 022 && t=$(mktemp -u "$1/.rigforge-restore.XXXXXXXXXXXXXXXX") && set -C && { cat >"$t" || { rm -f "$t"; exit 1; }; } && printf %s "$t"' sh "$dir" <"$1") || return 1
+    if [ -d "$out" ] && [ ! -L "$out" ]; then
+        ${as[@]+"${as[@]}"} rm -f "$tmp" || true
+        return 1
+    fi
+    if ! { ${as[@]+"${as[@]}"} mv -fT "$tmp" "$out" 2>/dev/null || ${as[@]+"${as[@]}"} mv -fh "$tmp" "$out"; }; then
+        ${as[@]+"${as[@]}"} rm -f "$tmp" || true
+        return 1
+    fi
     [ "$3" != tune-overrides.json ] || ${as[@]+"${as[@]}"} rm -f "$dir/tune-overrides-pre.json" || return 1
-    # shellcheck disable=SC2016
-    ${as[@]+"${as[@]}"} sh -c 'umask 022 && set -C && cat >"$1"' sh "$out" <"$1"
 }
 
 _restore_commit() {
