@@ -56,7 +56,7 @@ PY
     fi
     _log_ring_journal "$ring" "$cap"
     set_cfg '.logs = "disabled"' soft || bad "log-ring: disable via config + apply"
-    if [ ! -e /etc/systemd/system/rigforge-log-ring.service ] && ! systemctl is-enabled --quiet rigforge-log-ring.service 2>/dev/null && ! systemctl is-active --quiet rigforge-log-ring.service 2>/dev/null; then
+    if [ ! -e /etc/systemd/system/rigforge-log-ring.service ] && [ ! -e /run/systemd/system/rigforge-log-ring.service ] && ! systemctl is-enabled --quiet rigforge-log-ring.service 2>/dev/null && ! systemctl is-active --quiet rigforge-log-ring.service 2>/dev/null; then
         ok "log-ring: logs=disabled removes the writer and its installed unit"
     else
         bad "log-ring: logs=disabled removes the writer and its installed unit"
