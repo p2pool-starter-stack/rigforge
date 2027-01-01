@@ -1326,7 +1326,6 @@ _wait_sister_api() {
     return 1
 }
 install_api() {
-    install_log_ring || return 1
     [ "$OS_TYPE" == "Linux" ] || return 0
     local svc="$SYSTEMD_DIR/rigforge-api.service" rsvc="$SYSTEMD_DIR/rigforge-api-refresh.service" rtmr="$SYSTEMD_DIR/rigforge-api-refresh.timer"
     if [ -f "$SYSTEMD_DIR/rigforge-api.socket" ]; then
@@ -1897,7 +1896,7 @@ _persist_appliance_mode() {
     fi
 }
 main() {
-    local _arg _api_rc=0 _control_rc=0 config_before="" config_after="" XMRIG_CONFIG_CHANGED=false no_guard=""
+    local _arg _log_ring_rc=0 _api_rc=0 _control_rc=0 config_before="" config_after="" XMRIG_CONFIG_CHANGED=false no_guard=""
     for _arg in "$@"; do
         case "$_arg" in
         --dry-run)
@@ -1943,6 +1942,7 @@ main() {
     install_autotune
     CURRENT_STEP="configuring the watchdog"
     install_watchdog
+    install_log_ring || _log_ring_rc=1
     CURRENT_STEP="configuring the sister API"
     install_api || _api_rc=1
     CURRENT_STEP="configuring the control path"
@@ -1955,12 +1955,11 @@ main() {
     _reown_worker
     CURRENT_STEP="finishing up"
     finish_deployment
+    [ "$_log_ring_rc" -eq 0 ] || _log_ring_failed setup
     [ "$_control_rc" -eq 0 ] || _control_failed setup
     [ "$_api_rc" -eq 0 ] || _sister_api_failed setup || true
-    [ "$_api_rc:$_control_rc" = 0:0 ]
+    [ "$_log_ring_rc:$_api_rc:$_control_rc" = 0:0:0 ]
 }
-
-# --- Lifecycle: upgrade & uninstall ---
 
 # Wait until the worker API reports a live (non-zero) hashrate, up to ~90s — used after a restart so a
 # freshly-started miner (still allocating the RandomX dataset) is warm before we measure it. True once live.
@@ -2017,7 +2016,7 @@ _upgrade_restart() { # <was-active: yes|no>
 }
 
 upgrade() {
-    local arg _api_rc=0 _control_rc=0 no_guard=""
+    local arg _log_ring_rc=0 _api_rc=0 _control_rc=0 no_guard=""
     for arg in "$@"; do
         case "$arg" in
         --check)
@@ -2046,6 +2045,7 @@ upgrade() {
     install_service
     install_autotune
     install_watchdog
+    install_log_ring || _log_ring_rc=1
     install_api || _api_rc=1
     install_control || _control_rc=1
     install_api_firewall
@@ -2055,21 +2055,17 @@ upgrade() {
         log "XMRig $XMRIG_VERSION (commit ${XMRIG_COMMIT:0:12}) was already built — regenerated the config and reinstalled the units."
     fi
     _reown_worker
-    { _pkg_restart_gate "$_api_rc" "$_control_rc" && _upgrade_restart "$was_active"; } || return 1
+    { _pkg_restart_gate "$_api_rc" "$_control_rc" "$_log_ring_rc" && _upgrade_restart "$was_active"; } || return 1
     [ "$OS_TYPE" != Linux ] || [ "${SHARED_HOST:-false}" = true ] || _shared_host_remove
     _post_upgrade_retune
     _reown_worker
+    [ "$_log_ring_rc" -eq 0 ] || _log_ring_failed upgrade
     [ "$_control_rc" -eq 0 ] || _control_failed upgrade
     [ "$_api_rc" -eq 0 ] || _sister_api_failed upgrade || true
-    [ "$_api_rc:$_control_rc" = 0:0 ] && _pkg_upgrade_clear
+    [ "$_log_ring_rc:$_api_rc:$_control_rc" = 0:0:0 ] && _pkg_upgrade_clear
 }
 
-# Map a HOME_DIR value to its worker root, validating it first. HOME_DIR becomes a filesystem path we
-# mkdir / cd / write / `sudo rm -rf` under, so it must be the sentinel DYNAMIC_HOME (or empty/null) or a
-# clean absolute path — no spaces, shell metacharacters, or `..` traversal. Echoes the worker root, or
-# returns 1 (invalid) so every consumer fails closed rather than acting on a typo- or attacker-controlled
-# path. Shared by parse_config and the privileged uninstall/backup/restore/doctor consumers.
-_worker_root_for_home() { # <raw HOME_DIR> -> echoes "<root>", or returns 1 if invalid
+_worker_root_for_home() {
     local raw="$1" trimmed
     if [ "$raw" = "DYNAMIC_HOME" ] || [ -z "$raw" ] || [ "$raw" = "null" ]; then
         echo "$(_state_dir)/data/worker"
@@ -3946,7 +3942,7 @@ _apply_plan() {
     else
         echo " 2. restart the miner manually ('$0 restart') — no service on $OS_TYPE"
     fi
-    echo " 3. reconcile the autotune timer + watchdog + sister API + control path + firewall to config (autotune: $AUTOTUNE_MODE, api: $API_MODE, control: $CONTROL_MODE)"
+    echo " 3. reconcile the autotune timer + watchdog + log ring + sister API + control path + firewall to config (autotune: $AUTOTUNE_MODE, logs: $LOGS_MODE, api: $API_MODE, control: $CONTROL_MODE)"
     echo "Dry run — nothing was changed. Run 'sudo $0 apply' to apply."
 }
 
@@ -3967,11 +3963,12 @@ apply() {
         install_api_firewall early >/dev/null || true
     fi
     _apply_runtime preserve-run-state || return 1
-    local _wd_rc=0 _api_rc=0 _control_rc=0
+    local _wd_rc=0 _log_ring_rc=0 _api_rc=0 _control_rc=0
     [ "$OS_TYPE" != Linux ] || [ "${SHARED_HOST:-false}" = true ] || _shared_host_remove
     if [ "$OS_TYPE" = Linux ]; then
         install_autotune >/dev/null 2>&1 || true
         install_watchdog >/dev/null 2>&1 || _wd_rc=1
+        install_log_ring || _log_ring_rc=1
         install_api || _api_rc=1
         install_control >/dev/null || _control_rc=1
         install_api_firewall || true
@@ -3983,6 +3980,10 @@ apply() {
         RIGFORGE_APPLY_FAIL_REASON="could not re-render the watchdog units"
         warn "The miner watchdog units could NOT be re-rendered ($SYSTEMD_DIR/rigforge-watchdog.{service,timer}) — the watchdog is still on its PREVIOUS schedule, whatever config.json now says. Check free disk space and sudo rights, then re-run 'sudo $0 apply'."
     fi
+    [ "$_log_ring_rc" -eq 0 ] || {
+        RIGFORGE_APPLY_FAIL_REASON="could not reconcile the log ring"
+        _log_ring_failed apply
+    }
     if [ "$_api_rc" -ne 0 ]; then
         RIGFORGE_APPLY_FAIL_REASON="could not start the sister API"
         warn "The configured sister API could NOT be reconciled; check journalctl -u rigforge-api.service, then re-run 'sudo $0 apply'."
@@ -3992,7 +3993,7 @@ apply() {
         _control_failed apply
     fi
     [ "${RIGFORGE_RESTART_FAILED:-0}" -eq 0 ] || : "${RIGFORGE_APPLY_FAIL_REASON:=could not restart the miner}"
-    [ "$_wd_rc:$_api_rc:$_control_rc" = 0:0:0 ] && [ "${RIGFORGE_RESTART_FAILED:-0}" -eq 0 ]
+    [ "$_wd_rc:$_log_ring_rc:$_api_rc:$_control_rc" = 0:0:0:0 ] && [ "${RIGFORGE_RESTART_FAILED:-0}" -eq 0 ]
 }
 
 _apply_pool_check() {

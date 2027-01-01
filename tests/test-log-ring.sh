@@ -66,3 +66,106 @@ assert_contains "doctor reports an active log-ring writer (#691)" "$(lr691_docto
 assert_contains "doctor warns when the log-ring writer is down (#691)" "$(lr691_doctor "$c" 3)" "log-ring writer is not active"
 c="$(mkconf lr691_doc_off "{ $POOL }")"
 assert_eq "doctor is silent when logs are disabled (#691)" "$(lr691_doctor "$c" 0)" ""
+lr691_api_root="$(mktemp -d "$SANDBOX/lr691api.XXXXXX")"
+mkdir -p "$lr691_api_root/systemd"
+echo stale >"$lr691_api_root/systemd/rigforge-api.service"
+echo stale >"$lr691_api_root/systemd/rigforge-api-refresh.timer"
+(
+    set +eu
+    source "$SCRIPT"
+    OS_TYPE=Linux
+    SYSTEMD_DIR="$lr691_api_root/systemd"
+    API_MODE=disabled
+    LOGS_MODE=enabled
+    LOG_RING_MB=2
+    install_log_ring() { return 1; }
+    sudo() { "$@"; }
+    systemctl() { :; }
+    install_api >/dev/null 2>&1
+)
+if [ ! -e "$lr691_api_root/systemd/rigforge-api.service" ] && [ ! -e "$lr691_api_root/systemd/rigforge-api-refresh.timer" ]; then
+    ok "a failing log ring does not keep the disabled sister API installed (#691)"
+else
+    bad "a failing log ring kept the disabled sister API installed (#691)" ""
+fi
+lr691_plan="$(
+    set +eu
+    source "$SCRIPT"
+    OS_TYPE=Linux
+    LOGS_MODE=enabled
+    API_MODE=disabled
+    AUTOTUNE_MODE=disabled
+    CONTROL_MODE=disabled
+    SERVICE_NAME=xmrig
+    WORKER_ROOT="$lr691_api_root/worker"
+    parse_config() { :; }
+    _stage_xmrig_config() { :; }
+    _miner_deliberately_stopped() { return 1; }
+    _apply_plan 2>&1
+)"
+assert_contains "apply --dry-run plan reconciles the log ring (#691)" "$lr691_plan" "watchdog + log ring + sister API"
+assert_contains "apply --dry-run plan states the logs mode (#691)" "$lr691_plan" "logs: enabled"
+lr691_un="$(mktemp -d "$SANDBOX/lr691un.XXXXXX")"
+mkdir -p "$lr691_un/systemd" "$lr691_un/logrotate" "$lr691_un/bin"
+echo unit >"$lr691_un/systemd/rigforge-log-ring.service"
+: >"$lr691_un/fstab"
+: >"$lr691_un/limits"
+: >"$lr691_un/modules"
+(
+    set +eu
+    export RIGFORGE_HOME="$lr691_un/rf" RIGFORGE_APPLIANCE=0 NO_COLOR=1
+    source "$SCRIPT"
+    OS_TYPE=Linux
+    CONFIG_JSON="$lr691_un/no-config.json"
+    SYSTEMD_DIR="$lr691_un/systemd"
+    LOGROTATE_DIR="$lr691_un/logrotate"
+    FSTAB="$lr691_un/fstab"
+    LIMITS_CONF="$lr691_un/limits"
+    MODULES_FILE="$lr691_un/modules"
+    MODULES_LOAD_DIR="$lr691_un/no-modules-load.d"
+    GRUB_DEFAULT="$lr691_un/no-grub"
+    HUGEPAGES_1G_DIR="$lr691_un/hugepages"
+    BIN_DIR="$lr691_un/bin"
+    REAL_USER=opuser
+    RIGFORGE_CONTROL_STATE="$lr691_un/ctl"
+    RIGFORGE_CONTROL_UPGRADE_STATE="$lr691_un/ctlu"
+    ROOT_GUARD_STAMP="$lr691_un/root-guard"
+    sudo() {
+        case "$1" in
+        nft | update-grub | mount | umount) return 0 ;;
+        rm | rmdir)
+            local a
+            for a in "${@:2}"; do
+                case "$a" in
+                "$lr691_un"/* | -*) ;;
+                *) return 0 ;;
+                esac
+            done
+            ;;
+        esac
+        "$@"
+    }
+    systemctl() { printf '%s\n' "$*" >>"$lr691_un/calls"; }
+    uninstall --yes >/dev/null 2>&1
+)
+if [ ! -e "$lr691_un/systemd/rigforge-log-ring.service" ] && grep -qx 'disable --now rigforge-log-ring.service' "$lr691_un/calls"; then
+    ok "uninstall disables and removes the log-ring unit when it is the only one (#691)"
+else
+    bad "uninstall left the log-ring unit behind (#691)" ""
+fi
+printf '{ "logs": "enabled" }\n' >"$lr691_un/doctor.json"
+lr691_doctor_out="$(
+    set +eu
+    source "$SCRIPT"
+    OS_TYPE=Linux
+    SHARED_HOST=false
+    CONFIG_JSON="$lr691_un/doctor.json"
+    SERVICE_NAME=xmrig
+    cmd_version() { :; }
+    _shared_host_parse() { :; }
+    _config_apply_check() { :; }
+    _pkg_upgrade_doctor() { return 0; }
+    systemctl() { return 3; }
+    doctor 2>&1
+)"
+assert_contains "doctor reports the log-ring writer when it is down (#691)" "$lr691_doctor_out" "log-ring writer is not active"

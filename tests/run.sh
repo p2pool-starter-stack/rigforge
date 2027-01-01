@@ -3250,6 +3250,7 @@ while IFS= read -r _fn; do
     case "$_fn" in
     install_autotune) _word="autotune" ;;
     install_watchdog) _word="watchdog" ;;
+    install_log_ring) _word="log ring" ;;
     install_api) _word="sister API" ;;
     install_control) _word="control path" ;;
     install_api_firewall) _word="firewall" ;;

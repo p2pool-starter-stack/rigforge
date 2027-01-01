@@ -161,6 +161,7 @@ pkg_run() {
         install_service() { echo unit:service >>"$CALLS"; }
         install_autotune() { echo unit:autotune >>"$CALLS"; }
         install_watchdog() { echo unit:watchdog >>"$CALLS"; }
+        install_log_ring() { :; }
         install_api() { echo unit:api >>"$CALLS"; }
         install_control() { echo unit:control >>"$CALLS"; }
         install_api_firewall() { :; }
@@ -177,6 +178,7 @@ pkg_run() {
             ;;
         cmdfail) install_watchdog() { false; } ;;
         apifail) install_api() { return 1; } ;;
+        ringfail) install_log_ring() { return 1; } ;;
         esac
         package_upgrade
     )
@@ -188,7 +190,7 @@ rc=0
 pkg_run ok || rc=$?
 check "no marker: package-upgrade is a no-op" "$([ "$rc" -eq 0 ] && [ ! -s "$CALLS" ] && echo 0 || echo 1)"
 
-for mode in fail cmdfail apifail; do
+for mode in fail cmdfail apifail ringfail; do
     rm -f "$STATE/upgrade-failed"
     echo 2.0.0 >"$STATE/upgrade-pending"
     : >"$CALLS"

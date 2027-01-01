@@ -128,11 +128,29 @@ for _case in main:false upgrade:false upgrade:true; do
         exit 1
     }
 done
+install_log_ring() {
+    printf ring >"$TEST_DIR/ring"
+    return "${LOG_RING_RC:-0}"
+}
+LOG_RING_RC=1
+for _case in main:false upgrade:false upgrade:true; do
+    XMRIG_REBUILD=${_case#*:}
+    _run_verb "${_case%%:*}"
+    [ "$_verb_rc" -ne 0 ] || {
+        echo "${_case%%:*} returned success despite a failed log ring" >&2
+        exit 1
+    }
+    grep -q 'log ring writer could NOT be reconciled' "$TEST_DIR/result"
+done
+LOG_RING_RC=0
 parse_config() { :; }
 _apply_runtime() { :; }
 install_autotune() { :; }
 install_watchdog() { return "${WATCHDOG_RC:-0}"; }
-install_api() { return "$API_RC"; }
+install_api() {
+    printf api >"$TEST_DIR/api"
+    return "$API_RC"
+}
 install_control() { printf control >"$TEST_DIR/later"; }
 install_api_firewall() { :; }
 _autotune_apply_notice() { :; }
@@ -155,6 +173,34 @@ for WATCHDOG_RC in 0 1; do
         fi
     done
 done
+for LOG_RING_RC in 0 1; do
+    for API_RC in 0 1; do
+        WATCHDOG_RC=0
+        rm -f "$TEST_DIR/ring" "$TEST_DIR/api"
+        RIGFORGE_APPLY_FAIL_REASON=""
+        if apply >"$TEST_DIR/result" 2>&1; then
+            [ "$LOG_RING_RC:$API_RC" = 0:0 ] || {
+                echo "apply returned success despite a failed log ring or sister API" >&2
+                exit 1
+            }
+        else
+            [ "$LOG_RING_RC:$API_RC" != 0:0 ]
+        fi
+        [ -f "$TEST_DIR/ring" ] && [ -f "$TEST_DIR/api" ] || {
+            echo "apply skipped a reconcile step after a log ring result" >&2
+            exit 1
+        }
+        if [ "$LOG_RING_RC" = 1 ]; then
+            grep -q 'log ring writer could NOT be reconciled' "$TEST_DIR/result"
+            if [ "$API_RC" = 1 ]; then
+                [ "$RIGFORGE_APPLY_FAIL_REASON" = 'could not start the sister API' ]
+            else
+                [ "$RIGFORGE_APPLY_FAIL_REASON" = 'could not reconcile the log ring' ]
+            fi
+        fi
+    done
+done
+LOG_RING_RC=0
 WORKER_ROOT="$TEST_DIR/w" SERVICE_NAME=xmrig-fixture WATCHDOG_RC=0 API_RC=0
 mkdir -p "$WORKER_ROOT/xmrig/build"
 _apply_runtime() { _real_apply_runtime "$@"; }

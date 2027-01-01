@@ -37,6 +37,7 @@ install_log_ring() {
     sudo systemctl enable ${ENABLE_RUNTIME:+"$ENABLE_RUNTIME"} rigforge-log-ring.service || return 1
     sudo systemctl restart rigforge-log-ring.service || return 1
 }
+_log_ring_failed() { warn "The log ring writer could NOT be reconciled; check journalctl -u rigforge-log-ring.service, then re-run 'sudo $0 $1'."; }
 _log_ring_doctor() {
     [ -f "$CONFIG_JSON" ] || return 0
     case "$(jq -r '.logs // "disabled"' "$CONFIG_JSON" 2>/dev/null || true)" in
