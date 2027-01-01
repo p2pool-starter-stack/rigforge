@@ -763,9 +763,10 @@ _activate_xmrig_build() {
         [ -z "$archived" ] || mv "$archived" xmrig
         error "Could not swap in the new XMRig build."
     }
+    _compile_disarm_restart
     rm -f xmrig.swap
     local keep="${KEEP_ARCHIVES:-3}" archives
-    # shellcheck disable=SC2012  # archive names are controlled (xmrig-YYYYmmdd_HHMMSS); ls -t orders by recency
+    # shellcheck disable=SC2012
     archives="$(ls -dt xmrig-* 2>/dev/null || true)"
     if [ -n "$archives" ]; then
         printf '%s\n' "$archives" | tail -n +"$((keep + 1))" | while IFS= read -r old; do
@@ -955,7 +956,6 @@ compile_xmrig() {
     [ ! -f "$WORKER_ROOT/xmrig.new/build/xmrig" ] || _sha256 "$WORKER_ROOT/xmrig.new/build/xmrig" >"$WORKER_ROOT/xmrig.new/.rigforge-sha256"
     (cd "$WORKER_ROOT/xmrig.new/build" && generate_xmrig_config stage)
     _activate_xmrig_build
-    _compile_disarm_restart
 }
 
 _config_render_fail() {

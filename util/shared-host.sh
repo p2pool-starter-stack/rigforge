@@ -234,13 +234,22 @@ _compile_disarm_restart() {
 }
 
 _compile_restart_on_exit() {
-    local rc="$1"
+    local rc="$1" prev="${_COMPILE_PREV_EXIT:-}" cmd=""
     if [ -f "$WORKER_ROOT/watchdog.thermal-hold" ]; then
         warn "Shared host: the build failed; the thermal protection holds the miner stopped, so it stays stopped."
-    elif sudo systemctl start "$SERVICE_NAME.service"; then
-        log "Shared host: the build failed - the miner runs again on the previous build."
     else
-        warn "Shared host: the build failed and restarting the miner on the previous build also failed; start it by hand."
+        _reown_worker || true
+        if sudo systemctl start "$SERVICE_NAME.service"; then
+            log "Shared host: the build failed - the miner was started again on the previous build."
+        else
+            warn "Shared host: the build failed and starting the miner on the previous build also failed; start it by hand."
+        fi
+    fi
+    if [ -n "$prev" ]; then
+        eval "set -- $prev"
+        cmd="$3"
+        (exit "$rc") && :
+        eval "$cmd" || :
     fi
     exit "$rc"
 }

@@ -43,13 +43,13 @@ periodic autotune only perform the limited prefetch work supported by the profil
 A rebuild during setup or `upgrade` sizes compiler parallelism from `memory_max_mb` (one job per
 2 GiB, at least one) instead of host RAM, and stops a running miner first so the compiler has the
 whole ceiling. Setup restarts the miner after the rebuild; `upgrade` restarts it when it was running
-before. If the build fails after that stop, the miner runs again on the previous build, unless the
-thermal protection holds it stopped. A remote upgrade that fails in the build then rolls back with the
-miner running, because the miner is already back when the rollback checks whether it was running. A
-stop typed while the build runs cannot be told apart from the build's own stop, so a failed build
-restarts the miner. A miner that was stopped before the build, by the operator or by the thermal
-protection, stays stopped. If setup or `upgrade` fails after the build has finished, the miner stays
-stopped; fix the cause and run `sudo ./rigforge.sh start`.
+before. If the build fails after that stop, the miner is started again on the previous build, with its
+config ownership restored first, unless the thermal protection holds it stopped. A remote upgrade that
+fails in the build then rolls back with the miner running, because the miner is already started when
+the rollback checks whether it was running. A stop typed while the build runs cannot be told apart from
+the build's own stop, so a failed build starts the miner again. A miner that was stopped before the
+build, by the operator or by the thermal protection, stays stopped. If setup or `upgrade` fails after
+the build has finished, the miner stays stopped; fix the cause and run `sudo ./rigforge.sh start`.
 
 The existing `miner_user` choice remains in force (root when omitted). The unit drops capabilities,
 uses `Nice=19` with CPU weight 10, and disables automatic restart so a failed budget check or memory
