@@ -344,7 +344,10 @@ mod tests {
     use super::*;
 
     fn publish_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rigforge-backup-publish-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "rigforge-backup-publish-{name}-{}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("publish dir");
         dir

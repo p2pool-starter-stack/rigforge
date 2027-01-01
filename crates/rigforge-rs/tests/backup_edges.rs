@@ -103,7 +103,6 @@ fn members(archive: &Path) -> Vec<String> {
     list
 }
 
-
 #[test]
 fn a_symlinked_tuning_file_is_skipped() {
     let t = tree("linked-tune");
@@ -162,9 +161,12 @@ fn a_killed_backup_leaves_no_file_under_the_final_name() {
     loop {
         let present = fs::read_dir(t.join("backups"))
             .map(|entries| {
-                entries
-                    .filter_map(|entry| entry.ok())
-                    .any(|entry| entry.file_name().to_string_lossy().starts_with(".rigforge-backup."))
+                entries.filter_map(|entry| entry.ok()).any(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".rigforge-backup.")
+                })
             })
             .unwrap_or(false);
         if present || std::time::Instant::now() >= deadline {
@@ -241,7 +243,10 @@ int linkat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath,
         !fs::read_dir(t.join("backups"))
             .expect("backups dir")
             .filter_map(|entry| entry.ok())
-            .any(|entry| entry.file_name().to_string_lossy().starts_with(".rigforge-backup.")),
+            .any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".rigforge-backup.")),
         "temporary file left after rename publish"
     );
 }
