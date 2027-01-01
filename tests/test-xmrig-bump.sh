@@ -144,5 +144,9 @@ open_line=$(grep -n 'Open the bump PR' "$WF" | cut -d: -f1)
 push_block=$(sed -n "${push_line},${app_line}p" "$WF")
 grep -qF 'GH_TOKEN: ${{ github.token }}' <<<"$push_block" ||
     fail "the branch push must authenticate with the workflow token; the app token is minted only to open the PR"
+grep -qF "if: steps.detect.outputs.stale == 'true'" <<<"$push_block" ||
+    fail "the branch push must run for every stale bump, so a run whose app token fails still leaves the verified branch behind"
+! grep -q 'continue-on-error' "$WF" ||
+    fail "a failed app token or PR step must end the run red, not pass with continue-on-error"
 
 printf 'PASS: xmrig bump guards\n'
