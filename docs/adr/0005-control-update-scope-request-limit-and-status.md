@@ -16,7 +16,7 @@ A named token holds the update scope only when its name is listed in `ACCESS_TOK
 
 ### D2. The status code matrix
 
-For an update-scoped route: no, wrong or derived read token is `401`; a valid token without the scope is `403`; a request that would start an update while one is staged or running is `409`; a request over a limit is `429`. After the failed-authentication limit (D3), which answers `429` first, the checks run in that order. `GET /update/status` starts nothing, so it has no `409`.
+For an update-scoped route: no, wrong or derived read token is `401`; a valid token without the scope is `403`; a `POST /update` or `POST /update-check` while an update is staged or running is `409`; a request over a limit is `429`. After the failed-authentication limit (D3), which answers `429` first, the checks run in that order. `GET /update/status` starts nothing, so it has no `409`.
 
 ### D3. Request limits, in memory, per source and receiver-wide
 
@@ -28,7 +28,7 @@ The root oneshot that performs a check (#700) writes `update-check-status.json` 
 
 ### D4a. The update record joins the status route (#957)
 
-The root oneshot that hands an update to the image updater (#957) writes `update-status.json` beside `update-check-status.json`, and `GET /update/status` serves both: the top-level `status`, `change_id`, `applied_at`, `age_seconds` and `reason` come from the newer record, and the `update_check` and `update` objects from the record that carries them, so a later check never erases an update verdict. The `update` object holds the image updater's own state (`pending`, `refused`, `updated` or `rolled_back`) and its `from` and `to` versions, nothing else: the updater's free-text reason is never copied, because it can name a path or a host, and the sentences the oneshot writes join the fixed list of D4. `rolled_back` joins the `status` values. The view code lives in `util/control-update-status.py`, loaded by `util/control-guard.py` from the same credential directory; a unit rendered before it shipped answers `503` until `apply` re-renders it. A `started` update record under three hours old also counts as an update in flight for the `409` of `POST /update` (D2), and for no other route.
+The root oneshot that hands an update to the image updater (#957) writes `update-status.json` beside `update-check-status.json`, and `GET /update/status` serves both: the top-level `status`, `change_id`, `applied_at`, `age_seconds` and `reason` come from the newer record, and the `update_check` and `update` objects from the record that carries them, so a later check never erases an update verdict. The `update` object holds the image updater's own state (`pending`, `refused`, `updated` or `rolled_back`) and its `from` and `to` versions, nothing else: the updater's free-text reason is never copied, because it can name a path or a host, and the sentences the oneshot writes join the fixed list of D4. `rolled_back` joins the `status` values. The view code lives in `util/control-update-status.py`, loaded by `util/control-guard.py` from the same credential directory; a unit rendered before it shipped answers `503` until `apply` re-renders it. A `started` update record under three hours old also counts as an update in flight for the `409` of `POST /update` and `POST /update-check` (D2), and for no other route.
 
 ### D5. No second check route
 
