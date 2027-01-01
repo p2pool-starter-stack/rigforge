@@ -354,6 +354,11 @@ perl_settings() {
         source "$SCRIPT" >/dev/null 2>&1
         PERL_UNICODE=SDA _bundle_regular "$f" >"$f.out" && cmp -s "$f" "$f.out"
     ) || bad "a Perl encoding setting stopped or changed the staged bytes"
+    head -c 1048576 /dev/zero >"$f"
+    ! (
+        source "$SCRIPT" >/dev/null 2>&1
+        [ -c /dev/full ] && _bundle_regular "$f" >/dev/full
+    ) 2>/dev/null || bad "a failed write counted as a staged file"
 }
 perl_settings
 
