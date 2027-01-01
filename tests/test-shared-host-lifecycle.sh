@@ -184,7 +184,7 @@ printf 'MemTotal: 16777216 kB\n' >"$D/meminfo16"
     }
     _shared_host_run() { printf '%s\n' "$*" >>"$D/compile-calls"; }
     generate_xmrig_config() { :; }
-    _activate_xmrig_build() { :; }
+    _activate_xmrig_build() { _compile_disarm_restart; }
     MEMINFO="$D/meminfo16" SHARED_HOST=true SHARED_MEMORY_MAX_MB=3072 XMRIG_REBUILD=true XMRIG_VERSION=v0 XMRIG_COMMIT=fixture DONATION=3
     compile_xmrig >/dev/null
 )
