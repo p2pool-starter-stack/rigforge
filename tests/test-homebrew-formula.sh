@@ -59,6 +59,7 @@ grep -q 'RIGFORGE_STATE: "#{var}/rigforge"' "$formula" || fail "formula does not
 grep -q 'RIGFORGE_LIB' "$formula" && fail "formula must not set RIGFORGE_LIB: libexec is user-owned and the root guard would refuse it"
 grep -qF 'user-writable tree' "$formula" || fail "formula lacks the user-writable code tree caveat"
 grep -qF 'run `brew pin rigforge`' "$formula" || fail "formula lacks the warning for an upgrade from v1.19.0 or older"
+grep -qF 'From the first release after v1.19.0, config.json, backups and data live in' "$formula" || fail "formula promises the var folder for v1.19.0, which does not read it"
 grep -qE 'rigforge (backup|restore)|rigforge\)" (setup|apply)' "$formula" && fail "formula gives setup or upgrade steps that are not tested yet"
 grep -q 'service do\|plist' "$formula" && fail "formula must not define a service"
 printf 'PASS: formula wraps rigforge.sh, marks the tree and defines no service\n'

@@ -26,8 +26,9 @@ class Rigforge < Formula
       The root-run units execute code from this user-writable tree, so any process running as
       you could edit what root later runs: on a Linux rig prefer the git or apt route.
 
-      config.json, backups and data live in #{var}/rigforge and survive a brew upgrade, which
-      replaces only the code in #{opt_libexec}. A running miner is never restarted automatically.
+      From the first release after v1.19.0, config.json, backups and data live in #{var}/rigforge
+      and survive a brew upgrade, which replaces only the code in #{opt_libexec}.
+      A running miner is never restarted automatically.
     EOS
   end
 

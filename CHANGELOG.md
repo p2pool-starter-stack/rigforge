@@ -73,7 +73,8 @@ All notable changes to RigForge are documented here. The format is based on
 - **`TUNE_` and `AUTOTUNE_` settings survive the `sudo` re-run (#823, #832).**
 - **RigForge refuses to edit a GRUB line it cannot parse and keeps the first backup (#813, #830).** The rewrite used to drop kernel parameters from such a line.
 - **A remote upgrade that could not fetch says so, and an unfinished install is run again (#816, #840).** Files that a remote upgrade creates belong to the owner of the checkout (#798, #800).
-- **The control receiver refuses the values that the applier would reject (#821, #942).**
+- **The control receiver refuses more invalid values at once (#821, #942).**
+  It answers 400 to a `max_temp_c` written with spaces or with digits other than 0 to 9, and to `NaN` or `Infinity`. Other invalid values, such as `watchdog_interval_min` 0, still get 202 first and the status `rejected` afterwards.
 - **`api-refresh` reports a failed write, and `restore` saves the current `config.json` before it replaces it (#820, #841).**
 - **HugePages are sized correctly when the L3 cache is printed in GiB (#819, #831).**
 - **`uninstall` switches off each service on its own (#663, #742).**
