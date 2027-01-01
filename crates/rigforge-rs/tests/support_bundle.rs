@@ -183,11 +183,14 @@ fn the_exported_topology_is_collected_like_bash() {
     assert!(!manifest.contains("xmrig-topology.xml("), "{manifest}");
 }
 
-fn handover_run(name: &str, sudo_user: Option<&str>) -> (u32, String) {
+fn handover_run(name: &str, sudo_user: Option<&str>, ln_blocked: bool) -> (u32, String) {
     let rig = Rig::new(name, FULL);
     populate(&rig);
     rig.stub("id", "if [ \"$1\" = -u ]; then echo 0; fi");
     rig.stub("chown", "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"");
+    if ln_blocked {
+        rig.stub("ln", "exit 1");
+    }
     let mut cmd = rig.command("rust", &["support-bundle"]);
     cmd.env("CHOWN_LOG", rig.root.join("chown.log"));
     match sudo_user {
@@ -209,7 +212,17 @@ fn handover_run(name: &str, sudo_user: Option<&str>) -> (u32, String) {
 
 #[test]
 fn sudo_bundle_is_handed_to_the_invoking_user() {
-    let (mode, log) = handover_run("handover", Some("rfop"));
+    let (mode, log) = handover_run("handover", Some("rfop"), false);
+    assert_eq!(mode, 0o600);
+    assert!(
+        log.starts_with("chown rfop ROOT/rigforge-support-") && log.lines().count() == 1,
+        "{log:?}"
+    );
+}
+
+#[test]
+fn sudo_bundle_is_handed_to_the_invoking_user_when_ln_is_blocked() {
+    let (mode, log) = handover_run("handover-mv", Some("rfop"), true);
     assert_eq!(mode, 0o600);
     assert!(
         log.starts_with("chown rfop ROOT/rigforge-support-") && log.lines().count() == 1,
@@ -219,6 +232,6 @@ fn sudo_bundle_is_handed_to_the_invoking_user() {
 
 #[test]
 fn bundle_ownership_is_untouched_without_a_sudo_user() {
-    assert_eq!(handover_run("handover-none", None).1, "");
-    assert_eq!(handover_run("handover-root", Some("root")).1, "");
+    assert_eq!(handover_run("handover-none", None, false).1, "");
+    assert_eq!(handover_run("handover-root", Some("root"), false).1, "");
 }
