@@ -15,13 +15,14 @@ trap 'rm -f "$tmp"; rm -rf "$3"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+reown() { [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] || return 0; chown -h "$SUDO_USER" "$1" 2>/dev/null || printf 'warning: could not hand %s to %s; it stays root-owned\n' "$1" "$SUDO_USER" >&2; return 0; }
 tmp=$(mktemp "$1/.rigforge-support.XXXXXX") || exit
 tar -czf "$tmp" -C "$3" . || exit
 kill -0 "$PPID" 2>/dev/null || exit 143
 [ ! -e "$2" ] && [ ! -L "$2" ] || exit 75
-ln "$tmp" "$2" 2>/dev/null && { [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown -h "$SUDO_USER" "$2" 2>/dev/null; exit 0; }
+ln "$tmp" "$2" 2>/dev/null && { reown "$2"; exit 0; }
 [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$tmp" "$2" 2>/dev/null || exit 75
-[ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown -h "$SUDO_USER" "$2" 2>/dev/null || true"#;
+reown "$2""#;
 const PUBLISH_TAKEN: i32 = 75;
 
 pub struct Paths<'a> {

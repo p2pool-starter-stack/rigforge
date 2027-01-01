@@ -15,7 +15,7 @@ chained	tests/test-token-error-text.sh	run.sh	(preamble)	-	8
 chained	tests/test-worker-root-owned.sh	run.sh	(preamble)	-	109
 chained	tests/test-config-apply-state.sh	run.sh	(preamble)	-	1
 chained	tests/test-hugepages-ceiling.sh	run.sh	(preamble)	-	19
-chained	tests/test-bundle-handover.sh	run.sh	(preamble)	-	5
+chained	tests/test-bundle-handover.sh	run.sh	(preamble)	-	9
 chained	tests/test-benchmark-verification.sh	run.sh	(preamble)	-	50
 chained	tests/test-benchmark-support.sh	run.sh	(preamble)	-	1
 chained	tests/test-stress.sh	run.sh	(preamble)	-	21

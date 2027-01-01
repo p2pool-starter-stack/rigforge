@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -13,12 +14,21 @@ pub fn hand_to_sudo_user(archive: &Path) {
     if user.is_empty() || user == "root" {
         return;
     }
-    let _ = Command::new("chown")
+    let handed = Command::new("chown")
         .arg("-h")
-        .arg(user)
+        .arg(&user)
         .arg(archive)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()
+        .is_ok_and(|status| status.success());
+    if !handed {
+        let _ = writeln!(
+            std::io::stderr(),
+            "warning: could not hand {} to {}; it stays root-owned",
+            archive.display(),
+            user.to_string_lossy()
+        );
+    }
 }

@@ -70,13 +70,22 @@ fn archives(tree: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn rust_backup_with_sudo(tree: &Path, tmp: &Path, sudo_user: Option<&str>) -> Output {
-    stub(tree, "id", "if [ \"$1\" = -u ]; then echo 0; fi");
+const LOGGING_CHOWN: &str = "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"";
+const REFUSING_CHOWN: &str = "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"; exit 1";
+
+fn rust_backup_as(
+    tree: &Path,
+    tmp: &Path,
+    sudo_user: Option<&str>,
+    uid: &str,
+    chown_body: &str,
+) -> Output {
     stub(
         tree,
-        "chown",
-        "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"",
+        "id",
+        &format!("if [ \"$1\" = -u ]; then echo {uid}; fi"),
     );
+    stub(tree, "chown", chown_body);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"));
     cmd.arg("backup")
         .env("RIGFORGE_HOME", tree)
@@ -97,7 +106,7 @@ fn sudo_backup_is_handed_to_the_invoking_user() {
     let t = tree("sudo-handover");
     let tmp = scratch("sudo-handover-tmp");
     worker_config(&t, true);
-    let out = rust_backup_with_sudo(&t, &tmp, Some("rfop"));
+    let out = rust_backup_as(&t, &tmp, Some("rfop"), "0", LOGGING_CHOWN);
     assert!(out.status.success(), "{out:?}");
     let found = archives(&t);
     assert_eq!(found.len(), 1);
@@ -107,6 +116,7 @@ fn sudo_backup_is_handed_to_the_invoking_user() {
     );
     let log = fs::read_to_string(t.join("chown.log")).expect("chown log");
     assert_eq!(log, format!("chown -h rfop {}\n", found[0].display()));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("warning"));
 }
 
 #[test]
@@ -114,8 +124,47 @@ fn backup_ownership_is_untouched_without_a_sudo_user() {
     let t = tree("no-sudo-handover");
     let tmp = scratch("no-sudo-handover-tmp");
     worker_config(&t, true);
-    let out = rust_backup_with_sudo(&t, &tmp, None);
+    let out = rust_backup_as(&t, &tmp, None, "0", LOGGING_CHOWN);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(archives(&t).len(), 1);
     assert!(!t.join("chown.log").exists());
+}
+
+#[test]
+fn backup_ownership_is_untouched_for_a_non_root_invoker() {
+    let t = tree("non-root-handover");
+    let tmp = scratch("non-root-handover-tmp");
+    worker_config(&t, true);
+    let out = rust_backup_as(&t, &tmp, Some("rfop"), "1000", LOGGING_CHOWN);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(archives(&t).len(), 1);
+    assert!(!t.join("chown.log").exists());
+}
+
+#[test]
+fn backup_ownership_is_untouched_when_sudo_user_is_root() {
+    let t = tree("root-sudo-handover");
+    let tmp = scratch("root-sudo-handover-tmp");
+    worker_config(&t, true);
+    let out = rust_backup_as(&t, &tmp, Some("root"), "0", LOGGING_CHOWN);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(archives(&t).len(), 1);
+    assert!(!t.join("chown.log").exists());
+}
+
+#[test]
+fn a_refused_hand_over_keeps_the_backup_and_warns() {
+    let t = tree("refused-handover");
+    let tmp = scratch("refused-handover-tmp");
+    worker_config(&t, true);
+    let out = rust_backup_as(&t, &tmp, Some("rfop"), "0", REFUSING_CHOWN);
+    assert!(out.status.success(), "{out:?}");
+    let found = archives(&t);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        fs::metadata(&found[0]).expect("meta").permissions().mode() & 0o777,
+        0o600
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("warning: could not hand"), "{err}");
 }

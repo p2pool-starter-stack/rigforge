@@ -70,7 +70,9 @@ _bundle_member() {
 }
 
 _bundle_reown() {
-    [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && chown -h "$SUDO_USER" "$1" 2>/dev/null || true
+    [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] || return 0
+    chown -h "$SUDO_USER" "$1" 2>/dev/null || printf 'warning: could not hand %s to %s; it stays root-owned\n' "$1" "$SUDO_USER" >&2
+    return 0
 }
 
 _bundle_publish() {

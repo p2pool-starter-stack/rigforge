@@ -183,11 +183,20 @@ fn the_exported_topology_is_collected_like_bash() {
     assert!(!manifest.contains("xmrig-topology.xml("), "{manifest}");
 }
 
-fn handover_run(name: &str, sudo_user: Option<&str>, ln_blocked: bool) -> (u32, String) {
+const LOGGING_CHOWN: &str = "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"";
+const REFUSING_CHOWN: &str = "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"; exit 1";
+
+fn handover_run(
+    name: &str,
+    sudo_user: Option<&str>,
+    ln_blocked: bool,
+    uid: &str,
+    chown_body: &str,
+) -> (u32, String, String) {
     let rig = Rig::new(name, FULL);
     populate(&rig);
-    rig.stub("id", "if [ \"$1\" = -u ]; then echo 0; fi");
-    rig.stub("chown", "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"");
+    rig.stub("id", &format!("if [ \"$1\" = -u ]; then echo {uid}; fi"));
+    rig.stub("chown", chown_body);
     if ln_blocked {
         rig.stub("ln", "exit 1");
     }
@@ -207,22 +216,27 @@ fn handover_run(name: &str, sudo_user: Option<&str>, ln_blocked: bool) -> (u32, 
         .mode()
         & 0o777;
     let log = fs::read_to_string(rig.root.join("chown.log")).unwrap_or_default();
-    (mode, log.replace(&rig.root.display().to_string(), "ROOT"))
+    (
+        mode,
+        log.replace(&rig.root.display().to_string(), "ROOT"),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
 }
 
 #[test]
 fn sudo_bundle_is_handed_to_the_invoking_user() {
-    let (mode, log) = handover_run("handover", Some("rfop"), false);
+    let (mode, log, err) = handover_run("handover", Some("rfop"), false, "0", LOGGING_CHOWN);
     assert_eq!(mode, 0o600);
     assert!(
         log.starts_with("chown -h rfop ROOT/rigforge-support-") && log.lines().count() == 1,
         "{log:?}"
     );
+    assert!(!err.contains("warning"), "{err}");
 }
 
 #[test]
 fn sudo_bundle_is_handed_to_the_invoking_user_when_ln_is_blocked() {
-    let (mode, log) = handover_run("handover-mv", Some("rfop"), true);
+    let (mode, log, _) = handover_run("handover-mv", Some("rfop"), true, "0", LOGGING_CHOWN);
     assert_eq!(mode, 0o600);
     assert!(
         log.starts_with("chown -h rfop ROOT/rigforge-support-") && log.lines().count() == 1,
@@ -232,6 +246,49 @@ fn sudo_bundle_is_handed_to_the_invoking_user_when_ln_is_blocked() {
 
 #[test]
 fn bundle_ownership_is_untouched_without_a_sudo_user() {
-    assert_eq!(handover_run("handover-none", None, false).1, "");
-    assert_eq!(handover_run("handover-root", Some("root"), false).1, "");
+    assert_eq!(
+        handover_run("handover-none", None, false, "0", LOGGING_CHOWN).1,
+        ""
+    );
+    assert_eq!(
+        handover_run("handover-root", Some("root"), false, "0", LOGGING_CHOWN).1,
+        ""
+    );
+}
+
+#[test]
+fn bundle_ownership_is_untouched_for_a_non_root_invoker() {
+    assert_eq!(
+        handover_run("handover-user", Some("rfop"), false, "1000", LOGGING_CHOWN).1,
+        ""
+    );
+}
+
+#[test]
+fn a_refused_bundle_hand_over_keeps_the_bundle_and_warns() {
+    let (mode, log, err) =
+        handover_run("handover-refused", Some("rfop"), false, "0", REFUSING_CHOWN);
+    assert_eq!(mode, 0o600);
+    assert!(
+        log.starts_with("chown -h rfop ROOT/rigforge-support-"),
+        "{log:?}"
+    );
+    assert!(err.contains("warning: could not hand"), "{err}");
+}
+
+#[test]
+fn a_refused_bundle_hand_over_on_the_mv_path_keeps_the_bundle() {
+    let (mode, log, err) = handover_run(
+        "handover-mv-refused",
+        Some("rfop"),
+        true,
+        "0",
+        REFUSING_CHOWN,
+    );
+    assert_eq!(mode, 0o600);
+    assert!(
+        log.starts_with("chown -h rfop ROOT/rigforge-support-"),
+        "{log:?}"
+    );
+    assert!(err.contains("warning: could not hand"), "{err}");
 }
