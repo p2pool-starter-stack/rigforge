@@ -108,7 +108,7 @@ section	unit: _wait_miner_live (#95)	run.sh	unit: _wait_miner_live (#95)	2	-
 section	unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)	run.sh	unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)	6	-
 chained	tests/test-config-mode-token-scope.sh	run.sh	unit: _read_api_hashrate sends a Bearer only when ACCESS_TOKEN is set (#125)	-	-
 section	black-box: support-bundle collects + redacts (#147)	run.sh	black-box: support-bundle collects + redacts (#147)	21	-
-section	black-box: setup --dry-run plan + no-mutation guard (#146)	run.sh	black-box: setup --dry-run plan + no-mutation guard (#146)	67	-
+section	black-box: setup --dry-run plan + no-mutation guard (#146)	run.sh	black-box: setup --dry-run plan + no-mutation guard (#146)	68	-
 section	black-box: completion script + verb-list drift guard (#145)	run.sh	black-box: completion script + verb-list drift guard (#145)	13	-
 section	unit: the API readers never let a curl failure escape (#353/#364)	run.sh	unit: the API readers never let a curl failure escape (#353/#364)	4	-
 section	unit: status live summary (#143)	run.sh	unit: status live summary (#143)	8	-
@@ -238,7 +238,7 @@ sourced	tests/test-control-update.sh	run.sh	unit: control_apply orchestration + 
 sourced	tests/test-fetch-proxy.sh	run.sh	unit: control_apply orchestration + rollback (#236)	101	-
 sourced	tests/test-package-mode.sh	run.sh	unit: control_apply orchestration + rollback (#236)	38	-
 sourced	tests/test-log-redact.sh	run.sh	unit: control_apply orchestration + rollback (#236)	158	-
-sourced	tests/test-log-ring.sh	run.sh	unit: control_apply orchestration + rollback (#236)	21	-
+sourced	tests/test-log-ring.sh	run.sh	unit: control_apply orchestration + rollback (#236)	51	-
 section	unit: e2e-real git calls survive a nested sudo (#401)	run.sh	unit: e2e-real git calls survive a nested sudo (#401)	3	-
 section	unit: control writable-keys drift guard — bash vs python (#236)	run.sh	unit: control writable-keys drift guard — bash vs python (#236)	1	-
 section	black-box: the control server (#236)	run.sh	black-box: the control server (#236)	88	-
