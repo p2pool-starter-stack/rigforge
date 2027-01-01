@@ -156,6 +156,29 @@ def source_commit(root):
     return result.stdout.strip()
 
 
+def previous_release(root, url, commit):
+    result = subprocess.run(["git", "ls-remote", "--tags", url], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise PlatformError("published tags are unavailable")
+    tags = {}
+    for sha, major, minor, patch in re.findall(
+            r"^([0-9a-f]{40})\trefs/tags/v(\d+)\.(\d+)\.(\d+)(?:\^\{\})?$", result.stdout, re.MULTILINE):
+        tags[int(major), int(minor), int(patch)] = sha
+    version = tuple(int(part) for part in (root / "VERSION").read_text().strip().split("."))
+    older = [tag for tag, sha in tags.items() if tag <= version and sha != commit]
+    if not older:
+        raise ReplayError("no published release to start the replay from")
+    return "v%d.%d.%d" % max(older)
+
+
+def from_previous_release(root, clone, commit):
+    documented = re.search(r"git clone --branch (v[0-9.]+) (https://\S+)", clone)
+    if not documented:
+        raise ReplayError("documented clone is not pinned to a release tag")
+    start = previous_release(root, documented[2], commit)
+    return clone.replace(f"--branch {documented[1]} ", f"--branch {start} ")
+
+
 def as_reader(script):
     return f"cd /\nrunuser -u {READER} -- bash -se <<'READER'\numask 002\n{script}\nREADER\n"
 
@@ -163,6 +186,7 @@ def as_reader(script):
 def replay(root, guest, config):
     commands = recipes(root)
     commit = candidate(root)
+    commands["clone"] = from_previous_release(root, commands["clone"], commit)
     allow_from = json.loads(config)["api_allow_from"]
     token = uuid.uuid4().hex
     info = guest.virsh("dominfo", guest.domain)
@@ -226,7 +250,9 @@ def replay(root, guest, config):
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=refused E2E_CONTROL_PROBE_TAG={PROBE_TAG} "
               f"{check} upgrade-leg {args}\n", timeout=900, label="upgrade refused leg")
     print("PASS: remote-upgrade chain reached noop and refused a forged tag with the checkout intact", flush=True)
-    guest.run(f"E2E_EXPECTED_HEAD={commit} {check} mirror-setup {args}\n", timeout=600, label="local upgrade mirror")
+    guest.run(f"[ \"$(git -C {CLONE} rev-parse HEAD)\" != {commit} ] ||"
+              " { echo 'the starting release is already the candidate'; exit 1; }\n"
+              f"E2E_EXPECTED_HEAD={commit} {check} mirror-setup {args}\n", timeout=600, label="local upgrade mirror")
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=forward E2E_EXPECTED_HEAD={commit} E2E_CONTROL_TIMEOUT=900 "
               f"{check} upgrade-leg {args}\n", timeout=1200, label="remote upgrade to the candidate")
     guest.run(f"{check} mirror-restore {args}\n", timeout=600, label="restore origin")

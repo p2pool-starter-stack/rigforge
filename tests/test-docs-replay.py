@@ -91,6 +91,24 @@ class Candidate(unittest.TestCase):
                 candidate(Path("/fixture"))
 
 
+class PreviousRelease(unittest.TestCase):
+    def start(self, version, published, commit="ff" * 20):
+        listing = "".join(f"{sha * 20}\trefs/tags/{ref}\n" for ref, sha in published)
+        completed = Mock(return_value=Mock(returncode=0, stdout=listing))
+        with tempfile.TemporaryDirectory() as root, patch.object(docs_replay.subprocess, "run", completed):
+            (Path(root) / "VERSION").write_text(version + "\n")
+            return docs_replay.previous_release(Path(root), "url", commit)
+
+    def test_starting_release_before_and_after_the_candidate_is_tagged(self):
+        before = [("v1.9.0", "11"), ("v1.19.0", "22")]
+        tagged = before + [("v1.20.0", "33"), ("v1.20.0^{}", "ff")]
+        for version, published in (("1.20.0", before), ("1.20.0", tagged), ("1.19.0", before), ("1.19.0", tagged)):
+            self.assertEqual(self.start(version, published), "v1.19.0")
+        self.assertEqual(self.start("1.20.0", tagged, commit="ee" * 20), "v1.20.0")
+        with self.assertRaises(ReplayError):
+            self.start("1.20.0", [("v1.20.0", "ff")])
+
+
 class Agent(unittest.TestCase):
     def setUp(self):
         self.guest = Guest("00000000-0000-4000-8000-000000000001")
@@ -248,9 +266,10 @@ class Sequence(unittest.TestCase):
         self.config = json.dumps({
             "pools": [{"url": f"fixture-{os.getpid()}:12345", "user": "docs-replay", "pass": "x"}],
             "DONATION": 0, "api_allow_from": "127.0.0.1/32"}).encode()
-        patcher = patch.object(docs_replay, "candidate", return_value=self.CANDIDATE)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (("candidate", self.CANDIDATE), ("previous_release", "v0.0.1")):
+            patcher = patch.object(docs_replay, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_failed_guest_measurement_stops_before_reboot(self):
         self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 6 + ["measure-rc=1\n"] + [""] * 3
@@ -268,7 +287,10 @@ class Sequence(unittest.TestCase):
         self.assertNotIn("/tmp", scripts[0])
         def as_operator(script):
             return f"cd /\nrunuser -u docs-reader -- bash -se <<'READER'\numask 002\n{script}\nREADER\n"
-        self.assertTrue(scripts[1].endswith(as_operator(commands["clone"])))
+        start = docs_replay.from_previous_release(self.root, commands["clone"], self.CANDIDATE)
+        self.assertIn("sudo git clone --branch v0.0.1 https://github.com/", start)
+        self.assertTrue(scripts[1].endswith(as_operator(start)))
+        self.assertTrue(scripts[19].startswith(f'[ "$(git -C /opt/rigforge rev-parse HEAD)" != {self.CANDIDATE} ] ||'))
         self.assertEqual(scripts[4], as_operator("cd /opt/rigforge\n" + commands["dry-run"]))
         self.assertTrue(scripts[26].startswith(as_operator("cd /opt/rigforge\nsudo ./rigforge.sh backup --yes")))
         self.assertIn(as_operator("cd /opt/rigforge\nsudo ./rigforge.sh restore --yes backups/rigforge-backup-20261117-010203.tar.gz"), scripts[28])
