@@ -74,4 +74,46 @@ backup_link() {
 }
 backup_link
 
+backup_linked_tune() {
+    local fr="$TEST_DIR/fr-backup-tune"
+    mkdir -p "$fr/data/worker" "$fr/bin"
+    cp "$ROOT/VERSION" "$fr/"
+    printf '%s\n' "$CFG" >"$fr/config.json"
+    printf 'secret-tune\n' >"$fr/outside-tune"
+    ln -s "$fr/outside-tune" "$fr/data/worker/tune-overrides.json"
+    printf '#!/bin/sh\necho 20260101-000000\n' >"$fr/bin/date"
+    chmod +x "$fr/bin/date"
+    RC=0
+    OUT=$(cd "$fr" && PATH="$fr/bin:$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" backup </dev/null 2>&1) || RC=$?
+    [ "$RC" -eq 0 ] || bad "backup: linked tuning file should be skipped, not fail: $OUT"
+    [ "$(cat "$fr/outside-tune")" = secret-tune ] || bad "backup: linked tuning file changed the target"
+    local archive contents
+    archive=$(ls "$fr"/backups/rigforge-backup-*.tar.gz 2>/dev/null | head -n1)
+    [ -n "$archive" ] || bad "backup: no archive with a linked tuning file"
+    contents=$(tar -tzf "$archive" 2>/dev/null)
+    case "$contents" in
+    *tune-overrides.json*) bad "backup: staged a symlinked tuning file" ;;
+    *) ;;
+    esac
+}
+backup_linked_tune
+
+backup_unreadable_tune() {
+    [ "$(id -u)" != 0 ] || return 0
+    local fr="$TEST_DIR/fr-backup-unreadable"
+    mkdir -p "$fr/data/worker" "$fr/bin"
+    cp "$ROOT/VERSION" "$fr/"
+    printf '%s\n' "$CFG" >"$fr/config.json"
+    printf 'tune\n' >"$fr/data/worker/tune-overrides.json"
+    chmod 000 "$fr/data/worker/tune-overrides.json"
+    printf '#!/bin/sh\necho 20260101-000000\n' >"$fr/bin/date"
+    chmod +x "$fr/bin/date"
+    RC=0
+    OUT=$(cd "$fr" && PATH="$fr/bin:$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" backup </dev/null 2>&1) || RC=$?
+    chmod 644 "$fr/data/worker/tune-overrides.json"
+    [ "$RC" != 0 ] || bad "backup: unreadable regular tuning file should fail, not be skipped: $OUT"
+    [ -z "$(ls "$fr"/backups/rigforge-backup-*.tar.gz 2>/dev/null)" ] || bad "backup: failed staging left an archive"
+}
+backup_unreadable_tune
+
 exit "$FAIL"

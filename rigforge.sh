@@ -3446,9 +3446,13 @@ backup() {
     trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     cp "$CONFIG_JSON" "$STAGE_DIR/config.json"
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
-        if [ -n "$wr" ] && [ -f "$wr/$f" ]; then
-            cp "$wr/$f" "$STAGE_DIR/$f"
-            included="$included $f"
+        if [ -n "$wr" ] && { [ -e "$wr/$f" ] || [ -L "$wr/$f" ]; }; then
+            if _bundle_regular "$wr/$f" cat >"$STAGE_DIR/$f" 2>/dev/null; then
+                included="$included $f"
+            else
+                rm -f "$STAGE_DIR/$f"
+                [ -L "$wr/$f" ] || [ ! -f "$wr/$f" ] || error "Could not stage $f"
+            fi
         fi
     done
     jq -n --arg v "$(cmd_version)" --arg host "$(hostname 2>/dev/null)" --arg files "$included" \
