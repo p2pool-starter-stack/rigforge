@@ -26,9 +26,10 @@ files one `Security: XMRig <tag> release notes mention a security fix` issue and
 The workflow checks for the `FORMULA_BOT_APP_ID` variable before building and fails the run if it is
 unset. After the build, the verified branch is pushed with the workflow token. Only then is a token
 minted from `FORMULA_BOT_APP_ID` and the `FORMULA_BOT_PRIVATE_KEY` secret (the same GitHub App that
-opens Homebrew formula PRs) to open the PR. The build step never reads the App key, but it runs on the
-same runner, so a build that gains root there could still reach the key. Building in a job without
-secrets would close that path, and that split is still open. A PR opened by the App triggers
+opens Homebrew formula PRs) to open the PR. The build step never reads the App key. It still runs
+upstream code on the same runner, and that code can use the `sudo` the build relies on, so it can
+reach the key and the workflow token. Building in a job without secrets would close that path, and
+that split is still open. A PR opened by the App triggers
 `on: pull_request` runs by itself, so the required checks start without a manual dispatch. Once a run
 has pushed the bump branch, later runs skip the build and go straight to opening the PR, so a run that
 cannot mint the token or open the PR stays red without rebuilding every day.
