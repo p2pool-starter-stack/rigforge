@@ -190,9 +190,9 @@ for line in subprocess.run(["gpg", "--list-packets", src], capture_output=True, 
     m = re.match(r"# off=(\d+) ctb=\w+ tag=(\d+) hlen=(\d+) plen=(\d+)", line)
     if m:
         off, tag, hlen, plen = map(int, m.groups())
-        packets.append((tag, raw[off:off + hlen + plen]))
-packets = [(tag, body) for tag, body in packets if tag != 13]
-reordered = b"".join(body for _, body in packets)
+        packets.append(raw[off:off + hlen + plen])
+packets[-2], packets[-1] = packets[-1], packets[-2]
+reordered = b"".join(packets)
 crc = 0xb704ce
 for byte in reordered:
     crc ^= byte << 16
@@ -201,15 +201,31 @@ for byte in reordered:
         if crc & 0x1000000:
             crc ^= 0x1864cfb
     crc &= 0xffffff
-block = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n" + base64.encodebytes(reordered).decode() + "= " + base64.b64encode(crc.to_bytes(3, "big")).decode() + "\n-----END PGP PUBLIC KEY BLOCK-----\n"
-pathlib.Path(dst).write_text(pathlib.Path(src.replace("two.asc", "one.asc")).read_text() + block)
+block = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n" + base64.encodebytes(reordered).decode() + "=" + base64.b64encode(crc.to_bytes(3, "big")).decode() + "\n-----END PGP PUBLIC KEY BLOCK-----\n"
+pathlib.Path(dst).write_text(block)
 PYEOF2
-    shown=$(gpg --batch --with-colons --show-keys "$T/crafted.asc") || fail "gpg --show-keys refused the crafted key file"
-    [ "$(printf '%s\n' "$shown" | awk -F: '$1 == "pub" { n++ } END { print n + 0 }')" = 1 ] || fail "gpg --show-keys did not report exactly one key for the crafted key file"
-    [ "$(printf '%s\n' "$shown" | awk -F: '$1 == "fpr" { print $10; exit }')" = "$first" ] || fail "gpg --show-keys did not report the committed key for the crafted key file"
+    gpg --batch --with-colons --show-keys "$T/crafted.asc" >"$T/shown" 2>/dev/null || true
+    [ "$(awk -F: '$1 == "pub" { n++ } END { print n + 0 }' "$T/shown")" = 1 ] || fail "gpg --show-keys does not list exactly one key for the crafted key file"
+    [ "$(awk -F: '$1 == "fpr" { print $10; exit }' "$T/shown")" = "$first" ] || fail "gpg --show-keys does not list the committed key first in the crafted key file"
+    mkdir -p "$T/imported" && chmod 700 "$T/imported"
+    GNUPGHOME="$T/imported" gpg --batch --quiet --import "$T/crafted.asc" >/dev/null 2>&1 || true
+    [ "$(GNUPGHOME="$T/imported" gpg --batch --with-colons --list-keys 2>/dev/null | awk -F: '$1 == "pub" { n++ } END { print n + 0 }')" = 2 ] || fail "gpg --import does not bring in the second key of the crafted key file"
     rc=0
     bash "$APT" key-check "$T/crafted.asc" "$T/fpr-first" >/dev/null 2>"$T/err" || rc=$?
-    [ "$rc" = 1 ] || fail "a crafted key file hiding a second key behind the committed key was accepted"
+    [ "$rc" = 1 ] && grep -q 'differs from the export of the committed fingerprint' "$T/err" || fail "a crafted key file with a signature before a second key's user ID was not refused by the export comparison (exit $rc)"
+    {
+        cat "$T/one.asc"
+        printf 'trailing text\n'
+    } >"$T/trailing.asc"
+    rc=0
+    bash "$APT" key-check "$T/trailing.asc" "$T/fpr-first" >/dev/null 2>"$T/err" || rc=$?
+    [ "$rc" = 1 ] && grep -q 'differs from the export of the committed fingerprint' "$T/err" || fail "a key file with bytes after the pinned key was accepted or refused for another reason (exit $rc)"
+    mkdir -p "$T/stub"
+    printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in' '  *" --export "*) cat "$STUB_EXPORT"; exit 0 ;;' 'esac' 'exec "$REAL_GPG" "$@"' >"$T/stub/gpg"
+    chmod 755 "$T/stub/gpg"
+    rc=0
+    PATH="$T/stub:$PATH" REAL_GPG="$(command -v gpg)" STUB_EXPORT="$T/two.asc" bash "$APT" key-check "$T/two.asc" "$T/fpr-first" >/dev/null 2>"$T/err" || rc=$?
+    [ "$rc" = 1 ] && grep -q "the export of $first holds 2 public keys" "$T/err" || fail "an export of the committed fingerprint that holds two public keys was not refused by the export check (exit $rc)"
     unset GNUPGHOME
     printf 'PASS: the key check prints only the export of the committed key and refuses an extra key, a different fingerprint and a crafted file\n'
 else
