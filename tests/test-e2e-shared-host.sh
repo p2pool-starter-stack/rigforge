@@ -19,7 +19,14 @@ absent() { [ ! -e "$1" ]; }
 holds() { [ "$(cat "$1" 2>/dev/null)" = "$2" ]; }
 
 source "$ROOT/tests/e2e-shared-host.sh"
-systemctl() { printf '%s\n' "$*" >>"$D/systemctl"; }
+systemctl() {
+    if [ "$1" = show ]; then
+        case "$2" in "$UP_UNIT") echo active ;; "$LOST_UNIT") return 1 ;; *) echo inactive ;; esac
+    else
+        printf '%s\n' "$*" >>"$D/systemctl"
+    fi
+}
+UP_UNIT="" LOST_UNIT=""
 sleep() { :; }
 RIGFORGE=true
 
@@ -38,7 +45,7 @@ rebuild() {
     mkdir "$W/xmrig-new"
 }
 
-for lost in archives build.log.absent root-guard.absent tree; do
+for lost in archives upgrades build.log.absent root-guard.absent tree; do
     rig
     mkdir "$W/xmrig-keep"
     _shared_host_save_build "$W"
@@ -52,6 +59,62 @@ for lost in archives build.log.absent root-guard.absent tree; do
     check "a copy without $lost keeps the live build" holds "$W/xmrig/build/xmrig" new
     check "a copy without $lost keeps itself" [ -d "$_SHARED_SAVED" ]
 done
+
+refuses() {
+    local label="$1" rc
+    _shared_host_restore_build >"$D/out" 2>&1
+    rc=$?
+    check "$label refuses the restore" [ "$rc" != 0 ]
+    check "$label leaves the live build" holds "$W/xmrig/build/xmrig" new
+    check "$label leaves the guard record" holds "$D/guard" allow
+    check "$label leaves the archives" eval '[ -d "$W/xmrig-keep" ] && [ -d "$W/xmrig-new" ]'
+    check "$label keeps the saved build" holds "$_SHARED_SAVED/tree/build/xmrig" old
+}
+rig
+mkdir "$W/xmrig-keep"
+_shared_host_save_build "$W"
+rebuild
+echo 4242 >"$_SHARED_SAVED/upgrades"
+ps() { return 1; }
+refuses "a failed process lookup"
+ps() {
+    echo "$$ bash"
+    return 1
+}
+refuses "a process lookup that fails partway"
+ps() { :; }
+refuses "an empty process list"
+unset -f ps
+RIGFORGE=false
+refuses "a failed miner stop"
+RIGFORGE=true
+UP_UNIT=xmrig
+refuses "a miner still active after the stop"
+UP_UNIT="" LOST_UNIT=xmrig
+refuses "an unreadable miner state"
+LOST_UNIT="" UP_UNIT=rigforge-build-4242-make.service
+refuses "a build unit still active"
+UP_UNIT=""
+grep() { return 2; }
+refuses "a failed archive comparison"
+unset -f grep
+find() { return 1; }
+refuses "a failed archive listing"
+unset -f find
+rm -f "$D/systemctl"
+for record in '*' '4242 *' '42x'; do
+    echo "$record" >"$_SHARED_SAVED/upgrades"
+    refuses "the upgrade record '$record'"
+done
+check "a malformed upgrade record stops no unit" absent "$D/systemctl"
+: >"$_SHARED_SAVED/upgrades"
+cp "$_SHARED_SAVED/archives" "$D/archives"
+: >"$_SHARED_SAVED/archives"
+refuses "a truncated archive manifest"
+cp "$D/archives" "$_SHARED_SAVED/archives"
+check "the same copy restores once nothing fails" _shared_host_restore_build
+check "the archive from before the run stays" [ -d "$W/xmrig-keep" ]
+check "the archive from the run is removed" absent "$W/xmrig-new"
 
 rig
 echo '{}' >"$W/xmrig/build/config.json"
@@ -115,6 +178,13 @@ OURS=0 RIGFORGE=true
 check "only another build running is not a match" eval '! _shared_host_upgrade_to_make "$D/log"'
 check "no client is left to signal" [ -z "$_SHARED_CLIENT" ]
 wait "$_SHARED_PID" 2>/dev/null
+
+_SHARED_SAVED="$D/missing"
+printf '#!/bin/sh\ntouch "%s/launched"\n' "$D" >"$D/upgrade"
+RIGFORGE="$D/upgrade"
+check "an upgrade that cannot be recorded is a failure" eval '! _shared_host_upgrade_to_make "$D/log"'
+wait "$_SHARED_PID" 2>/dev/null
+check "an upgrade that cannot be recorded is not launched" absent "$D/launched"
 
 journalctl() {
     printf '{"UNIT":"rigforge-build-%s-make.service","MESSAGE":"Deactivated successfully."}\n' 7 70

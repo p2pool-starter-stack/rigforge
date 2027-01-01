@@ -42,9 +42,8 @@ _shared_host_miner_bounded() {
 _shared_host_upgrade_to_make() {
     local waited
     _SHARED_CLIENT="" _SHARED_UNIT=""
-    KEEP_ARCHIVES=1000 "$RIGFORGE" upgrade --no-root-guard >"$1" 2>&1 &
+    KEEP_ARCHIVES=1000 sh -c 'echo "$$" >>"$0" && exec "$@"' "$_SHARED_SAVED/upgrades" "$RIGFORGE" upgrade --no-root-guard >"$1" 2>&1 &
     _SHARED_PID=$!
-    echo "$_SHARED_PID" >>"$_SHARED_SAVED/upgrades"
     for ((waited = 0; waited < 1800; waited += 2)); do
         _SHARED_CLIENT=$(pgrep -f "^([^ ]*/)?systemd-run .*--unit=rigforge-build-$_SHARED_PID-make " | head -n 1)
         if [ -n "$_SHARED_CLIENT" ]; then
@@ -128,48 +127,61 @@ _shared_host_save_build() {
     rm -rf "$part" && mkdir "$part" && cp -a "$1/xmrig" "$part/tree" || return 1
     _shared_host_save_file "$1/build.log" "$part/build.log" || return 1
     _shared_host_save_file "$_SHARED_GUARD" "$part/root-guard" || return 1
-    find "$1" -maxdepth 1 -name 'xmrig-*' >"$part/archives" && mv "$part" "$_SHARED_SAVED"
+    : >"$part/upgrades" || return 1
+    find "$1" -maxdepth 1 -name 'xmrig-*' >"$part/archives" && echo end >>"$part/archives" && mv "$part" "$_SHARED_SAVED"
 }
 
 _shared_host_snapshot_complete() {
-    [ -f "$1/tree/build/xmrig" ] && [ -f "$1/archives" ] &&
+    [ -f "$1/tree/build/xmrig" ] && [ -f "$1/upgrades" ] && [ "$(tail -n 1 "$1/archives" 2>/dev/null)" = end ] &&
         { [ -f "$1/build.log" ] || [ -f "$1/build.log.absent" ]; } &&
         { [ -f "$1/root-guard" ] || [ -f "$1/root-guard.absent" ]; }
 }
 
 _shared_host_upgrade_gone() {
-    local waited
+    local waited list line
     for ((waited = 0; waited < 120; waited += 2)); do
-        case "$(ps -o args= -p "$1" 2>/dev/null)" in *"$RIGFORGE upgrade "*) sleep 2 ;; *) return 0 ;; esac
+        list=$(ps -A -ww -o pid= -o args=) || return 1
+        line=$(awk -v pid="$1" -v self="$$" '$1 == self { seen = 1 } $1 == pid { print } END { exit !seen }' <<<"$list") || return 1
+        case "$line" in *"$RIGFORGE upgrade "*) sleep 2 ;; *) return 0 ;; esac
     done
     return 1
 }
 
+_shared_host_unit_down() {
+    local state
+    state=$(systemctl show "$1" -p ActiveState --value) || return 1
+    [ "$state" = inactive ] || [ "$state" = failed ]
+}
+
+_shared_host_keep_copy() {
+    echo "shared-host: $1; the saved build is kept and the worker tree is left as it is"
+    return 1
+}
+
 _shared_host_restore_build() {
-    local saved="${_SHARED_SAVED:-}" worker dir pid
+    local saved="${_SHARED_SAVED:-}" worker dir pid pids step archives extra
     [ -d "$saved" ] || return 0
-    if ! _shared_host_snapshot_complete "$saved"; then
-        echo 'shared-host: the saved build is incomplete; it and the worker tree are left as they are'
-        return 1
-    fi
+    _shared_host_snapshot_complete "$saved" || _shared_host_keep_copy 'the saved build is incomplete' || return 1
     worker=$(dirname "$saved")
-    if [ -f "$saved/upgrades" ]; then
-        while IFS= read -r pid; do
-            systemctl stop "rigforge-build-$pid-cmake.service" "rigforge-build-$pid-make.service" 2>/dev/null || true
-            if ! _shared_host_upgrade_gone "$pid"; then
-                echo 'shared-host: an upgrade this test started is still running; the saved build is kept'
-                return 1
-            fi
-        done <"$saved/upgrades"
-    fi
-    "$RIGFORGE" stop >/dev/null 2>&1 || true
+    pids=$(cat "$saved/upgrades") || _shared_host_keep_copy 'the upgrade record cannot be read' || return 1
+    case "$pids" in *[!0-9$'\n']*) _shared_host_keep_copy 'the upgrade record is not a list of process IDs' || return 1 ;; esac
+    archives=$(find "$worker" -maxdepth 1 -name 'xmrig-*') || _shared_host_keep_copy 'the archives cannot be listed' || return 1
+    extra=$(grep -vxF -f "$saved/archives" <<<"$archives") || [ $? = 1 ] || _shared_host_keep_copy 'the archives cannot be compared' || return 1
+    for pid in $pids; do
+        systemctl stop "rigforge-build-$pid-cmake.service" "rigforge-build-$pid-make.service" 2>/dev/null || true
+        _shared_host_upgrade_gone "$pid" || _shared_host_keep_copy 'an upgrade this test started is not confirmed ended' || return 1
+        for step in cmake make; do
+            _shared_host_unit_down "rigforge-build-$pid-$step.service" || _shared_host_keep_copy "the $step unit of an upgrade this test started is not confirmed stopped" || return 1
+        done
+    done
+    { "$RIGFORGE" stop >/dev/null 2>&1 && _shared_host_unit_down xmrig; } || _shared_host_keep_copy 'the miner is not confirmed stopped' || return 1
     rm -rf "$worker/xmrig" "$worker/xmrig.new" && cp -a "$saved/tree" "$worker/xmrig" || return 1
     _shared_host_restore_file "$saved/build.log" "$worker/build.log" || return 1
     _shared_host_restore_file "$saved/root-guard" "$_SHARED_GUARD" || return 1
     while IFS= read -r dir; do
-        grep -qxF "$dir" "$saved/archives" || rm -rf "$dir" || return 1
-    done < <(find "$worker" -maxdepth 1 -name 'xmrig-*')
-    [ "${_SHARED_MARKER_OWNED:-0}" = 0 ] || rm -rf "$worker/.rigforge-shared-host"
+        [ -z "$dir" ] || rm -rf "$dir" || return 1
+    done <<<"$extra" || return 1
+    [ "${_SHARED_MARKER_OWNED:-0}" = 0 ] || rm -rf "$worker/.rigforge-shared-host" || return 1
     rm -rf "$saved.used" && mv "$saved" "$saved.used" && rm -rf "$saved.used"
 }
 

@@ -80,12 +80,14 @@ the generated XMRig settings, `status`, and an accepted share. It then forces a 
 `upgrade` and checks in the journal that `cmake` and `make` finished in their named build units,
 forces a second one and kills its `systemd-run` client while `make` runs, and checks that the
 compiler unit is stopped and the miner runs the previous build. It signals and stops only the build
-units of the upgrades it started, so another build on the host is left alone, and it changes nothing
-while one of those upgrades is still running. It puts the rig's
+units of the upgrades it started, so another build on the host is left alone. It puts the rig's
 original XMRig build, `build.log` and root-guard record back, removing a log or record that was not
 there before, and restores the dedicated configuration. The copy it restores from stays beside the
-worker tree until every step has succeeded. An incomplete copy fails the phase and changes nothing;
-inspect it and remove it by hand. It
+worker tree until every step has succeeded. Before it replaces anything it confirms that the copy is
+complete, that the upgrades it started and their build units have ended, and that the miner is
+stopped. If a check fails or cannot be made, the phase fails and leaves the worker tree, its archives
+and the copy as they are. The next run tries the restore again; if it is refused again, inspect the
+copy and remove it by hand. It
 compares HugePages, governors, the MSR module, the kernel command line and the fstab, limits,
 modules and GRUB files before, during and after. Measured coexistence with a foreground workload
 is the separate bench coexistence scenario owned by #579; the CPU quota and
