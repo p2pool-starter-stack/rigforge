@@ -224,7 +224,8 @@ PYEOF2
     printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in' '  *" --export "*) cat "$STUB_EXPORT"; exit 0 ;;' 'esac' 'exec "$REAL_GPG" "$@"' >"$T/stub/gpg"
     chmod 755 "$T/stub/gpg"
     rc=0
-    PATH="$T/stub:$PATH" REAL_GPG="$(command -v gpg)" STUB_EXPORT="$T/two.asc" bash "$APT" key-check "$T/two.asc" "$T/fpr-first" >/dev/null 2>"$T/err" || rc=$?
+    real_gpg=$(command -v gpg)
+    PATH="$T/stub:$PATH" REAL_GPG="$real_gpg" STUB_EXPORT="$T/two.asc" bash "$APT" key-check "$T/two.asc" "$T/fpr-first" >/dev/null 2>"$T/err" || rc=$?
     [ "$rc" = 1 ] && grep -q "the export of $first holds 2 public keys" "$T/err" || fail "an export of the committed fingerprint that holds two public keys was not refused by the export check (exit $rc)"
     unset GNUPGHOME
     printf 'PASS: the key check prints only the export of the committed key and refuses an extra key, a different fingerprint and a crafted file\n'
