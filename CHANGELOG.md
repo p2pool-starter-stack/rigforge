@@ -45,23 +45,23 @@ All notable changes to RigForge are documented here. The format is based on
 
 - **XMRig 6.27.0 (#982, #983).**
   `setup` and `upgrade` build it from source. On a shared host the miner stops while it builds, and stays stopped if the build fails, also when a remote upgrade then rolls back (#1000). Start it with `sudo ./rigforge.sh start`. Like 6.26.0, it switches to Monero's next RandomX version by itself when the network does. Hashrate on an AMD EPYC test rig is the same as with 6.26.0. Solo mining with `daemon-zmq-port` is not tested with this version.
-- **The API refresh starts about a third as many programs (#818, #848)**, and the feed server and the control receiver no longer wake up twice a second (#852, #854). Both leave more of the CPU to the miner.
+- **The API refresh starts fewer programs (#818, #848)**, and the feed server and the control receiver no longer wake up twice a second (#852, #854). Both leave more of the CPU to the miner.
 - **On a root-owned code folder the worker folder stays root-owned too (#894, #895).**
   This needs every folder above the worker folder to belong to root and to be writable by root alone. The miner program, its checksum, the tune files and the log are no longer handed to the operator account there. Symbolic links inside the worker folder are removed with a warning, and a miner program that root does not own is rebuilt. `config.json` stays the operator's.
 - **HugePages boot settings survive Ubuntu cloud images (#914, #917).**
   `setup` writes a GRUB drop-in when another drop-in would override its settings, and checks the generated boot entry. `uninstall` removes the drop-in and regenerates the boot menu (#915, #926).
-- **`stress` and the benchmarks use only XMRig settings that RigForge knows (#900).** Other settings, such as a custom `wrmsr` list, are left out, and GPU mining is off, so results can differ from earlier runs.
+- **`stress` and the benchmarks use only the `cpu` section and the other XMRig settings that RigForge knows (#900).** Other settings, such as a custom `wrmsr` list, are left out, and GPU mining is off, so results can differ from earlier runs.
 - **`uninstall` removes the control state and leaves wildcard `memlock` lines alone (#825, #835).**
 
 ### Security
 
 - **Secrets stay out of program arguments, messages and world-readable files.**
-  Pool passwords and the API token no longer pass through `jq` arguments (#884, #900). Pool addresses, pool user names and proxies still do. A rejected token, or an address in `config.json` that contains a user name or password, is no longer repeated in the error (#886, #888). The question for the pool address in the first `setup` still shows an address that it rejects. RigForge creates and restores `config.json` readable by its owner only (#837, #838, #900). `setup` and `upgrade` also try this on an existing file; check it with `ls -l config.json`.
+  Pool passwords and the API token no longer pass through `jq` arguments (#884, #900). Pool addresses, pool user names and proxies still do. A rejected token, or a pool address or proxy in `config.json` written with a user name or password before an `@`, is no longer repeated in the error (#886, #888). The question for the pool address in the first `setup` still shows an address that it rejects. RigForge creates and restores `config.json` readable by its owner only (#837, #838, #900). `setup` and `upgrade` also try this on an existing file; check it with `ls -l config.json`.
 - **The API token goes to the miner's API port only while the miner runs (#838).** It used to go there every 15 seconds, also with the miner stopped.
 - **A control change to a pool's proxy must send the pool password again (#895).** Otherwise a changed proxy could have received a stored password.
 - **Root checks more of the names it uses inside folders that another account can write.**
-  More privileged steps check the control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config before they use them (#837, #883, #887, #900). `backup` and `support-bundle` do not replace an existing archive or write it through a link (#978, #981). Both leave out a tuning file that is a link, and a support bundle also a miner log that is one (#948, #997). Run `restore` with `sudo` only where root alone can change the folder of `config.json`. The API firewall rules live in the root-owned unit folder (#895).
-- **The control port blocks an address after ten wrong tokens in a minute (#699).** It then answers 429 to every request from that address, also with the right token, until the minute has passed. It works from the next `setup` or `upgrade` on, which renews the control unit.
+  More privileged steps check the control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config before they use them (#837, #883, #887, #900). `backup` and `support-bundle` do not replace an existing archive, and refuse an archive name that is already a link (#978, #981). Both leave out a tuning file that is a symbolic link, and a support bundle also a miner log that is one (#948, #997). Run `restore` with `sudo` only where root alone can change the folder of `config.json`. The API firewall rules live in the root-owned unit folder (#895).
+- **The control port blocks an address after ten wrong tokens in a minute (#699).** It then answers 429 to every GET and POST from that address, also with the right token, until the minute has passed. It works from the next `setup` or `upgrade` on, which renews the control unit.
 - **A slow client can no longer hold the feed server or the control receiver (#889).** A request must arrive within ten seconds.
 
 ### Fixed

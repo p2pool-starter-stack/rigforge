@@ -54,7 +54,9 @@ _bundle_regular() {
     [ -f "$1" ] || return 3
     (
         exec 9<"$1" || exit 3
-        { [ ! -L "$1" ] && [ "$1" -ef /dev/fd/9 ]; } || exit 2
+        [ ! -L "$1" ] || exit 2
+        [ "$1" -ef /dev/fd/9 ] ||
+            { [ "$(uname -s)" = Darwin ] && [ "$(/usr/bin/stat -f %d:%i "$1")" = "$(/usr/bin/stat -f %d:%i <&9)" ]; } || exit 2
         shift
         "$@" <&9
     )

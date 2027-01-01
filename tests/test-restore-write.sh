@@ -23,6 +23,13 @@ chmod +x "$STUBS/sudo"
 CFG='{ "DONATION": 7, "pools": [{"url": "poolbox.lan:3333"}] }'
 TUNE='{ "cpu": { "rx": 4 } }'
 
+out=$(
+    source "$SCRIPT" >/dev/null 2>&1
+    printf '%s\n' "$TUNE" >"$TEST_DIR/regular"
+    _bundle_regular "$TEST_DIR/regular" cat
+) || true
+[ "$out" = "$TUNE" ] || bad "an ordinary file is not read for a backup"
+
 put_case() {
     local pc="$TEST_DIR/put-$1" out
     mkdir -p "$pc/worker"

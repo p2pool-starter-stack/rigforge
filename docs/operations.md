@@ -824,7 +824,7 @@ How a change flows:
    in cleartext HTTP —
    isolate the mining LAN (#256; see [Security](../SECURITY.md#what-rigforge-exposes-and-what-it-doesnt)).
    **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
-   within 60 seconds, every request from that address gets `429` until its oldest failure ages out
+   within 60 seconds, every `GET` and `POST` from that address gets `429` until its oldest failure ages out
    of the window, and each failure is logged to the journal with the source address (never the
    token). Update-scoped routes (`GET /update/status` and `POST /update`; `POST /update-check` joins them with
    #700) accept only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`:
