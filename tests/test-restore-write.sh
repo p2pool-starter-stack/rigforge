@@ -43,8 +43,13 @@ put_case() {
                 "$@"
                 return
             fi
-            if [ "$1" = -u ]; then printf 'as-%s ' "$2" && shift 2; else printf 'as-root '; fi
-            "$@"
+            if [ "$1" = -u ]; then
+                local who=$2
+                shift 2
+                "$@" && printf 'as-%s ' "$who"
+            else
+                "$@" && printf 'as-root '
+            fi
         }
         rc=0
         _restore_put "$pc/src" "$pc/worker" tune-overrides.json || rc=$?
@@ -62,9 +67,9 @@ expect_put() {
     esac
 }
 expect_put root-only rfop yes 0 'rc=0|4'
-expect_put sudo-only rfop yes 1000 'as-root as-root as-root as-root as-root rc=0|4'
+expect_put sudo-only rfop yes 1000 'as-root as-root as-root as-root rc=0|4'
 expect_put operator rfop no 1000 'rc=0|4'
-expect_put root-elsewhere rfop no 0 'as-rfop as-rfop as-rfop as-rfop as-rfop rc=0|4'
+expect_put root-elsewhere rfop no 0 'as-rfop as-rfop as-rfop as-rfop rc=0|4'
 expect_put root-login root no 0 'rc=0|4'
 expect_put link-returns root no 0 'rc=0|4'
 
@@ -158,6 +163,26 @@ put_prekept() {
     [ "$(cat "$pc/worker/tune-overrides.json")" = old ] || bad "prekept: the destination changed on a failed write"
 }
 put_prekept
+
+put_mvfail() {
+    local pc="$TEST_DIR/put-mvfail"
+    mkdir -p "$pc/worker"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    printf 'old\n' >"$pc/worker/tune-overrides.json"
+    printf 'snapshot\n' >"$pc/worker/tune-overrides-pre.json"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        mv() { return 1; }
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "mvfail: restore succeeded when the rename failed"
+    [ "$(cat "$pc/worker/tune-overrides.json")" = old ] || bad "mvfail: the destination changed when the rename failed"
+    [ "$(cat "$pc/worker/tune-overrides-pre.json")" = snapshot ] || bad "mvfail: the pre-restore snapshot was removed when the rename failed"
+    [ -z "$(find "$pc/worker" -name '.rigforge-restore.*' -print)" ] || bad "mvfail: a temporary file was left behind"
+}
+put_mvfail
 
 backup_link() {
     local fr="$TEST_DIR/fr-backup"
