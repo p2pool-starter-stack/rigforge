@@ -44,7 +44,10 @@ A rebuild during setup or `upgrade` sizes compiler parallelism from `memory_max_
 2 GiB, at least one) instead of host RAM, and stops a running miner first so the compiler has the
 whole ceiling. Setup restarts the miner after the rebuild; `upgrade` restarts it when it was running
 before. If the build fails after that stop, the miner is started again on the previous build, with its
-config ownership restored first, unless the thermal protection holds it stopped. A remote upgrade that
+config ownership restored first, unless the thermal protection holds it stopped. An interrupted build
+counts as failed, and the compiler's transient unit is stopped before the miner starts. The result of
+the restart, or why there is none, is printed on the terminal or journal, not in `build.log`. If the
+start itself fails, run `sudo ./rigforge.sh start`. A remote upgrade that
 fails in the build then rolls back with the miner running, because the miner is already started when
 the rollback checks whether it was running. A stop typed while the build runs cannot be told apart from
 the build's own stop, so a failed build starts the miner again. A miner that was stopped before the

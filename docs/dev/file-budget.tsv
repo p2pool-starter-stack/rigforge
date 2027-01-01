@@ -10,7 +10,7 @@ tests/test-control-upgrade.sh	420
 tests/test-e2e-docs-guest.sh	495
 tests/test-fetch-proxy.sh	416
 tests/test-randomx-mode.sh	402
-tests/test-shared-host-lifecycle.sh	490
+tests/test-shared-host-lifecycle.sh	530
 tests/test-worker-root-owned.sh	563
 tests/test-xmrig-overlay.sh	413
 util/control-server.py	429
