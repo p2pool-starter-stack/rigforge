@@ -59,6 +59,11 @@ _bundle_regular() {
         my @p = lstat($f);
         my @o = stat($h);
         @p && @o && -f $h && "@p[0,1]" eq "@o[0,1]" or exit 2;
+        if (!@ARGV) {
+            my ($b, $n);
+            print $b while $n = sysread($h, $b, 65536);
+            exit(defined $n && close(STDOUT) ? 0 : 3);
+        }
         open(STDIN, "<&", $h) or exit 3;
         exec { $ARGV[0] } @ARGV;
         exit 3' -- "$@"

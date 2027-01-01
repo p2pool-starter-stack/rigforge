@@ -3446,7 +3446,7 @@ backup() {
     cp "$CONFIG_JSON" "$STAGE_DIR/config.json"
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
         if [ -n "$wr" ] && { [ -e "$wr/$f" ] || [ -L "$wr/$f" ]; }; then
-            if _bundle_regular "$wr/$f" cat >"$STAGE_DIR/$f" 2>/dev/null; then
+            if _bundle_regular "$wr/$f" >"$STAGE_DIR/$f" 2>/dev/null; then
                 included="$included $f"
             else
                 rm -f "$STAGE_DIR/$f"
@@ -4838,9 +4838,9 @@ _api_power_json() { # <hashrate|"">
 _api_tune_json() {
     local ovr="$WORKER_ROOT/tune-overrides.json" logf="$WORKER_ROOT/rigforge-tune.json"
     local applied="" target=null best=null n=null aten=false atgt="" asched="" anext="" logc=""
-    applied=$(_bundle_regular "$ovr" cat 2>/dev/null) || applied=""
+    applied=$(_bundle_regular "$ovr" 2>/dev/null) || applied=""
     [ -n "$applied" ] && applied=$(jq -ce . <<<"$applied" 2>/dev/null) || applied=null
-    logc=$(_bundle_regular "$logf" cat 2>/dev/null) || logc=""
+    logc=$(_bundle_regular "$logf" 2>/dev/null) || logc=""
     if [ -n "$logc" ] && jq -e . <<<"$logc" >/dev/null 2>&1; then
         target=$(jq -c '.target // null' <<<"$logc" 2>/dev/null || echo null)
         best=$(jq -c '.best.hashrate // null' <<<"$logc" 2>/dev/null || echo null)
