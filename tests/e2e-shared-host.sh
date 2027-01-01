@@ -1,4 +1,6 @@
 # shellcheck shell=bash
+_SHARED_GUARD=/etc/rigforge-root-guard
+
 _shared_host_state() {
     local f
     printf 'nr_hugepages=%s\n' "$(cat /proc/sys/vm/nr_hugepages 2>/dev/null || echo unreadable)"
@@ -27,7 +29,7 @@ _shared_host_wait_share() {
 
 _shared_host_build_journal() {
     journalctl -q --since "@$1" _PID=1 -o json 2>/dev/null |
-        jq -r 'select((.UNIT | type) == "string" and (.UNIT | startswith("rigforge-build-"))) | "\(.UNIT) job=\(.JOB_TYPE // "-") \(.MESSAGE)"'
+        jq -r --arg own "rigforge-build-$2-" 'select((.UNIT | type) == "string" and (.UNIT | startswith($own))) | "\(.UNIT) job=\(.JOB_TYPE // "-") \(.MESSAGE)"'
 }
 
 _shared_host_miner_bounded() {
@@ -42,10 +44,11 @@ _shared_host_upgrade_to_make() {
     _SHARED_CLIENT="" _SHARED_UNIT=""
     KEEP_ARCHIVES=1000 "$RIGFORGE" upgrade --no-root-guard >"$1" 2>&1 &
     _SHARED_PID=$!
+    echo "$_SHARED_PID" >>"$_SHARED_SAVED/upgrades"
     for ((waited = 0; waited < 1800; waited += 2)); do
-        _SHARED_CLIENT=$(pgrep -f '^([^ ]*/)?systemd-run .*--unit=rigforge-build-[0-9]+-make ' | head -n 1)
+        _SHARED_CLIENT=$(pgrep -f "^([^ ]*/)?systemd-run .*--unit=rigforge-build-$_SHARED_PID-make " | head -n 1)
         if [ -n "$_SHARED_CLIENT" ]; then
-            _SHARED_UNIT=$(tr '\0' '\n' <"/proc/$_SHARED_CLIENT/cmdline" | sed -n 's/^--unit=//p').service
+            _SHARED_UNIT="rigforge-build-$_SHARED_PID-make.service"
             if systemctl is-active --quiet "$_SHARED_UNIT"; then
                 : >"$WLOG"
                 return 0
@@ -65,14 +68,14 @@ _shared_host_rebuild_rows() {
     if ! _shared_host_upgrade_to_make "$log"; then bad "make was never seen running in a named build unit"; fi
     rc=0
     wait "$_SHARED_PID" || rc=$?
-    journal=$(_shared_host_build_journal "$since")
+    journal=$(_shared_host_build_journal "$since" "$_SHARED_PID")
     printf '%s\n' "$journal" | sed 's/^/shared-host: journal /'
     if [ "$rc" = 0 ] && [ "$(stat -c %i "$bin")" != "$old" ]; then ok "upgrade rebuilt XMRig under shared_host"; else
         tail -n 30 "$log" "$worker/build.log" | sed 's/^/shared-host: upgrade /'
         bad "forced rebuild under shared_host failed (upgrade exit $rc)"
     fi
     for step in cmake make; do
-        if grep -qE "^rigforge-build-[0-9]+-$step\.service .*Deactivated successfully" <<<"$journal"; then
+        if grep -qE "^rigforge-build-$_SHARED_PID-$step\.service .*Deactivated successfully" <<<"$journal"; then
             ok "$step finished in its named build unit"
         else
             bad "no finished rigforge-build $step unit in the journal"
@@ -93,15 +96,15 @@ _shared_host_rebuild_rows() {
     fi
     rc=0
     wait "$_SHARED_PID" || rc=$?
-    journal=$(_shared_host_build_journal "$since")
+    journal=$(_shared_host_build_journal "$since" "$_SHARED_PID")
     printf '%s\n' "$journal" | sed 's/^/shared-host: journal /'
     tail -n 15 "$log" | sed 's/^/shared-host: upgrade /'
     if [ "$rc" != 0 ] && grep -qF 'started again on the previous build' "$log"; then ok "failed build reported the restart on the previous build"; else bad "failed build did not report a restart (upgrade exit $rc)"; fi
     if [ -n "$_SHARED_UNIT" ] && grep -q "^$_SHARED_UNIT job=stop " <<<"$journal" &&
-        [ -z "$(systemctl list-units --all --no-legend 'rigforge-build-*')" ]; then
+        [ -z "$(systemctl list-units --all --no-legend "rigforge-build-$_SHARED_PID-*")" ]; then
         ok "still-running build unit was stopped and none is left"
     else
-        systemctl list-units --all --no-legend 'rigforge-build-*' | sed 's/^/shared-host: left /'
+        systemctl list-units --all --no-legend "rigforge-build-$_SHARED_PID-*" | sed 's/^/shared-host: left /'
         bad "a build unit survived the failed build or was never stopped"
     fi
     if [ "$(sha256sum <"$bin")" = "$old" ] && _shared_host_miner_bounded "$bin" && wait_for_job 120; then
@@ -112,31 +115,47 @@ _shared_host_rebuild_rows() {
     fi
 }
 
+_shared_host_save_file() {
+    if [ -e "$1" ]; then cp -p "$1" "$2"; else : >"$2.absent"; fi
+}
+
+_shared_host_restore_file() {
+    if [ -f "$1" ]; then cp -p "$1" "$2"; else rm -f "$2"; fi
+}
+
 _shared_host_save_build() {
     local part="$_SHARED_SAVED.partial"
     rm -rf "$part" && mkdir "$part" && cp -a "$1/xmrig" "$part/xmrig" || return 1
-    [ ! -f "$1/build.log" ] || cp -p "$1/build.log" "$part/build.log" || return 1
-    [ ! -f /etc/rigforge-root-guard ] || cp -p /etc/rigforge-root-guard "$part/root-guard" || return 1
+    _shared_host_save_file "$1/build.log" "$part/build.log" || return 1
+    _shared_host_save_file "$_SHARED_GUARD" "$part/root-guard" || return 1
     find "$1" -maxdepth 1 -name 'xmrig-*' >"$part/archives" && mv "$part" "$_SHARED_SAVED"
 }
 
+_shared_host_snapshot_complete() {
+    [ -f "$1/xmrig/build/xmrig" ] && [ -f "$1/archives" ] &&
+        { [ -f "$1/build.log" ] || [ -f "$1/build.log.absent" ]; } &&
+        { [ -f "$1/root-guard" ] || [ -f "$1/root-guard.absent" ]; }
+}
+
 _shared_host_restore_build() {
-    local saved="${_SHARED_SAVED:-}" worker dir
+    local saved="${_SHARED_SAVED:-}" worker dir pid
     [ -d "$saved" ] || return 0
+    if ! _shared_host_snapshot_complete "$saved"; then
+        echo 'shared-host: the saved build is incomplete; it and the worker tree are left as they are'
+        return 1
+    fi
     worker=$(dirname "$saved")
-    systemctl stop 'rigforge-build-*' 2>/dev/null || true
+    if [ -f "$saved/upgrades" ]; then
+        while IFS= read -r pid; do
+            systemctl stop "rigforge-build-$pid-cmake.service" "rigforge-build-$pid-make.service" 2>/dev/null || true
+        done <"$saved/upgrades"
+    fi
     "$RIGFORGE" stop >/dev/null 2>&1 || true
-    if [ -d "$saved/xmrig" ]; then
-        rm -rf "$worker/xmrig" "$worker/xmrig.new" && mv "$saved/xmrig" "$worker/xmrig" || return 1
-    fi
-    [ ! -f "$saved/build.log" ] || cp -p "$saved/build.log" "$worker/build.log" || return 1
-    if [ -f "$saved/root-guard" ]; then
-        cp -p "$saved/root-guard" /etc/rigforge-root-guard || return 1
-    else
-        rm -f /etc/rigforge-root-guard || return 1
-    fi
+    rm -rf "$worker/xmrig" "$worker/xmrig.new" && cp -a "$saved/xmrig" "$worker/xmrig" || return 1
+    _shared_host_restore_file "$saved/build.log" "$worker/build.log" || return 1
+    _shared_host_restore_file "$saved/root-guard" "$_SHARED_GUARD" || return 1
     while IFS= read -r dir; do
-        grep -qxF "$dir" "$saved/archives" || rm -rf "$dir"
+        grep -qxF "$dir" "$saved/archives" || rm -rf "$dir" || return 1
     done < <(find "$worker" -maxdepth 1 -name 'xmrig-*')
     [ "${_SHARED_MARKER_OWNED:-0}" = 0 ] || rm -rf "$worker/.rigforge-shared-host"
     rm -rf "$saved"

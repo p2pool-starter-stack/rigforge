@@ -79,8 +79,12 @@ switches a provisioned rig to the profile, checks the effective slice limits, th
 the generated XMRig settings, `status`, and an accepted share. It then forces a rebuild through
 `upgrade` and checks in the journal that `cmake` and `make` finished in their named build units,
 forces a second one and kills its `systemd-run` client while `make` runs, and checks that the
-compiler unit is stopped and the miner runs the previous build. It puts the rig's original XMRig
-build, `build.log` and root-guard record back and restores the dedicated configuration. It
+compiler unit is stopped and the miner runs the previous build. It signals and stops only the build
+units of the upgrades it started, so another build on the host is left alone. It puts the rig's
+original XMRig build, `build.log` and root-guard record back, removing a log or record that was not
+there before, and restores the dedicated configuration. The copy it restores from stays beside the
+worker tree until every step has succeeded. An incomplete copy fails the phase and changes nothing;
+inspect it and remove it by hand. It
 compares HugePages, governors, the MSR module, the kernel command line and the fstab, limits,
 modules and GRUB files before, during and after. Measured coexistence with a foreground workload
 is the separate bench coexistence scenario owned by #579; the CPU quota and
