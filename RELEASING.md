@@ -339,8 +339,8 @@ updates a pull request from the fixed branch `homebrew/formula-bump` against `ma
 pushes to `main`. The formula is live for `brew tap` users only after that PR merges. Drafts,
 prereleases and a repository without the bot configured skip the job.
 
-Do not merge any bump until #787 is done: from the first merge, `brew upgrade` replaces the folder that
-holds `config.json` and the backups of an unpinned install of v1.19.0 or older.
+Do not merge any bump, into `main` or `develop`, until #787 is done: once the tap serves it, `brew upgrade`
+replaces the folder that holds `config.json` and the backups of an unpinned install of v1.19.0 or older.
 
 Owner-only steps before the first bump (one time): create a GitHub App with contents and pull
 requests write access on this repository only, install it here, then add the repository variable
