@@ -1961,9 +1961,7 @@ main() {
     [ "$_log_ring_rc:$_api_rc:$_control_rc" = 0:0:0 ]
 }
 
-# Wait until the worker API reports a live (non-zero) hashrate, up to ~90s — used after a restart so a
-# freshly-started miner (still allocating the RandomX dataset) is warm before we measure it. True once live.
-_wait_miner_live() { # [tries]
+_wait_miner_live() {
     local i hr tries="${1:-30}"
     for i in $(seq 1 "$tries"); do
         hr=$(_read_api_hashrate)
