@@ -433,7 +433,7 @@
         "  push:",
         "    branches: [main, develop] # develop is the integration branch; main is the release branch",
         "  pull_request:",
-        "  workflow_dispatch: # dispatched onto bot branches (xmrig-bump #225) whose token-created PRs can't self-trigger",
+        "  workflow_dispatch:",
         "permissions:",
         "  contents: read"
       ]
@@ -1093,7 +1093,7 @@
         "  push:",
         "    branches: [main, develop] # develop is the integration branch; main is the release branch",
         "  pull_request:",
-        "  workflow_dispatch: # dispatched onto bot branches (xmrig-bump #225) whose token-created PRs can't self-trigger",
+        "  workflow_dispatch:",
         "    inputs:",
         "      file_issue:",
         "        description: \"Also file or close the workflow-audit issue, as the scheduled run does\"",
@@ -1279,7 +1279,7 @@
             "make -j\"$(nproc)\" >/dev/null",
             "bash scripts/xmrig-bump.sh prepare \"$branch\" \"$CURRENT\" \"$TAG\" \"$COMMIT\""
           ],
-          "digest": "34a5b4de805770bb5f6876d9b00aabc1d63f4f3df73666b8c60480b86292b02b",
+          "digest": "3c79d0151607f8380cf0fc5b181aa6815d9d9bacd37e94dd2e7fce385539a6e0",
           "files": [
             "scripts/file-security-issue.sh",
             "scripts/xmrig-bump.sh"

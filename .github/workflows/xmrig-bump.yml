@@ -124,6 +124,18 @@ jobs:
           make -j"$(nproc)" >/dev/null
           test -x xmrig
           ./xmrig --version | head -1
+      - name: Push the bump branch with the workflow token
+        if: steps.detect.outputs.stale == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.detect.outputs.current }}
+          TAG: ${{ steps.detect.outputs.latest }}
+          COMMIT: ${{ steps.detect.outputs.commit }}
+        run: |
+          set -Eeuo pipefail
+          branch="bot/xmrig-${TAG}"
+          export ORIGIN_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          bash scripts/xmrig-bump.sh prepare "$branch" "$CURRENT" "$TAG" "$COMMIT"
       - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app
         if: steps.detect.outputs.stale == 'true'
@@ -146,8 +158,6 @@ jobs:
           labels=(--label dependencies)
           [ "$SECURITY" = true ] && labels+=(--label security)
           branch="bot/xmrig-${TAG}"
-          export ORIGIN_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          bash scripts/xmrig-bump.sh prepare "$branch" "$CURRENT" "$TAG" "$COMMIT"
           {
             printf 'Automated pin bump (#225): upstream released %s (pinned: %s).\n\n' "$TAG" "$CURRENT"
             printf -- '- Commit resolved from the release tag and verified: %s\n' "$COMMIT"

@@ -13,7 +13,7 @@ on:
   push:
     branches: [main, develop] # develop is the integration branch; main is the release branch
   pull_request:
-  workflow_dispatch: # dispatched onto bot branches (xmrig-bump #225) whose token-created PRs can't self-trigger
+  workflow_dispatch:
     inputs:
       file_issue:
         description: "Also file or close the workflow-audit issue, as the scheduled run does"

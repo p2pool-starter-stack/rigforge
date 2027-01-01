@@ -126,12 +126,23 @@ grep -q 'steps.detect.outputs.prepared' "$WF" || fail "the build gate and the PR
 grep -q 'PREPARED: ${{ steps.detect.outputs.prepared }}' "$WF" || fail "the PR body must read the prepared output through env, not inline in the run block"
 grep -q 'if \[ "$PREPARED" = true \]' "$WF" || fail "the PR body must branch on the PREPARED env value"
 ! grep -q 'if \[ "${{ steps.detect.outputs.prepared }}" = true \]' "$WF" || fail "no template expansion may appear inside a run block"
+grep -q 'Push the bump branch with the workflow token' "$WF" ||
+    fail "the bump branch must be pushed in its own step with the workflow token, so a run that cannot mint the app token still leaves the verified branch behind"
+[ "$(grep -c 'xmrig-bump.sh prepare' "$WF")" = 1 ] ||
+    fail "the branch must be prepared and pushed in exactly one step"
 notes_line=$(grep -n 'Flag security wording' "$WF" | cut -d: -f1)
 guard_line=$(grep -n 'Require the bot app credentials' "$WF" | cut -d: -f1)
-app_line=$(grep -n 'id: app' "$WF" | cut -d: -f1)
 build_line=$(grep -n 'Build-verify the new pin' "$WF" | cut -d: -f1)
+push_line=$(grep -n 'Push the bump branch with the workflow token' "$WF" | cut -d: -f1)
+prepare_line=$(grep -n 'xmrig-bump.sh prepare' "$WF" | cut -d: -f1)
+app_line=$(grep -n 'id: app' "$WF" | cut -d: -f1)
 open_line=$(grep -n 'Open the bump PR' "$WF" | cut -d: -f1)
-[ "$notes_line" -lt "$guard_line" ] && [ "$guard_line" -lt "$build_line" ] && [ "$build_line" -lt "$app_line" ] && [ "$app_line" -lt "$open_line" ] ||
-    fail "the notes step must precede the app guard, the guard must precede the build, and the token must be minted after the build and before opening the PR"
+[ "$notes_line" -lt "$guard_line" ] && [ "$guard_line" -lt "$build_line" ] && [ "$build_line" -lt "$push_line" ] && [ "$push_line" -lt "$app_line" ] && [ "$app_line" -lt "$open_line" ] ||
+    fail "the notes step must precede the app guard, the guard must precede the build, the branch must be pushed after the build and before the app token is minted, and the PR must be opened last"
+[ "$prepare_line" -gt "$push_line" ] && [ "$prepare_line" -lt "$app_line" ] ||
+    fail "the push step must prepare the branch, so the pushed branch exists before the app token is minted"
+push_block=$(sed -n "${push_line},${app_line}p" "$WF")
+grep -qF 'GH_TOKEN: ${{ github.token }}' <<<"$push_block" ||
+    fail "the branch push must authenticate with the workflow token; the app token is minted only to open the PR"
 
 printf 'PASS: xmrig bump guards\n'
