@@ -213,13 +213,14 @@ install_compile_stubs() {
     _reown_worker() { printf 'reown\n' >>"$D/compile-calls"; }
     _shared_host_run() {
         printf '%s\n' "$*" >>"$D/compile-calls"
+        if [ "${HOLD_DURING:-0}" = 1 ] && [ "$1" = make ]; then touch "$WORKER_ROOT/watchdog.thermal-hold"; fi
         [ "$FAIL_STEP" != "$1" ] || return 1
     }
     generate_xmrig_config() {
         [ "$FAIL_STEP" != generate ] || return 1
     }
     mv() {
-        if [ "$FAIL_STEP" = activate ] && [ "$1" = xmrig ]; then return 1; fi
+        if [ "$FAIL_STEP" = activate ] && [ "$1" = xmrig.new ]; then return 1; fi
         command mv "$@"
     }
 }
@@ -258,6 +259,8 @@ compile_restart_case() {
     printf 'previous\n' >"$w/xmrig/build/xmrig"
     printf '%s\n' "$miner" >"$D/miner-state"
     [ "$hold" = yes ] && touch "$w/watchdog.thermal-hold"
+    HOLD_DURING=0
+    [ "$hold" != during ] || HOLD_DURING=1
     set +e
     (
         set -e
@@ -283,6 +286,7 @@ compile_restart_case() {
         if grep -qFx finished "$D/compile-calls"; then
             fail "$label: the build went on past the failed $step"
         fi
+        [ "$(cat "$w/xmrig/build/xmrig" 2>/dev/null)" = previous ] || fail "$label: the old build is not in place after the failed build"
     fi
     if grep -qFx 'trap left armed' "$D/compile-calls"; then fail "$label: the restart trap stayed armed after the build"; fi
     if grep -qFx 'trap changed' "$D/compile-calls"; then fail "$label: the build did not leave the caller's EXIT trap as it was"; fi
@@ -331,7 +335,8 @@ rollback_case() {
         install_compile_stubs
         FAIL_STEP=make TEMP=50
         WORKER_ROOT="$d/worker"
-        [ "$2" != yes ] || touch "$WORKER_ROOT/watchdog.thermal-hold"
+        HOLD_DURING=0
+        [ "$2" != yes ] || HOLD_DURING=1
         MEMINFO="$D/meminfo16" SHARED_HOST=true SHARED_MEMORY_MAX_MB=3072 XMRIG_REBUILD=true XMRIG_VERSION=v0 XMRIG_COMMIT=fixture DONATION=3 compile_xmrig >/dev/null
     ) >/dev/null 2>&1
     set -e
@@ -393,6 +398,7 @@ compile_restart_case generate active no 50 true yes active 'a failed config stag
 compile_restart_case activate active no 50 true yes active 'a failed activation ran past the failed step or left the miner stopped'
 compile_restart_case make active no 95 true yes active 'a hot miner with no thermal hold stayed stopped after a failed build'
 compile_restart_case make active yes 95 true no inactive 'a failed build restarted a miner the thermal protection held'
+compile_restart_case make active during 50 true no inactive 'a thermal hold written during the failed build kept the miner stopped'
 compile_restart_case make inactive no 50 true no inactive 'a failed build started a miner that was stopped before the build'
 compile_restart_case make active no 50 false no active 'a failed dedicated-host build stopped the miner'
 compile_restart_case none active no 50 true no inactive 'a successful shared-host build started the miner by itself'
