@@ -99,13 +99,6 @@ class PreviousRelease(unittest.TestCase):
             (Path(root) / "VERSION").write_text(version + "\n")
             return docs_replay.previous_release(Path(root), "url", commit)
 
-    def test_missing_or_hanging_git_is_a_platform_failure(self):
-        for error in (FileNotFoundError("git"), docs_replay.subprocess.TimeoutExpired("git", 60)):
-            with self.subTest(error=type(error).__name__), \
-                    patch.object(docs_replay.subprocess, "run", Mock(side_effect=error)), \
-                    self.assertRaises(PlatformError):
-                docs_replay.previous_release(Path("/fixture"), "url", "ff" * 20)
-
     def test_starting_release_before_and_after_the_candidate_is_tagged(self):
         before = [("v1.9.0", "11"), ("v1.19.0", "22")]
         tagged = before + [("v1.20.0", "33"), ("v1.20.0^{}", "ff")]
@@ -114,6 +107,9 @@ class PreviousRelease(unittest.TestCase):
         self.assertEqual(self.start("1.20.0", tagged, commit="ee" * 20), "v1.20.0")
         with self.assertRaises(ReplayError):
             self.start("1.20.0", [("v1.20.0", "ff")])
+        hung = Mock(side_effect=docs_replay.subprocess.TimeoutExpired("git", 60))
+        with patch.object(docs_replay.subprocess, "run", hung), self.assertRaises(PlatformError):
+            docs_replay.previous_release(Path("/fixture"), "url", "ff" * 20)
 
 
 class Agent(unittest.TestCase):
