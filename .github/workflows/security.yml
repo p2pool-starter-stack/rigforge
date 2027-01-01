@@ -11,7 +11,7 @@ name: Security
 
 on:
   push:
-    branches: [main, develop] # develop is the integration branch; main is the release branch
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
     inputs:

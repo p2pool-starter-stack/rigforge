@@ -2,13 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main, develop] # develop is the integration branch; main is the release branch
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 
-# Least privilege: every job here only reads the repo to lint/test/build — nothing publishes or
-# writes. Set the floor once at the top so all jobs inherit a read-only GITHUB_TOKEN (zizmor:
-# excessive-permissions).
 permissions:
   contents: read
 
