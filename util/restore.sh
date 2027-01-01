@@ -14,15 +14,21 @@ _restore_put() {
         as=(sudo -u "$REAL_USER")
     fi
     ${as[@]+"${as[@]}"} mkdir -p "$dir" || return 1
-    [ "$3" != tune-overrides.json ] || ${as[@]+"${as[@]}"} rm -f "$dir/tune-overrides-pre.json" || return 1
     local tmp
-    tmp=$(${as[@]+"${as[@]}"} mktemp "$dir/.rigforge-restore.XXXXXX") || return 1
-    # shellcheck disable=SC2016
-    if ! ${as[@]+"${as[@]}"} sh -c 'umask 022 && cat >"$1"' sh "$tmp" <"$1"; then
+    tmp=$(${as[@]+"${as[@]}"} mktemp -u "$dir/.rigforge-restore.XXXXXX") || return 1
+    if ! ${as[@]+"${as[@]}"} sh -c 'umask 022 && set -C && cat >"$1"' sh "$tmp" <"$1"; then
         ${as[@]+"${as[@]}"} rm -f "$tmp" || true
         return 1
     fi
-    ${as[@]+"${as[@]}"} chmod 644 "$tmp" && ${as[@]+"${as[@]}"} mv -f "$tmp" "$out"
+    if [ -d "$out" ] && [ ! -L "$out" ]; then
+        ${as[@]+"${as[@]}"} rm -f "$tmp" || true
+        return 1
+    fi
+    if ! { ${as[@]+"${as[@]}"} mv -fT "$tmp" "$out" 2>/dev/null || ${as[@]+"${as[@]}"} mv -fh "$tmp" "$out"; }; then
+        ${as[@]+"${as[@]}"} rm -f "$tmp" || true
+        return 1
+    fi
+    [ "$3" != tune-overrides.json ] || ${as[@]+"${as[@]}"} rm -f "$dir/tune-overrides-pre.json" || return 1
 }
 
 _restore_commit() {

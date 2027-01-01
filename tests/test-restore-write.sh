@@ -38,7 +38,7 @@ put_case() {
         [ "$1" != link-returns ] || rm() { :; }
         sudo() {
             if [ "$1" = mktemp ] || { [ "$1" = -u ] && [ "$3" = mktemp ]; }; then
-                printf 'as-mktemp ' >&2
+                printf "mktemp\n" >>"$pc/sudo-marker"
                 [ "$1" = -u ] && shift 2
                 "$@"
                 return
@@ -56,6 +56,10 @@ put_case() {
 expect_put() {
     put_case "$1" "$2" "$3" "$4"
     [ "$PUT_LOG|$PUT_FILE" = "$5" ] || bad "put-$1: expected [$5], got [$PUT_LOG|$PUT_FILE]"
+    case "$5" in
+    as-*) grep -qx mktemp "$TEST_DIR/put-$1/sudo-marker" 2>/dev/null || bad "put-$1: mktemp did not run under the privilege prefix" ;;
+    *) [ ! -e "$TEST_DIR/put-$1/sudo-marker" ] || bad "put-$1: mktemp ran under a privilege prefix unexpectedly" ;;
+    esac
 }
 expect_put root-only rfop yes 0 'rc=0|4'
 expect_put sudo-only rfop yes 1000 'as-root as-root as-root as-root as-root rc=0|4'
@@ -83,6 +87,77 @@ put_devnull() {
     [ -z "$(find "$pc/worker" -name '.rigforge-restore.*' -print)" ] || bad "devnull: a temporary file was left behind"
 }
 put_devnull
+
+put_dirlink() {
+    local pc="$TEST_DIR/put-dirlink"
+    mkdir -p "$pc/worker" "$pc/target-dir"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    ln -s "$pc/target-dir" "$pc/worker/tune-overrides.json"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 || bad "dirlink: restore failed"
+    [ ! -L "$pc/worker/tune-overrides.json" ] && [ -f "$pc/worker/tune-overrides.json" ] || bad "dirlink: destination is not a regular file"
+    [ "$(jq -r .cpu.rx "$pc/worker/tune-overrides.json" 2>/dev/null)" = 4 ] || bad "dirlink: destination has the wrong content"
+    [ -z "$(find "$pc/target-dir" -mindepth 1 -print)" ] || bad "dirlink: a file was placed inside the linked directory"
+}
+put_dirlink
+
+put_realdir() {
+    local pc="$TEST_DIR/put-realdir"
+    mkdir -p "$pc/worker/tune-overrides.json"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "realdir: restore succeeded over a real directory"
+    [ -d "$pc/worker/tune-overrides.json" ] || bad "realdir: the directory was replaced"
+    [ -z "$(find "$pc/worker" -name '.rigforge-restore.*' -print)" ] || bad "realdir: a temporary file was left behind"
+}
+put_realdir
+
+put_tmplink() {
+    local pc="$TEST_DIR/put-tmplink"
+    mkdir -p "$pc/worker"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    printf 'keep\n' >"$pc/outside"
+    chmod 600 "$pc/outside"
+    ln -s "$pc/outside" "$pc/worker/.rigforge-restore.planted"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        mktemp() { printf '%s\n' "$pc/worker/.rigforge-restore.planted"; }
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "tmplink: restore succeeded through a planted temporary-file link"
+    [ "$(cat "$pc/outside")" = keep ] || bad "tmplink: the link target was overwritten"
+    [ "$(stat -c %a "$pc/outside" 2>/dev/null || stat -f %Lp "$pc/outside")" = 600 ] || bad "tmplink: the link target mode changed"
+}
+put_tmplink
+
+put_prekept() {
+    local pc="$TEST_DIR/put-prekept"
+    mkdir -p "$pc/worker"
+    printf 'old\n' >"$pc/worker/tune-overrides.json"
+    printf 'snapshot\n' >"$pc/worker/tune-overrides-pre.json"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        _restore_put "$pc/missing-source" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "prekept: restore succeeded with a missing source"
+    [ -f "$pc/worker/tune-overrides-pre.json" ] && [ "$(cat "$pc/worker/tune-overrides-pre.json")" = snapshot ] || bad "prekept: the pre-restore snapshot was removed before the write succeeded"
+    [ "$(cat "$pc/worker/tune-overrides.json")" = old ] || bad "prekept: the destination changed on a failed write"
+}
+put_prekept
 
 backup_link() {
     local fr="$TEST_DIR/fr-backup"
