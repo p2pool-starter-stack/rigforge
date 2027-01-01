@@ -380,7 +380,7 @@ jobs:
           brew audit --strict p2pool-starter-stack/rigforge/rigforge
           want=$(sed -n 's/^  url ".*\/rigforge-v\([0-9.]*\)\.tar\.gz"$/\1/p' Formula/rigforge.rb)
           test "$(rigforge --version)" = "RigForge $want"
-          test -f "$(brew --prefix rigforge)/libexec/.rigforge-package"
+          /bin/bash tests/test-restore-write.sh
           test "$(cat "$(brew --prefix rigforge)/libexec/.rigforge-package")" = brew
       - name: "assert: report whether sudo finds the brew command"
         id: assert_sudo_resolution

@@ -27,7 +27,7 @@ out=$(
     source "$SCRIPT" >/dev/null 2>&1
     printf '%s\n' "$TUNE" >"$TEST_DIR/regular"
     _bundle_regular "$TEST_DIR/regular" cat
-) || true
+) || bad "staging an ordinary file failed"
 [ "$out" = "$TUNE" ] || bad "an ordinary file is not read for a backup"
 
 mkdir -p "$TEST_DIR/perl"
@@ -321,5 +321,17 @@ backup_unreadable_tune() {
     [ -z "$(ls "$fr"/backups/rigforge-backup-*.tar.gz 2>/dev/null)" ] || bad "backup: failed staging left an archive"
 }
 backup_unreadable_tune
+
+backup_ordinary_tune() {
+    local fr="$TEST_DIR/fr-backup-plain" RC=0
+    mkdir -p "$fr/data/worker"
+    cp "$ROOT/VERSION" "$fr/"
+    printf '%s\n' "$CFG" >"$fr/config.json"
+    printf '%s\n' "$TUNE" >"$fr/data/worker/tune-overrides.json"
+    OUT=$(cd "$fr" && PATH="$STUBS:$PATH" RIGFORGE_HOME="$PWD" "$BASH" "$SCRIPT" backup </dev/null 2>&1) || RC=$?
+    [ "$RC" -eq 0 ] || bad "backup: an ordinary tuning file failed the backup: $OUT"
+    [ "$(tar -xzOf "$fr"/backups/rigforge-backup-*.tar.gz ./tune-overrides.json 2>/dev/null)" = "$TUNE" ] || bad "backup: the ordinary tuning file is not in the archive: $OUT"
+}
+backup_ordinary_tune
 
 exit "$FAIL"
