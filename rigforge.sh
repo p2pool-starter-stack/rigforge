@@ -3567,7 +3567,7 @@ support_bundle() {
     for f in "$SERVICE_NAME.service" rigforge-autotune.service rigforge-autotune.timer; do
         [ -f "$SYSTEMD_DIR/$f" ] && cp "$SYSTEMD_DIR/$f" "$STAGE_DIR/$f" 2>/dev/null && _take "$f"
     done
-    { [ -n "$wr" ] && topo_why=$(_bundle_topology "$wr" "$STAGE_DIR/xmrig-topology.xml") && _take xmrig-topology.xml; } || _skip "xmrig-topology.xml(${topo_why:-no-worker-root})"
+    { [ -n "$wr" ] && topo_why=$(trap - ERR && _bundle_topology "$wr" "$STAGE_DIR/xmrig-topology.xml") && _take xmrig-topology.xml; } || _skip "xmrig-topology.xml(${topo_why:-no-worker-root})"
     {
         uname -a
         if [ "$OS_TYPE" = Linux ]; then

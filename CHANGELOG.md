@@ -61,8 +61,8 @@ All notable changes to RigForge are documented here. The format is based on
 - **A control change to a pool's proxy must send the pool password again (#895).** Otherwise a changed proxy could have received a stored password.
 - **Root checks more of the names it uses inside folders that another account can write.**
   More privileged steps check the control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config before they use them (#837, #883, #887, #900). `backup` and `support-bundle` do not replace an existing archive, and refuse an archive name that is already a link (#978, #981). Both leave out a tuning file that is a symbolic link, and a support bundle also a miner log that is one (#948, #997). Run `restore` with `sudo` only where root alone can change the folder of `config.json`. The API firewall rules live in the root-owned unit folder (#895).
-- **The control port blocks an address after ten wrong tokens in a minute (#699).** It then answers 429 to every GET and POST from that address, also with the right token, until the minute has passed. It works from the next `setup` or `upgrade` on, which renews the control unit.
-- **A slow client can no longer hold the feed server or the control receiver (#889).** A request must arrive within ten seconds.
+- **The control port blocks an address after ten wrong tokens in a minute (#699).** It then answers 429 to GET and POST requests from that address, also with the right token, until the minute has passed. It works from the next `setup` or `upgrade` on, which renews the control unit.
+- **The feed server and the control receiver drop a client whose request has not arrived within ten seconds (#889).**
 
 ### Fixed
 
