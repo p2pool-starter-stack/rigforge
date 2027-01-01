@@ -234,9 +234,10 @@
           "commands": [
             "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
           ],
-          "digest": "0668395bb51bd38b757cb7170e725baaf5705fcff4d9650b5fcda9a1339dd643",
+          "digest": "dc32365ecbc1f1224e58555a95dd63ed3675c365c8b9081ac8f80d8490f6fe13",
           "files": [
-            "scripts/ci-categorize.sh"
+            "scripts/ci-categorize.sh",
+            "tests/test-restore-write.sh"
           ],
           "make_targets": [],
           "name": "Homebrew formula (${{ matrix.os }})",

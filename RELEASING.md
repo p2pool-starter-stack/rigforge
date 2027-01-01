@@ -393,6 +393,12 @@ To re-check a release by hand, run `Verify install channels` with **Run workflow
 tag must be the current release: the apt legs install from the live `apt/` pointer and the tap leg
 requires `main`'s formula to pin the tag, so an older tag fails by design.
 
+While the formula is held at v1.19.0 (#787), a hand run for a later `vX.Y.Z` reports the brew tap legs
+failed (`the tap formula pins v1.19.0, not vX.Y.Z`) and opens `Release verification failed: vX.Y.Z`.
+Those legs say nothing about the publish: judge the run by its apt and brew release asset legs, and
+close the issue only when they passed. A push to `main` that changes `Formula/rigforge.rb` runs the
+tap legs for the tag the formula pins, so it checks v1.19.0, not the new release.
+
 ## Notes
 
 - Keep `VERSION` and the latest `CHANGELOG.md` heading in lock-step; the test suite checks `VERSION`
