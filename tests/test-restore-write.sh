@@ -24,39 +24,184 @@ CFG='{ "DONATION": 7, "pools": [{"url": "poolbox.lan:3333"}] }'
 TUNE='{ "cpu": { "rx": 4 } }'
 
 put_case() {
-    local pc="$TEST_DIR/put-$1"
+    local pc="$TEST_DIR/put-$1" out
     mkdir -p "$pc/worker"
     printf 'keep\n' >"$pc/outside"
     printf '%s\n' "$TUNE" >"$pc/src"
     ln -s "$pc/outside" "$pc/worker/tune-overrides.json"
     : >"$pc/worker/tune-overrides-pre.json"
-    PUT_LOG=$(
+    out=$(
         source "$SCRIPT" >/dev/null 2>&1
         REAL_USER=$2 KEEPS=$3 PUT_UID=$4
         id() { printf '%s\n' "$PUT_UID"; }
         _rg_keeps_root() { [ "$KEEPS" = yes ]; }
         [ "$1" != link-returns ] || rm() { :; }
         sudo() {
-            if [ "$1" = -u ]; then printf 'as-%s ' "$2" && shift 2; else printf 'as-root '; fi
-            "$@"
+            if [ "$1" = -u ]; then
+                local who=$2
+                shift 2
+                "$@" && printf 'as-%s ' "$who" >>"$pc/as-log"
+            else
+                "$@" && printf 'as-root ' >>"$pc/as-log"
+            fi
+        }
+        sh() {
+            printf '%s\n' "$@" >>"$pc/sh-argv"
+            command sh "$@"
         }
         rc=0
         _restore_put "$pc/src" "$pc/worker" tune-overrides.json || rc=$?
         printf 'rc=%s' "$((rc != 0))"
     )
+    PUT_LOG="$(cat "$pc/as-log" 2>/dev/null || true)$out"
     PUT_FILE=$([ -L "$pc/worker/tune-overrides.json" ] && echo link || jq -r .cpu.rx "$pc/worker/tune-overrides.json")
     [ "$(cat "$pc/outside")" = keep ] || bad "put-$1: the restore wrote through a link"
 }
 expect_put() {
     put_case "$1" "$2" "$3" "$4"
     [ "$PUT_LOG|$PUT_FILE" = "$5" ] || bad "put-$1: expected [$5], got [$PUT_LOG|$PUT_FILE]"
+    [ -z "$(grep '\.rigforge-restore\.' "$TEST_DIR/put-$1/sh-argv" 2>/dev/null | grep -v XXXXXX)" ] || bad "put-$1: a generated temporary name reached a command line"
+    grep -q '\.rigforge-restore\.X\{16\}")' "$TEST_DIR/put-$1/sh-argv" 2>/dev/null || bad "put-$1: the temporary name does not have 16 random characters"
 }
 expect_put root-only rfop yes 0 'rc=0|4'
 expect_put sudo-only rfop yes 1000 'as-root as-root as-root as-root rc=0|4'
 expect_put operator rfop no 1000 'rc=0|4'
 expect_put root-elsewhere rfop no 0 'as-rfop as-rfop as-rfop as-rfop rc=0|4'
 expect_put root-login root no 0 'rc=0|4'
-expect_put link-returns root no 0 'rc=1|link'
+expect_put link-returns root no 0 'rc=0|4'
+
+put_devnull() {
+    local pc="$TEST_DIR/put-devnull"
+    mkdir -p "$pc/worker"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    ln -s /dev/null "$pc/worker/tune-overrides.json"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        rm() { :; }
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 || bad "devnull: restore failed"
+    [ ! -L "$pc/worker/tune-overrides.json" ] && [ -f "$pc/worker/tune-overrides.json" ] || bad "devnull: destination is not a regular file"
+    [ "$(jq -r .cpu.rx "$pc/worker/tune-overrides.json" 2>/dev/null)" = 4 ] || bad "devnull: destination has the wrong content"
+    [ -c /dev/null ] || bad "devnull: /dev/null is no longer a character device"
+    [ -z "$(find "$pc/worker" -name '.rigforge-restore.*' -print)" ] || bad "devnull: a temporary file was left behind"
+}
+put_devnull
+
+put_dirlink() {
+    local pc="$TEST_DIR/put-dirlink"
+    mkdir -p "$pc/worker" "$pc/target-dir"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    ln -s "$pc/target-dir" "$pc/worker/tune-overrides.json"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 || bad "dirlink: restore failed"
+    [ ! -L "$pc/worker/tune-overrides.json" ] && [ -f "$pc/worker/tune-overrides.json" ] || bad "dirlink: destination is not a regular file"
+    [ "$(jq -r .cpu.rx "$pc/worker/tune-overrides.json" 2>/dev/null)" = 4 ] || bad "dirlink: destination has the wrong content"
+    [ -z "$(find "$pc/target-dir" -mindepth 1 -print)" ] || bad "dirlink: a file was placed inside the linked directory"
+}
+put_dirlink
+
+put_realdir() {
+    local pc="$TEST_DIR/put-realdir"
+    mkdir -p "$pc/worker/tune-overrides.json"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "realdir: restore succeeded over a real directory"
+    [ -d "$pc/worker/tune-overrides.json" ] || bad "realdir: the directory was replaced"
+    [ -z "$(find "$pc/worker" -name '.rigforge-restore.*' -print)" ] || bad "realdir: a temporary file was left behind"
+}
+put_realdir
+
+put_tmplink() {
+    local pc="$TEST_DIR/put-tmplink"
+    mkdir -p "$pc/worker" "$pc/bin"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    printf 'keep\n' >"$pc/outside"
+    chmod 600 "$pc/outside"
+    ln -s "$pc/outside" "$pc/worker/.rigforge-restore.planted"
+    printf '#!/bin/sh\necho %s\n' "$pc/worker/.rigforge-restore.planted" >"$pc/bin/mktemp"
+    chmod +x "$pc/bin/mktemp"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        PATH="$pc/bin:$PATH"
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "tmplink: restore succeeded through a planted temporary-file link"
+    [ "$(cat "$pc/outside")" = keep ] || bad "tmplink: the link target was overwritten"
+    [ "$(stat -c %a "$pc/outside" 2>/dev/null || stat -f %Lp "$pc/outside")" = 600 ] || bad "tmplink: the link target mode changed"
+}
+put_tmplink
+
+put_prekept() {
+    local pc="$TEST_DIR/put-prekept"
+    mkdir -p "$pc/worker"
+    printf 'old\n' >"$pc/worker/tune-overrides.json"
+    printf 'snapshot\n' >"$pc/worker/tune-overrides-pre.json"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        _restore_put "$pc/missing-source" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "prekept: restore succeeded with a missing source"
+    [ -f "$pc/worker/tune-overrides-pre.json" ] && [ "$(cat "$pc/worker/tune-overrides-pre.json")" = snapshot ] || bad "prekept: the pre-restore snapshot was removed before the write succeeded"
+    [ "$(cat "$pc/worker/tune-overrides.json")" = old ] || bad "prekept: the destination changed on a failed write"
+}
+put_prekept
+
+put_mvfail() {
+    local pc="$TEST_DIR/put-mvfail"
+    mkdir -p "$pc/worker"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    printf 'old\n' >"$pc/worker/tune-overrides.json"
+    printf 'snapshot\n' >"$pc/worker/tune-overrides-pre.json"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        mv() { return 1; }
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "mvfail: restore succeeded when the rename failed"
+    [ "$(cat "$pc/worker/tune-overrides.json")" = old ] || bad "mvfail: the destination changed when the rename failed"
+    [ "$(cat "$pc/worker/tune-overrides-pre.json")" = snapshot ] || bad "mvfail: the pre-restore snapshot was removed when the rename failed"
+    [ -z "$(find "$pc/worker" -name '.rigforge-restore.*' -print)" ] || bad "mvfail: a temporary file was left behind"
+}
+put_mvfail
+
+put_catfail() {
+    local pc="$TEST_DIR/put-catfail"
+    mkdir -p "$pc/worker" "$pc/bin"
+    printf '%s\n' "$TUNE" >"$pc/src"
+    printf 'old\n' >"$pc/worker/tune-overrides.json"
+    printf '#!/bin/sh\nprintf partial\nexit 1\n' >"$pc/bin/cat"
+    chmod +x "$pc/bin/cat"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        REAL_USER=root
+        id() { printf '0\n'; }
+        _rg_keeps_root() { return 1; }
+        PATH="$pc/bin:$PATH"
+        _restore_put "$pc/src" "$pc/worker" tune-overrides.json
+    ) >/dev/null 2>&1 && bad "catfail: restore succeeded when the write failed"
+    [ "$(cat "$pc/worker/tune-overrides.json")" = old ] || bad "catfail: the destination changed when the write failed"
+    [ -z "$(find "$pc/worker" -name '.rigforge-restore.*' -print)" ] || bad "catfail: a temporary file was left behind"
+}
+put_catfail
 
 backup_link() {
     local fr="$TEST_DIR/fr-backup"
@@ -73,5 +218,47 @@ backup_link() {
     [ -z "$(find "$fr/backups" -name '.rigforge-backup.*')" ] || bad "backup: a refused archive left its temporary file"
 }
 backup_link
+
+backup_linked_tune() {
+    local fr="$TEST_DIR/fr-backup-tune"
+    mkdir -p "$fr/data/worker" "$fr/bin"
+    cp "$ROOT/VERSION" "$fr/"
+    printf '%s\n' "$CFG" >"$fr/config.json"
+    printf 'secret-tune\n' >"$fr/outside-tune"
+    ln -s "$fr/outside-tune" "$fr/data/worker/tune-overrides.json"
+    printf '#!/bin/sh\necho 20260101-000000\n' >"$fr/bin/date"
+    chmod +x "$fr/bin/date"
+    RC=0
+    OUT=$(cd "$fr" && PATH="$fr/bin:$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" backup </dev/null 2>&1) || RC=$?
+    [ "$RC" -eq 0 ] || bad "backup: linked tuning file should be skipped, not fail: $OUT"
+    [ "$(cat "$fr/outside-tune")" = secret-tune ] || bad "backup: linked tuning file changed the target"
+    local archive contents
+    archive=$(ls "$fr"/backups/rigforge-backup-*.tar.gz 2>/dev/null | head -n1)
+    [ -n "$archive" ] || bad "backup: no archive with a linked tuning file"
+    contents=$(tar -tzf "$archive" 2>/dev/null)
+    case "$contents" in
+    *tune-overrides.json*) bad "backup: staged a symlinked tuning file" ;;
+    *) ;;
+    esac
+}
+backup_linked_tune
+
+backup_unreadable_tune() {
+    [ "$(id -u)" != 0 ] || return 0
+    local fr="$TEST_DIR/fr-backup-unreadable"
+    mkdir -p "$fr/data/worker" "$fr/bin"
+    cp "$ROOT/VERSION" "$fr/"
+    printf '%s\n' "$CFG" >"$fr/config.json"
+    printf 'tune\n' >"$fr/data/worker/tune-overrides.json"
+    chmod 000 "$fr/data/worker/tune-overrides.json"
+    printf '#!/bin/sh\necho 20260101-000000\n' >"$fr/bin/date"
+    chmod +x "$fr/bin/date"
+    RC=0
+    OUT=$(cd "$fr" && PATH="$fr/bin:$STUBS:$PATH" RIGFORGE_HOME="$PWD" bash "$SCRIPT" backup </dev/null 2>&1) || RC=$?
+    chmod 644 "$fr/data/worker/tune-overrides.json"
+    [ "$RC" != 0 ] || bad "backup: unreadable regular tuning file should fail, not be skipped: $OUT"
+    [ -z "$(ls "$fr"/backups/rigforge-backup-*.tar.gz 2>/dev/null)" ] || bad "backup: failed staging left an archive"
+}
+backup_unreadable_tune
 
 exit "$FAIL"

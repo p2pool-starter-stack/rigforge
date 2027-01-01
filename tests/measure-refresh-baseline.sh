@@ -51,6 +51,8 @@ _measure_env() {
         RIGFORGE_PITHEAD_DIR="$fixture/no-hw/pithead" RIGFORGE_BOOT_ID_FILE="$fixture/no-hw/boot-id" \
         RIGFORGE_APPLIANCE_MARKER="$fixture/no-hw/appliance" \
         RIGFORGE_LEGACY_APPLIANCE_UNIT="$fixture/no-hw/legacy-unit" \
+        RIGFORGE_EGRESS_AUDIT_BIN="$fixture/no-hw/egress-audit-absent" \
+        RIGFORGE_MACHINE_ROLE_FILE="$fixture/no-hw/machine-role" \
         RIGFORGE_PKG_STATE="$fixture/no-hw/pkg-state" RIGFORGE_NET_SYSFS="$fixture/no-hw/net" \
         RIGFORGE_OS_VERSION_FILE="$fixture/no-hw/os-version" RIGFORGE_CGROUP_ROOT="$fixture/no-hw/cgroup" \
         RIGFORGE_PROC_CGROUP="$fixture/no-hw/proc-cgroup" NODE_SYS="$fixture/no-hw/node" \
