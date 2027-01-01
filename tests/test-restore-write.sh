@@ -347,6 +347,16 @@ backup_ordinary_tune() {
 }
 backup_ordinary_tune
 
+perl_settings() {
+    local f="$TEST_DIR/accented"
+    printf '{"vendor":"caf\xc3\xa9"}\n' >"$f"
+    (
+        source "$SCRIPT" >/dev/null 2>&1
+        PERL_UNICODE=SDA _bundle_regular "$f" >"$f.out" && cmp -s "$f" "$f.out"
+    ) || bad "a Perl encoding setting stopped or changed the staged bytes"
+}
+perl_settings
+
 bundle_missing_miner() {
     local fr="$TEST_DIR/fr-bundle" x="$TEST_DIR/fr-bundle/x" RC=0
     mkdir -p "$x"

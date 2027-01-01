@@ -61,6 +61,8 @@ _bundle_regular() {
         @p && @o && -f $h && "@p[0,1]" eq "@o[0,1]" or exit 2;
         if (!@ARGV) {
             my ($b, $n);
+            binmode($h);
+            binmode(STDOUT);
             print $b while $n = sysread($h, $b, 65536);
             exit(defined $n && close(STDOUT) ? 0 : 3);
         }
