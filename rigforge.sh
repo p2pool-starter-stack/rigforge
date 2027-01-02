@@ -763,9 +763,10 @@ _activate_xmrig_build() {
         [ -z "$archived" ] || mv "$archived" xmrig
         error "Could not swap in the new XMRig build."
     }
+    _compile_disarm_restart
     rm -f xmrig.swap
     local keep="${KEEP_ARCHIVES:-3}" archives
-    # shellcheck disable=SC2012  # archive names are controlled (xmrig-YYYYmmdd_HHMMSS); ls -t orders by recency
+    # shellcheck disable=SC2012
     archives="$(ls -dt xmrig-* 2>/dev/null || true)"
     if [ -n "$archives" ]; then
         printf '%s\n' "$archives" | tail -n +"$((keep + 1))" | while IFS= read -r old; do
@@ -943,6 +944,7 @@ compile_xmrig() {
         if [ "${SHARED_HOST:-false}" = true ] && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
             log "Shared host: stopping the miner so the build gets the whole memory ceiling."
             sudo systemctl stop "$SERVICE_NAME.service" || error "Could not stop the miner before the shared-host build."
+            _compile_arm_restart
         fi
         mkdir -p xmrig.new/build && cd xmrig.new/build
         _shared_host_run cmake .. -DWITH_HWLOC=ON >>"$BUILD_LOG" 2>&1
@@ -956,8 +958,6 @@ compile_xmrig() {
     (cd "$WORKER_ROOT/xmrig.new/build" && generate_xmrig_config stage)
     _activate_xmrig_build
 }
-
-# --- Setup: XMRig config generation (CPU / NUMA / MSR layout) ---
 
 _config_render_fail() {
     rm -f "$1"
