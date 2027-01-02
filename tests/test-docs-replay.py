@@ -328,8 +328,9 @@ class Sequence(unittest.TestCase):
         self.guest.reboot.assert_not_called()
 
     def test_full_battery_drives_both_reboots_in_order(self):
-        with patch("builtins.print"):
+        with patch("builtins.print") as printed:
             replay(self.root, self.guest, self.config)
+        printed.assert_any_call(f"PASS: documented clone started from published release v0.0.1 at {self.START}", flush=True)
         commands = recipes(self.root)
         scripts = [call.args[0] for call in self.guest.run.call_args_list]
         self.assertEqual(len(scripts), 37)
