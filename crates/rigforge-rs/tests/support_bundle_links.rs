@@ -163,3 +163,51 @@ fn a_worker_root_reached_through_a_link_is_collected_in_full() {
         }
     }
 }
+
+#[test]
+fn a_folder_swapped_for_a_link_after_the_check_is_not_read() {
+    use std::fs;
+    for folder in ["xmrig", "xmrig/build"] {
+        for impl_name in ["bash", "rust"] {
+            let label = format!("{impl_name} {folder}");
+            let rig = Rig::new(&format!("swap-{impl_name}-{}", folder.len()), FULL);
+            populate(&rig);
+            plant_outside(&rig.root.join("outside"));
+            let script = rig.root.join("util/doctor-report.sh");
+            let body = fs::read_to_string(&script).expect("script");
+            let swap = format!(
+                r#"
+eval "checked$(declare -f _bundle_real)"
+_bundle_real() {{
+    local rc=0
+    checked_bundle_real "$@" || rc=$?
+    if [ "$2" = xmrig/build/config.json ] && [ -e "$1/../../armed" ]; then
+        rm "$1/../../armed"
+        mv "$1/{folder}" "$1/../../moved"
+        ln -s "$1/../../outside{}" "$1/{folder}"
+    fi
+    return "$rc"
+}}
+_bundle_doctor_safe() {{ return 1; }}
+"#,
+                folder.trim_start_matches("xmrig")
+            );
+            fs::write(&script, body + &swap).expect("patched script");
+            rig.put("armed", "");
+            let (out, bundle) = rig.bundle(impl_name);
+            assert_eq!(out.status.code(), Some(0), "{label}: {}", text(&out.stderr));
+            assert!(!rig.root.join("armed").exists(), "{label}: no swap");
+            let bundle = bundle.expect("bundle");
+            assert_nothing_planted(&label, &bundle);
+            assert!(
+                !bundle.members.contains_key("xmrig-logging.json"),
+                "{label}"
+            );
+            let manifest = text(&bundle.members["manifest.json"]);
+            assert!(
+                manifest.contains("xmrig-config.redacted.json(not-regular-file)"),
+                "{label}: {manifest}"
+            );
+        }
+    }
+}

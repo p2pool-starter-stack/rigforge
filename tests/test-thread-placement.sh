@@ -223,5 +223,39 @@ mv "$wr/xmrig/build/xmrig" "$wr/xmrig/real" && ln -s "$wr/xmrig/real" "$wr/xmrig
 out="$(TOPO_UID=0 TOPO_SAFE=yes topo)"
 eq 'a bundle skips a miner that is a link' "$?:$out" 1:not-regular-file
 
+bundle_swap() {
+    local fr="$TMP/swap-$1" x="$TMP/swap-$1/x" build="$TMP/swap-$1/data/worker/xmrig/build"
+    mkdir -p "$x" "$build" "$fr/outside/build"
+    cp "$ROOT/VERSION" "$fr/"
+    base_config "$fr/config.json" "$(jq -cn --arg home "$fr/data" '{HOME_DIR:$home}')"
+    printf '{"print-time":60}\n' >"$build/config.json"
+    printf '{"print-time":"PLANTED"}\n' >"$fr/outside/build/config.json"
+    (
+        export RIGFORGE_HOME="$fr"
+        source "$SCRIPT"
+        SWAP="$1"
+        _bundle_doctor() { :; }
+        eval "checked$(declare -f _bundle_real)"
+        _bundle_real() {
+            local rc=0
+            checked_bundle_real "$@" || rc=$?
+            if [ "$2" = xmrig/build/config.json ] && [ "$SWAP" != none ]; then
+                mv "$fr/data/worker/$SWAP" "$fr/moved"
+                ln -s "$fr/outside${SWAP#xmrig}" "$fr/data/worker/$SWAP"
+            fi
+            return "$rc"
+        }
+        support_bundle
+    ) >"$fr/out" 2>&1 || bad "a bundle with a swap of $1 is written" "$(cat "$fr/out")"
+    tar -xzf "$fr"/rigforge-support-*.tar.gz -C "$x"
+}
+bundle_swap none
+eq 'a bundle without a swap holds the miner config' "$(jq -c '."print-time"' "$TMP/swap-none/x/xmrig-config.redacted.json" "$TMP/swap-none/x/xmrig-logging.json" | tr '\n' ' ')" '60 60 '
+for folder in xmrig xmrig/build; do
+    bundle_swap "$folder"
+    absent "nothing is read through $folder swapped for a link after the check" "$(cat "$TMP/swap-$folder/x"/*)" PLANTED
+    has "the manifest names the config behind the swapped $folder" "$(cat "$TMP/swap-$folder/x/manifest.json")" 'xmrig-config.redacted.json(not-regular-file)'
+done
+
 printf 'thread placement regressions: %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

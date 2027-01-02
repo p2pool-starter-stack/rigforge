@@ -1,9 +1,9 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
 
 use rigforge_core::bundle::strip_ansi;
 use rigforge_core::redact::redact_reader;
@@ -127,7 +127,25 @@ fn status_code(script: &Path, name: &str, args: &[&OsStr]) -> Option<i32> {
         .and_then(|s| s.code())
 }
 
-fn redact_into(input: io::Result<File>, dest: &Path) -> bool {
+fn read_below(
+    script: &Path,
+    root: &Path,
+    below: &str,
+    take: impl FnOnce(ChildStdout) -> bool,
+) -> Option<i32> {
+    let args = [root.as_os_str(), OsStr::new(below), OsStr::new("cat")];
+    let mut child = helper(script, "_bundle_open", &args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let taken = child.stdout.take().is_some_and(take);
+    let code = child.wait().ok()?.code();
+    code.filter(|c| taken || *c != 0)
+}
+
+fn redact_into(input: io::Result<impl Read>, dest: &Path) -> bool {
     let Ok(input) = input else {
         return false;
     };
@@ -241,35 +259,40 @@ pub(crate) fn collect(
         ledger.skip("config.redacted.json(unparseable)");
     }
 
-    let built = wr.join("xmrig/build/config.json");
+    let built = "xmrig/build/config.json";
     let built_rc = if wr.as_os_str().is_empty() {
         None
     } else {
-        let below = OsStr::new("xmrig/build/config.json");
-        status_code(script, "_bundle_real", &[wr.as_os_str(), below])
+        status_code(script, "_bundle_real", &[wr.as_os_str(), OsStr::new(built)])
     };
     if built_rc == Some(2) {
         ledger.skip("xmrig-config.redacted.json(not-regular-file)");
     }
     if built_rc == Some(0) {
         let redacted = stage.join("xmrig-config.redacted.json");
-        match open_regular(&built) {
-            Source::Link => ledger.skip("xmrig-config.redacted.json(not-regular-file)"),
-            Source::Regular(input) if redact_into(input.try_clone(), &redacted) => {
-                ledger.take("xmrig-config.redacted.json");
-            }
-            _ => ledger.skip("xmrig-config.redacted.json(unparseable)"),
+        let read = read_below(script, wr, built, |input| redact_into(Ok(input), &redacted));
+        if read == Some(0) {
+            ledger.take("xmrig-config.redacted.json");
+        } else {
+            let _ = fs::remove_file(&redacted);
+            ledger.skip(if read == Some(2) {
+                "xmrig-config.redacted.json(not-regular-file)"
+            } else {
+                "xmrig-config.redacted.json(unparseable)"
+            });
         }
         let logging = stage.join("xmrig-logging.json");
-        if let Source::Regular(input) = open_regular(&built)
-            && let Ok(output) = File::create(&logging)
-            && helper(script, "_xmrig_logging_in_effect", &[])
-                .stdin(input)
-                .stdout(output)
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-        {
+        let read = read_below(script, wr, built, |input| {
+            File::create(&logging).is_ok_and(|output| {
+                helper(script, "_xmrig_logging_in_effect", &[])
+                    .stdin(input)
+                    .stdout(output)
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            })
+        });
+        if read == Some(0) {
             ledger.take("xmrig-logging.json");
         } else {
             let _ = fs::remove_file(&logging);

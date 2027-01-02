@@ -87,8 +87,19 @@ _has_perl() { perl -MFcntl -e 1 >/dev/null 2>&1; }
 _bundle_regular() {
     [ ! -L "$1" ] || return 2
     [ -f "$1" ] || { [ -e "$1" ] && return 2 || return 3; }
+    _bundle_open "" "$@"
+}
+
+_bundle_open() {
     perl -MFcntl -e '
-        my $f = shift;
+        my ($top, $f) = (shift, shift);
+        if ($top ne "") {
+            chdir($top) or exit 3;
+            while ($f =~ s{^([^/]+)/}{}) {
+                my ($name, $d) = $1;
+                sysopen($d, $name, O_RDONLY | O_NOFOLLOW | O_DIRECTORY) && chdir($d) or exit(-l $name ? 2 : 3);
+            }
+        }
         sysopen(my $h, $f, O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit(-l $f ? 2 : 3);
         my @p = lstat($f);
         my @o = stat($h);

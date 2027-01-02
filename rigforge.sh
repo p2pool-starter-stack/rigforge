@@ -3544,17 +3544,17 @@ support_bundle() {
         rm -f "$STAGE_DIR/config.redacted.json"
         _skip "config.redacted.json(unparseable)"
     fi
-    local xc="$wr/xmrig/build/config.json" xc_rc=3
-    [ -z "$wr" ] || { xc_rc=0 && _bundle_real "$wr" xmrig/build/config.json || xc_rc=$?; }
+    local xc=xmrig/build/config.json xc_rc=3
+    [ -z "$wr" ] || { xc_rc=0 && _bundle_real "$wr" "$xc" || xc_rc=$?; }
     [ "$xc_rc" -ne 2 ] || _skip "xmrig-config.redacted.json(not-regular-file)"
     if [ "$xc_rc" -eq 0 ]; then
-        if _bundle_regular "$xc" cat 2>/dev/null | _redact_config >"$STAGE_DIR/xmrig-config.redacted.json" 2>/dev/null; then
+        if _bundle_open "$wr" "$xc" cat 2>/dev/null | _redact_config >"$STAGE_DIR/xmrig-config.redacted.json" 2>/dev/null; then
             _take xmrig-config.redacted.json
         else
+            [ "${PIPESTATUS[0]}" -eq 2 ] && _skip "xmrig-config.redacted.json(not-regular-file)" || _skip "xmrig-config.redacted.json(unparseable)"
             rm -f "$STAGE_DIR/xmrig-config.redacted.json"
-            _skip "xmrig-config.redacted.json(unparseable)"
         fi
-        { _bundle_regular "$xc" cat 2>/dev/null | _xmrig_logging_in_effect >"$STAGE_DIR/xmrig-logging.json" 2>/dev/null && _take xmrig-logging.json; } || rm -f "$STAGE_DIR/xmrig-logging.json"
+        { _bundle_open "$wr" "$xc" cat 2>/dev/null | _xmrig_logging_in_effect >"$STAGE_DIR/xmrig-logging.json" 2>/dev/null && _take xmrig-logging.json; } || rm -f "$STAGE_DIR/xmrig-logging.json"
     fi
     [ -z "$wr" ] || _bundle_member "$wr/xmrig.log" xmrig.log.tail tail -n 500
     if [ -f "$wr/rigforge-bench.json" ] && _bundle_regular "$wr/rigforge-bench.json" cat 2>/dev/null | _bench_bundle /dev/stdin >"$STAGE_DIR/rigforge-bench.json"; then
