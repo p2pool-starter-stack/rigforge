@@ -293,3 +293,16 @@ fn a_refused_bundle_hand_over_on_the_mv_path_keeps_the_bundle() {
     );
     assert!(err.contains("warning: could not hand"), "{err}");
 }
+
+#[test]
+fn a_bundle_the_invoking_user_cannot_read_is_reported() {
+    let (mode, _, err) = handover_run(
+        "handover-unreadable",
+        Some("rfop"),
+        false,
+        "0",
+        "printf '#!/bin/sh\\nexit 1\\n' >\"${0%/*}/sudo\"",
+    );
+    assert_eq!(mode, 0o600);
+    assert!(err.contains("warning: rfop cannot read "), "{err}");
+}
