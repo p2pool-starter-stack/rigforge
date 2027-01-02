@@ -811,11 +811,11 @@ _detect_pkg_manager() {
         DEP_INSTALL="sudo apt-get update -qq -o DPkg::Lock::Timeout=300$(_tor_apt_proxy_opts) && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=300$(_tor_apt_proxy_opts) -o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold'"
         DEP_CHECK="dpkg -s"
     elif command -v dnf &>/dev/null; then
-        DEP_LIST="git cmake libuv-devel openssl-devel hwloc-devel gettext gcc gcc-c++ make automake kernel-devel msr-tools"
+        DEP_LIST="git cmake libuv-devel openssl-devel hwloc-devel gettext gcc gcc-c++ make automake kernel-devel msr-tools perl-interpreter"
         DEP_INSTALL="sudo dnf install -y$(_tor_dnf_proxy_opt)"
         DEP_CHECK="rpm -q"
     elif command -v pacman &>/dev/null; then
-        DEP_LIST="git cmake libuv openssl hwloc gettext base-devel"
+        DEP_LIST="git cmake libuv openssl hwloc gettext base-devel perl"
         DEP_INSTALL="sudo $(_tor_proxy_env) pacman -Sy --noconfirm --needed"
         DEP_CHECK="pacman -Qi"
     else
@@ -850,6 +850,7 @@ _missing_appliance_tools() {
     for t in $tools; do
         command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
     done
+    _has_perl || missing="$missing perl(Fcntl)"
     printf '%s' "$missing"
 }
 
@@ -3446,6 +3447,7 @@ backup() {
     cp "$CONFIG_JSON" "$STAGE_DIR/config.json"
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
         if [ -n "$wr" ] && { [ -e "$wr/$f" ] || [ -L "$wr/$f" ]; }; then
+            _has_perl || error "$_PERL_NEEDED"
             if _bundle_regular "$wr/$f" >"$STAGE_DIR/$f" 2>/dev/null; then
                 included="$included $f"
             else
@@ -5115,6 +5117,7 @@ doctor() {
     esac
 
     _pkg_upgrade_doctor || issues=$((issues + 1))
+    _has_perl || { _ck_warn "$_PERL_NEEDED" perl && issues=$((issues + 1)); }
     local svc_up=n
     if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
         svc_up=y

@@ -6497,9 +6497,9 @@ mkbin_ap() { # <dir> <cmd...>: a dir of exit-0 fakes
         chmod +x "$d/$c"
     done
 }
-mkbin_ap "$AP/bin-all" git cmake make cc envsubst
-mkbin_ap "$AP/bin-envsubst" envsubst
-run_apdeps() { # <bin_dir> <xmrig_rebuild>; echoes output, exits with install_dependencies' rc
+mkbin_ap "$AP/bin-all" git cmake make cc envsubst perl
+mkbin_ap "$AP/bin-envsubst" envsubst perl
+run_apdeps() {
     (
         RIGFORGE_APPLIANCE=1
         source "$SCRIPT"

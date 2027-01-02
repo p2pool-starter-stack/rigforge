@@ -81,6 +81,9 @@ _bundle_topology() {
     rm -f "$out"
 }
 
+_PERL_NEEDED="Perl with the Fcntl module is missing, so tuning files cannot be read. Install the 'perl' package (an appliance image must include it)."
+_has_perl() { perl -MFcntl -e 1 >/dev/null 2>&1; }
+
 _bundle_regular() {
     [ ! -L "$1" ] || return 2
     [ -f "$1" ] || { [ -e "$1" ] && return 2 || return 3; }
