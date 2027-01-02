@@ -287,6 +287,7 @@ def replay(root, guest, config):
         raise ReplayError("config digest is unreadable")
     archive = guest.run(as_reader(f"cd {CLONE}\nsudo ./rigforge.sh backup --yes </dev/null\n"
                                   "archive=$(ls -1 backups/rigforge-backup-*.tar.gz | sort | tail -1)\n"
+                                  "test \"$(stat -c %a:%U \"$archive\")\" = \"600:$(id -un)\" && "
                                   "tar -tzf \"$archive\" >/dev/null && printf '%s\\n' \"$archive\""),
                         timeout=300, label="backup").strip().splitlines()[-1]
     if not re.fullmatch(r"backups/rigforge-backup-[0-9]{8}-[0-9]{6}\.tar\.gz", archive):
