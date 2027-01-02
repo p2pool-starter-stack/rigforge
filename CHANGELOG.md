@@ -44,7 +44,7 @@ All notable changes to RigForge are documented here. The format is based on
 ### Changed
 
 - **XMRig 6.27.0 (#982, #983).**
-  `setup` and `upgrade` build it from source. On a shared host the miner stops while it builds, and stays stopped if the build fails, also when a remote upgrade then rolls back (#1000). Start it with `sudo ./rigforge.sh start`. Like 6.26.0, it switches to Monero's next RandomX version by itself when the network does. Hashrate on an AMD EPYC test rig is the same as with 6.26.0. Solo mining with `daemon-zmq-port` is not tested with this version.
+  `setup` and `upgrade` build it from source. On a shared host the miner stops while it builds, and stays stopped if the build fails, also when a remote upgrade then rolls back (#1000). Start it with `sudo ./rigforge.sh start`. Hashrate on an AMD EPYC test rig is the same as with 6.26.0. Solo mining with `daemon-zmq-port` is not tested with this version.
 - **The API refresh starts fewer programs (#818, #848)**, and the feed server and the control receiver no longer wake up twice a second (#852, #854). Both leave more of the CPU to the miner.
 - **On Linux, a root-owned code folder keeps the worker folder root-owned too (#894, #895).**
   This needs every folder above the worker folder to belong to root and to be writable by root alone. The miner program, its checksum, the tune files and the log are no longer handed to the operator account there. Symbolic links inside the worker folder are removed with a warning, and a miner program that root does not own is rebuilt. `config.json` stays the operator's.
