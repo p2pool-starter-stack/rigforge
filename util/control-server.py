@@ -286,8 +286,6 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, "OK", _with_age(body))
 
     def _read_json_body(self):
-        """Shared body reader for /apply and /upgrade: enforce content-type, length cap, and JSON.
-        Returns the parsed object, or None after having already sent the error response."""
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip()
         if ctype != "application/json":
             self._send(415, "Unsupported Media Type", {"error": "send application/json"})
@@ -303,15 +301,18 @@ class Handler(BaseHTTPRequestHandler):
         try:
             obj = parse_json_strict(self.rfile.read(length))
         except (ValueError, RecursionError):
-            self._send(400, "Bad Request", {"error": "body is not valid JSON"})
+            obj = None
+        if obj is None:
+            self._send(400, "Bad Request", {"error": "body must be valid JSON other than null"})
             return None
         self._reaper.cancel()
         return obj
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if not self._authed({"/restart": "restart", "/release": "release", "/update": "update"}.get(path)):
+        if not self._authed({"/restart": "restart", "/release": "release", "/update": "update", "/update-check": "update"}.get(path)):
             return
+        if path == "/update-check": return update_check_handle(self, STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "update-check"}))
         if path == "/restart":
             return self._send(*restart_response(STATE_DIR, stage_change, lambda cid: stage_pending(STATE_DIR, cid, {"verb": "restart"})))
         if path == "/release":

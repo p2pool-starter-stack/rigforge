@@ -103,6 +103,12 @@ a delayed listener receives no write until it returns HTTP 401, and an unavailab
 without a POST. Hardware-free cases cover delayed and unavailable listeners with config restoration.
 A failed readiness probe or initial control POST emits only allowlisted service states and fixed startup-error markers;
 raw journal entries and credentials are excluded.
+With `tor_socks5` set, the control phase also runs one update check (#700): `/update-check` refuses a `null` body
+with 400 and accepts an empty one, `/update` answers 409 until that check ends, and `/update/status` then serves
+either the standalone answer or the fixed "through tor_socks5 (no direct fallback)" reason. With no Tor listener
+at that address it is the second, so the leg reaches no public host. `/update` is then accepted again and must end
+`rejected`, because the rig is not an appliance image; its `coordinator_version` of 0.0.1 is below any release, so
+an appliance would install nothing either. `test-appliance-pool-control.sh` covers each failure without hardware.
 
 The unit + black-box suite, the Linux container e2e, and the coverage gate run automatically on every
 push/PR (see [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)). The native macOS e2e is

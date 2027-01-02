@@ -127,10 +127,18 @@ def load_restart_tokens(cfg_path):
 RESTART_BUSY = "a restart is already in flight"
 RELEASE_BUSY = "a release is in flight"
 UPGRADE_BUSY = "an upgrade is in flight"
+UPDATE_CHECK_BUSY = "an update check is already in flight"
 APPLY_BUSY = "an apply is in flight"
 ACTIVE_TTL = 600
 UPDATE_STARTED_TTL = 10800
 UPDATE_APPLY_FILE = "update-status.json"
+
+
+def _active(state_dir, verb):
+    try:
+        return time.time() - os.stat(os.path.join(state_dir, "active-" + verb)).st_mtime < ACTIVE_TTL
+    except OSError:
+        return False
 
 
 def release_in_flight(state_dir):
@@ -139,10 +147,7 @@ def release_in_flight(state_dir):
             return True
     except OSError:
         pass
-    try:
-        return time.time() - os.stat(os.path.join(state_dir, "active-release")).st_mtime < ACTIVE_TTL
-    except OSError:
-        return False
+    return _active(state_dir, "release")
 
 
 def restart_blocker(state_dir):
@@ -154,11 +159,8 @@ def restart_blocker(state_dir):
         if any(n.startswith(prefix) and n.endswith(".json") for n in names):
             return reason
     for verb, reason in (("release", RELEASE_BUSY), ("restart", RESTART_BUSY), ("upgrade", UPGRADE_BUSY), ("update", UPGRADE_BUSY), ("apply", APPLY_BUSY)):
-        try:
-            if time.time() - os.stat(os.path.join(state_dir, "active-" + verb)).st_mtime < ACTIVE_TTL:
-                return reason
-        except OSError:
-            pass
+        if _active(state_dir, verb):
+            return reason
     if update_in_flight(state_dir):
         try:
             with open(os.path.join(state_dir, "status.json")) as f:
@@ -170,10 +172,10 @@ def restart_blocker(state_dir):
     return None
 
 
-def restart_rate_limited(state_dir, now=None):
+def restart_rate_limited(state_dir, now=None, prefix="restart"):
     now = time.time() if now is None else now
     try:
-        with open(os.path.join(state_dir, "restart-last")) as f:
+        with open(os.path.join(state_dir, prefix + "-last")) as f:
             last = float(f.read().strip())
     except (OSError, ValueError):
         return 0
@@ -192,9 +194,14 @@ def update_apply_started(state_dir):
 
 def update_in_flight(state_dir):
     try:
-        if any(n.startswith(("upgrade-", "update-")) and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
+        if any(n.startswith(("upgrade-", "update-")) and not n.startswith("update-check-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
             return True
-        path = os.path.join(state_dir, "status.json")
+    except OSError:
+        pass
+    if _active(state_dir, "upgrade") or _active(state_dir, "update"):
+        return True
+    path = os.path.join(state_dir, "status.json")
+    try:
         with open(path) as f:
             st = json.load(f)
         if st.get("verb") == "restart" and time.time() - os.stat(path).st_mtime >= RESTART_STARTED_TTL:
@@ -205,11 +212,42 @@ def update_in_flight(state_dir):
 
 
 def restart_response(state_dir, stage, mark=None):
-    wait = restart_rate_limited(state_dir)
+    return staged_response("restart", "restart", b'{"restart":true}', state_dir, stage, mark)
+
+
+def update_check_response(state_dir, stage, mark=None):
+    return staged_response("update check", "update-check", b'{"update_check":true}', state_dir, stage, mark)
+
+
+def update_check_blocker(state_dir):
+    try:
+        if any(n.startswith("update-check-") and n.endswith(".json") for n in os.listdir(os.path.join(state_dir, "spool"))):
+            return UPDATE_CHECK_BUSY
+    except OSError:
+        pass
+    return UPDATE_CHECK_BUSY if _active(state_dir, "update-check") else None
+
+
+def update_check_handle(handler, state_dir, stage, mark):
+    if handler.headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in handler.headers:
+        body = handler._read_json_body()
+        if body is None:
+            return
+        if body != {}:
+            return handler._send(400, "Bad Request", {"error": "body must be empty or {}"})
+    busy = update_check_blocker(state_dir)
+    if busy:
+        return handler._send(409, "Conflict", {"error": busy})
+    code, reason, out = update_check_response(state_dir, stage, mark)
+    handler._send(code, reason, out)
+
+
+def staged_response(label, prefix, payload, state_dir, stage, mark=None):
+    wait = restart_rate_limited(state_dir, prefix=prefix)
     if wait:
-        return 429, "Too Many Requests", {"error": "restart rate limited; retry in %d seconds" % wait, "retry_after": wait}
+        return 429, "Too Many Requests", {"error": "%s rate limited; retry in %d seconds" % (label, wait), "retry_after": wait}
     cid = os.urandom(8).hex()
-    last = os.path.join(state_dir, "restart-last")
+    last = os.path.join(state_dir, prefix + "-last")
     try:
         with open(last + ".tmp", "w") as f:
             f.write(repr(time.time()))
@@ -217,9 +255,9 @@ def restart_response(state_dir, stage, mark=None):
         if mark:
             mark(cid)
     except OSError as e:
-        print("control restart bookkeeping failed: %s" % e, file=sys.stderr)
-        return 500, "Internal Server Error", {"error": "could not record the restart before staging it; nothing was staged"}
-    return stage_response(state_dir, stage, "restart", b'{"restart":true}', cid)
+        print("control %s bookkeeping failed: %s" % (label, e), file=sys.stderr)
+        return 500, "Internal Server Error", {"error": "could not record the %s before staging it; nothing was staged" % label}
+    return stage_response(state_dir, stage, prefix, payload, cid)
 
 
 def stage_response(state_dir, stage, verb, body, cid):
@@ -291,6 +329,9 @@ def update_request(state_dir, stage, body, cfg_path, running):
         staged["tag"] = tag
     if coord is not None:
         staged["coordinator_version"] = ".".join(str(x) for x in coord)
+    busy = update_check_blocker(state_dir)
+    if busy:
+        return 409, "Conflict", {"error": busy}
     return stage_response(state_dir, stage, "update", json.dumps(staged).encode(), os.urandom(8).hex())
 
 try:

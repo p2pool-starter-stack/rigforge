@@ -39,10 +39,16 @@ with tempfile.TemporaryDirectory() as d:
     open(rec, "w").write("{")
     assert not guard["update_apply_started"](state)
     os.unlink(rec)
-    active = os.path.join(state, "active-update")
-    open(active, "w").close()
-    assert guard["restart_blocker"](state) == guard["UPGRADE_BUSY"]
-    os.unlink(active)
+    for verb in ("update", "upgrade"):
+        active = os.path.join(state, "active-" + verb)
+        open(active, "w").close()
+        assert guard["update_in_flight"](state), verb
+        assert guard["authorize"]("Bearer " + MASTER, "s1", {MASTER}, {MASTER}, "update", state, (), MASTER)[0] == 409, verb
+        assert guard["restart_blocker"](state) == guard["UPGRADE_BUSY"], verb
+        stale = time.time() - guard["ACTIVE_TTL"] - 5
+        os.utime(active, (stale, stale))
+        assert not guard["update_in_flight"](state), verb
+        os.unlink(active)
     assert guard["restart_blocker"](state) is None
 
     view = guard["update_status_response"]
@@ -140,6 +146,7 @@ with tempfile.TemporaryDirectory() as d:
         assert call(base, None, {})[0] == 401
         assert call(base, "wrong", {})[0] == 401
         assert call(base, "tok-p", {})[0] == 403
+        assert call(base, MASTER, None, raw=b"null")[0] == 400
     finally:
         proc.kill()
 
@@ -175,6 +182,14 @@ with tempfile.TemporaryDirectory() as d:
         assert len(names) == 1 and names[0].startswith("update-"), names
         assert json.load(open(os.path.join(state, "spool", names[0]))) == {"tag": "v1.20.0", "coordinator_version": "1.20.0"}
         assert call(base, MASTER, {"tag": "v1.21.0"})[0] == 409
+        os.rename(os.path.join(state, "spool", names[0]), os.path.join(d, "taken.json"))
+        for marker in (os.path.join(state, "spool", "update-check-" + "a" * 16 + ".json"), os.path.join(state, "active-update-check")):
+            open(marker, "w").close()
+            code, body = call(base, MASTER, {})
+            assert code == 409 and b"an update check is already in flight" in body, (marker, code, body)
+            assert not [n for n in staged_files() if not n.startswith("update-check-")]
+            os.unlink(marker)
+        os.rename(os.path.join(d, "taken.json"), os.path.join(state, "spool", names[0]))
         assert call(base, "tok-g", {})[0] == 409
         os.unlink(os.path.join(state, "spool", names[0]))
         code, body = call(base, MASTER, {})

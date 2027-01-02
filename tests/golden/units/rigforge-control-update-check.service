@@ -1,0 +1,12 @@
+[Unit]
+Description=RigForge control update check (read the release channel for a staged update-check request, off the request path)
+
+[Service]
+Type=oneshot
+Environment=RIGFORGE_OPERATOR=rfop
+Environment=RIGFORGE_APPLIANCE=0
+RuntimeDirectory=rigforge-control
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStart=/bin/sh -c 'if [ -f "$$0/systemd/rigforge-control-update-check.service.template" ]; then exec "$$0/rigforge.sh" control-update-check; fi; echo "rigforge-control-update-check: the installed RigForge release has no remote update check; removing the update-check units" >&2; systemctl disable --now rigforge-control-update-check.path; systemctl --runtime disable --now rigforge-control-update-check.path; rm -f "$$1/rigforge-control-update-check.path" "$$1/rigforge-control-update-check.service"; systemctl daemon-reload' @LIB@ @OUT@
+TimeoutStartSec=300

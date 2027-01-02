@@ -63,9 +63,10 @@ phase_control() {
         bad "config.json DONATION is '$(jq -r '.DONATION' "$CFG")', expected $new"
     control_restart_leg "$tok" "$port"
     tor_donation_refusal "$tok" "$port"
+    control_update_check_leg "$tok" "$port"
     appliance_pool_refusal "$tok" "$port"
     refresh_profile_start || bad "could not instrument timer-driven refreshes"
-    sleep 20 # allow a natural timer dispatch before thermal apply
+    sleep 20
     local before feed_temp feed_stamp started observed=0
     before=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     resp="$(mktemp)" || bad "could not allocate the thermal response file"
@@ -122,6 +123,45 @@ tor_donation_refusal() (
     [ "$st" = applied ] && [ "$(jq -r '.DONATION' "$CFG")" = 0 ] ||
         bad "remote DONATION 0 did not reach 'applied' while tor_socks5 is set (last status: ${st:-unreachable})"
     ok "remote DONATION 0 applied through the control path while tor_socks5 is set (#696)"
+)
+
+control_update_check_leg() (
+    local tok="$1" port="$2" base resp code cid st waited=0
+    base="http://127.0.0.1:$port"
+    resp=$(mktemp) || bad "could not allocate the update-check response file"
+    trap 'rm -f "$resp"' EXIT
+    code=$(_control_curl "$tok" -s -o "$resp" -w '%{http_code}' --max-time 10 \
+        -H 'Content-Type: application/json' -d null "$base/update-check" 2>/dev/null || true)
+    [ "$code" = 400 ] ||
+        bad "POST /update-check with a null body returned HTTP '$code' (expected 400) (#700)"
+    ok "POST /update-check refuses a null body with HTTP 400 (#700)"
+    code=$(_control_curl "$tok" -s -o "$resp" -w '%{http_code}' --max-time 10 -X POST "$base/update-check" 2>/dev/null || true)
+    cid=$(jq -r '.change_id // empty' "$resp" 2>/dev/null || true)
+    [ "$code" = 202 ] && [[ "$cid" =~ ^[0-9a-f]{16}$ ]] ||
+        bad "POST /update-check returned HTTP '$code' (expected 202) (#700)"
+    code=$(_control_curl "$tok" -s -o "$resp" -w '%{http_code}' --max-time 10 \
+        -H 'Content-Type: application/json' -d '{"coordinator_version":"0.0.1"}' "$base/update" 2>/dev/null || true)
+    [ "$code" = 409 ] && jq -e '.error == "an update check is already in flight"' "$resp" >/dev/null 2>&1 ||
+        bad "POST /update while a check was in flight returned HTTP '$code' (expected 409) (#700)"
+    ok "POST /update-check accepted (change_id=$cid) and POST /update refused with HTTP 409 while it was in flight (#700)"
+    wait_change_terminal "$tok" "$port" "$cid" 300
+    _control_curl "$tok" -s -o "$resp" --max-time 10 "$base/update/status" 2>/dev/null || : >"$resp"
+    jq -e --arg c "$cid" --arg st "$st" '.change_id == $c and .status == $st and (
+        .reason == "the RigForge release listing could not be read through tor_socks5 (no direct fallback); nothing was changed" or
+        (.update_check.kind == "standalone" and .update_check.os == null and (.update_check.rigforge.available | type) == "string"))' "$resp" >/dev/null 2>&1 ||
+        bad "update check $cid ended '${st:-unreachable}' without a standalone answer or the tor_socks5 refusal on GET /update/status (#700)"
+    ok "update check $cid ended '$st' within ${waited}s through the path unit and root oneshot, and GET /update/status serves it (#700)"
+    wait_for 60 1 test ! -e /var/lib/rigforge-control/active-update-check ||
+        bad "the in-flight marker of update check $cid outlived its run (#700)"
+    code=$(_control_curl "$tok" -s -o "$resp" -w '%{http_code}' --max-time 10 \
+        -H 'Content-Type: application/json' -d '{"coordinator_version":"0.0.1"}' "$base/update" 2>/dev/null || true)
+    cid=$(jq -r '.change_id // empty' "$resp" 2>/dev/null || true)
+    [ "$code" = 202 ] && [[ "$cid" =~ ^[0-9a-f]{16}$ ]] ||
+        bad "POST /update after the check returned HTTP '$code' (expected 202) (#700)"
+    wait_change_terminal "$tok" "$port" "$cid" 300
+    [ "$st" = rejected ] ||
+        bad "update $cid ended '${st:-unreachable}' on an install that is not an appliance image (expected rejected) (#700)"
+    ok "POST /update is accepted again after the check, and the root applier rejects it on an install that is not an appliance image (#700)"
 )
 
 appliance_pool_refusal() (

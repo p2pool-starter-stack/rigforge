@@ -1,0 +1,9 @@
+[Unit]
+Description=RigForge update-check spool watcher (fires the checker when an update check is staged)
+
+[Path]
+PathExistsGlob=/var/lib/rigforge-control/spool/update-check-*.json
+Unit=rigforge-control-update-check.service
+
+[Install]
+WantedBy=paths.target

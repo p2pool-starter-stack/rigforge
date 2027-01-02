@@ -193,3 +193,5 @@ crr_run old
 assert_eq "unit: after a rollback to a release without the restart verb, the watcher is disabled, both units removed and nothing is run" "$(grep -c 'disable --now rigforge-control-restart.path' "$SANDBOX/crr/systemctl")|$(grep -c daemon-reload "$SANDBOX/crr/systemctl")|$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/crr/ran" ] && echo ran || echo idle)" "2|1|0|idle"
 crr_run new
 assert_eq "unit: a release that ships the restart verb runs control-restart and keeps its units" "$(cat "$SANDBOX/crr/ran" 2>/dev/null)|$(ls "$SANDBOX/crr/units" | wc -l | tr -d ' ')|$([ -e "$SANDBOX/crr/systemctl" ] && echo touched || echo untouched)" "control-restart|2|untouched"
+
+source "$ROOT/tests/test-control-update-check.sh"

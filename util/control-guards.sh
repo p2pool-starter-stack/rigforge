@@ -129,6 +129,8 @@ control_restart() {
     fi
 }
 
+# shellcheck source=util/control-update-check.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-update-check.sh"
 # shellcheck source=util/control-release.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/control-release.sh"
 

@@ -34,6 +34,7 @@ crl_run() {
     printf '{"version":"v9.9.9"}\n' >"$d/state/spool/upgrade-bbbbbbbbbbbbbbbb.json"
     printf '{"restart":true}\n' >"$d/state/spool/restart-cccccccccccccccc.json"
     printf '{}\n' >"$d/state/spool/update-dddddddddddddddd.json"
+    [ "$mode" != updatecheck ] || printf '{}\n' >"$d/state/spool/update-check-ffffffffffffffff.json"
     printf '{}\n' >"$SANDBOX/crl-proc/eeeeeeeeeeeeeeee.json"
     (
         source "$SCRIPT"
@@ -123,6 +124,8 @@ CRL_BODY='{"release":false}' crl_run ok
 assert_eq "release: the apply that follows a rejected release records no release verb" "$(tr '\n' ' ' <"$SANDBOX/crl-run/order")" "control_apply:none "
 crl_run second
 assert_eq "release: a second release staged with the old token during the re-key is dropped, not left to fire later" "$(crl_status .status)|$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')" "applied|0"
+crl_run updatecheck
+assert_eq "release: a staged update check is dropped with the other requests of the old token (#700)" "$(crl_status .status)|$(head -n1 "$SANDBOX/crl-run/order")|$(ls "$SANDBOX/crl-run/state/spool" | wc -l | tr -d ' ')" "applied|stop:5|0"
 for m in mintfail writefail createfail jqfail snapfail; do
     crl_run "$m"
     assert_eq "release: $m fails closed - the old token stays in force and no token file is left" "$(crl_status .status)|$([ "$m" = jqfail ] || crl_cfg .ACCESS_TOKEN)|$(ls "$SANDBOX"/crl-run/released-token* 2>/dev/null | wc -l | tr -d ' ')|$(tr '\n' ' ' <"$SANDBOX/crl-run/order" 2>/dev/null)" "failed|$([ "$m" = jqfail ] || echo "$OLD_TOK")|0|control_apply:none "

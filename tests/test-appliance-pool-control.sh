@@ -90,6 +90,63 @@ for mode in restart restart-cut; do
     (control_restart_leg synthetic 8082) >"$D/$mode.log" 2>&1 || rc=$?
     [ "$mode" = restart ] && [ "$rc" = 0 ] || grep -q "did not reach 'applied' within 300s" "$D/$mode.log"
 done
+sleep() { SECONDS=$((SECONDS + $1)); }
+_control_curl() {
+    local url="${!#}"
+    case "$url" in
+    */update-check)
+        if [[ "$*" == *' -d null '* ]]; then
+            [ "$mode" = check-dropped ] && printf 000 || printf 400
+        else
+            printf '{"change_id":"0123456789abcdef"}' >"$resp"
+            [ "$mode" = check-refused ] && printf 403 || printf 202
+        fi
+        ;;
+    */update)
+        [[ "$*" == *'{"coordinator_version":"0.0.1"}'* ]] || return 1
+        printf x >>"$D/$mode.updates"
+        if [ "$(wc -c <"$D/$mode.updates")" -eq 1 ]; then
+            printf '{"error":"an update check is already in flight"}' >"$resp"
+            [ "$mode" = check-overlap ] && printf 202 || printf 409
+        else
+            printf '{"change_id":"fedcba9876543210"}' >"$resp"
+            [ "$mode" = check-held ] && printf 409 || printf 202
+        fi
+        ;;
+    */update/status)
+        case "$mode" in
+        check-listing) printf '{"change_id":"0123456789abcdef","status":"applied","update_check":{"kind":"standalone","os":null,"rigforge":{"available":"1.21.0"}}}' ;;
+        check-direct) printf '{"change_id":"0123456789abcdef","status":"failed","reason":"the RigForge release listing could not be read; nothing was changed"}' ;;
+        *) printf '{"change_id":"0123456789abcdef","status":"failed","reason":"the RigForge release listing could not be read through tor_socks5 (no direct fallback); nothing was changed"}' ;;
+        esac >"$resp"
+        ;;
+    *=0123456789abcdef)
+        case "$mode" in
+        check-listing) printf '{"status":"applied"}' ;;
+        check-pending) printf '{"status":"pending"}' ;;
+        *) printf '{"status":"failed"}' ;;
+        esac
+        ;;
+    *=fedcba9876543210) [ "$mode" = check-installed ] && printf '{"status":"applied"}' || printf '{"status":"rejected"}' ;;
+    *) return 1 ;;
+    esac
+}
+while IFS='|' read -r mode want; do
+    rc=0
+    (control_update_check_leg synthetic 8082) >"$D/$mode.log" 2>&1 </dev/null || rc=$?
+    grep -qF -- "$want" "$D/$mode.log"
+    case "$mode" in check | check-listing) [ "$rc" = 0 ] ;; *) [ "$rc" != 0 ] ;; esac
+done <<'EOF'
+check|POST /update is accepted again after the check
+check-listing|POST /update is accepted again after the check
+check-dropped|with a null body returned HTTP '000'
+check-refused|POST /update-check returned HTTP '403'
+check-overlap|while a check was in flight returned HTTP '202'
+check-direct|ended 'failed' without a standalone answer or the tor_socks5 refusal
+check-pending|ended 'pending' without a standalone answer or the tor_socks5 refusal
+check-held|POST /update after the check returned HTTP '409'
+check-installed|ended 'applied' on an install that is not an appliance image
+EOF
 release_token=$(printf '%064d' 7)
 printf '{"ACCESS_TOKEN":"%s","control":"disabled","api_allow_from":""}' "$release_token" >"$CFG"
 systemctl() { [[ "$*" != *control-apply* ]]; }

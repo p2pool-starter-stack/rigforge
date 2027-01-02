@@ -77,7 +77,8 @@ being true in `_health_json`, `clock_pct_of_boost: null` and `throttling: null` 
 ## The status vocabulary
 
 `control-status.json`'s `statuses` array is cross-checked against the UNION of every literal status
-word `rigforge.sh` actually passes to `_control_status` AND every `"status": "<word>"` literal
+word `rigforge.sh`, `util/control-guards.sh` and `util/control-update-check.sh` actually pass to
+`_control_status` AND every `"status": "<word>"` literal
 `util/control-server.py` itself writes to a file `GET /status` can serve (both read straight off the
 source, `grep` over call sites — not a hand-maintained list, and not just one side of the wire). A
 new status word landing in *either* file can't land without the guard noticing, fixture or not.

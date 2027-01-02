@@ -22,15 +22,15 @@ for good in ("80", "040", "110", "40"):
 with tempfile.TemporaryDirectory() as d:
     cfg = os.path.join(d, "config.json")
     state = os.path.join(d, "state")
-    json.dump({"ACCESS_TOKEN": TOKEN}, open(cfg, "w"))
+    json.dump({"ACCESS_TOKEN": TOKEN, "control_upgrade": "enabled"}, open(cfg, "w"))
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     proc = subprocess.Popen([sys.executable, server, "127.0.0.1", str(port), state, cfg], stderr=subprocess.PIPE)
     base = "http://127.0.0.1:%d" % port
 
-    def post(body):
-        req = urllib.request.Request(base + "/apply", method="POST", data=body)
+    def post(body, path="/apply"):
+        req = urllib.request.Request(base + path, method="POST", data=body)
         req.add_header("Content-Type", "application/json")
         req.add_header("Authorization", "Bearer " + TOKEN)
         try:
@@ -59,9 +59,11 @@ with tempfile.TemporaryDirectory() as d:
             json.dumps({"max_temp_c": " 80 "}).encode(),
             b"[" * 30000 + b"]" * 30000,
             b'{"a":' * 9000 + b"1" + b"}" * 9000,
+            b"null",
         ]
         for body in refused:
             assert post(body) == 400, body[:40]
+        assert post(b"null", "/upgrade") == 400
         assert post(json.dumps({"max_temp_c": "80"}).encode()) == 202
         assert post(json.dumps({"max_temp_c": 80}).encode()) == 202
         assert proc.poll() is None
