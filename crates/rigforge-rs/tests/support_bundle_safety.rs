@@ -41,6 +41,38 @@ fn a_symlinked_tuning_file_never_ships_the_unredacted_config() {
 }
 
 #[test]
+fn a_linked_miner_config_or_benchmark_record_is_never_followed() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    let rig = Rig::new("record-link", FULL);
+    populate(&rig);
+    for name in ["xmrig/build/config.json", "rigforge-bench.json"] {
+        let path = rig.root.join("home/worker").join(name);
+        let outside = rig.root.join(path.file_name().expect("name"));
+        let outside = outside.with_extension("outside");
+        fs::rename(&path, &outside).expect("move");
+        symlink(&outside, &path).expect("link");
+    }
+    let (_, bash, rust) = assert_same_outcome(&rig, "record-link");
+    for (label, bundle) in [("bash", &bash), ("rust", &rust)] {
+        let manifest = text(&bundle.members["manifest.json"]);
+        for (name, why) in [
+            ("xmrig-config.redacted.json", "(not-regular-file)"),
+            ("xmrig-logging.json", ""),
+            ("rigforge-bench.json", "(absent-or-invalid)"),
+        ] {
+            assert!(!bundle.members.contains_key(name), "{label}: {name}");
+            if !why.is_empty() {
+                assert!(
+                    manifest.contains(&format!("{name}{why}")),
+                    "{label}: {manifest}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn an_existing_destination_keeps_its_contents_and_permissions() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;

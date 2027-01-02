@@ -12,7 +12,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RIGFORGE="$HERE/rigforge.sh"
 CFG="$HERE/config.json"
 source "$HERE/tests/e2e-wait.sh"
-source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-control.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-tokens.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-allowlist.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-xmrig.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-dashboard.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-control.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-tokens.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-allowlist.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-xmrig.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-dashboard.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-pithead-log-ring.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/e2e-control-replay.sh" && source "$HERE/tests/e2e-summary-diagnostics.sh" && source "$HERE/tests/e2e-doctor-json.sh" && source "$HERE/tests/e2e-worker-proof.sh" && source "$(dirname "${BASH_SOURCE[0]}")/e2e-hammer.sh" && source "$HERE/tests/e2e-thread-profile.sh"
 # bench-ci-fixture: pithead-control control-replay-thermal control-replay-pools
 PASS=0 FAIL=0 E2E_EXIT_RC=0
@@ -490,7 +490,7 @@ phase_refresh_baseline() {
 
 proof_preflight "${1:-all}"
 require_preflight "$@"
-[ "${1:-all}" = all ] || declare -F "phase_${1//-/_}" >/dev/null || die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|effective-payout|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|refresh-baseline|selftest|all)"
+[ "${1:-all}" = all ] || declare -F "phase_${1//-/_}" >/dev/null || die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|effective-payout|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|refresh-baseline|log-ring|selftest|all)"
 replay_lock "${1:-all}"
 
 snapshot_config
@@ -511,13 +511,14 @@ access-tokens) phase_access_tokens ;;
 shared-host) phase_shared_host ;;
 thread-profile) phase_thread_profile ;;
 refresh-baseline) phase_refresh_baseline ;;
+log-ring) phase_log_ring ;;
 all)
     for run_phase in phase_connect phase_worker_api phase_api_impact phase_network phase_stratum_auth phase_dashboard phase_dev_fee phase_control phase_access_tokens; do
         "$run_phase"
         [ "$FAIL" -eq 0 ] || break
     done
     ;;
-*) die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|effective-payout|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|refresh-baseline|selftest|all)" ;;
+*) die "unknown phase '$1' (connect|worker-api|api-impact|network|network-sequence|stratum-auth|dashboard|dev-fee|config-ownership|effective-payout|control|control-replay-thermal|control-replay-pools|access-tokens|thread-profile|shared-host|refresh-baseline|log-ring|selftest|all)" ;;
 esac
 _cleanup || bad "pre-test config/runtime restoration failed; snapshot retained at $SAVED_CFG"
 trap - EXIT

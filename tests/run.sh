@@ -167,9 +167,8 @@ sed -e "s|\$BUILD_DIR|${BUILD_DIR:-}|g" -e "s|\$CPUPOWER_PATH|${CPUPOWER_PATH:-}
     -e "s|\$AUTOTUNE_TARGET|${AUTOTUNE_TARGET:-}|g" -e "s|\$API_BIND|${API_BIND:-}|g" -e "s|\$API_PORT|${API_PORT:-}|g" \
     -e "s|\$MINER_USER_EFFECTIVE|${MINER_USER_EFFECTIVE:-}|g" -e "s|\$MSR_APPLY_LINE|${MSR_APPLY_LINE:-}|g" \
     -e "s|\${WATCHDOG_INTERVAL_MIN}|${WATCHDOG_INTERVAL_MIN:-}|g" \
-    -e "s|\$CONTROL_BIND|${CONTROL_BIND:-}|g" -e "s|\$CONTROL_PORT|${CONTROL_PORT:-}|g"
+    -e "s|\$CONTROL_BIND|${CONTROL_BIND:-}|g" -e "s|\$CONTROL_PORT|${CONTROL_PORT:-}|g" -e "s|\$LOG_RING_ARGS|${LOG_RING_ARGS:-}|g"
 EOF
-    # No-op recorders / package managers. The cc stub keeps appliance-mode checks host-independent.
     local cmd
     for cmd in make cmake cc systemctl modprobe mount umount mountpoint update-grub apt-get apt-cache dpkg dnf rpm pacman brew cpupower journalctl python3 nft useradd; do
         cat >"$bin/$cmd" <<EOF
@@ -3247,6 +3246,7 @@ while IFS= read -r _fn; do
     case "$_fn" in
     install_autotune) _word="autotune" ;;
     install_watchdog) _word="watchdog" ;;
+    install_log_ring) _word="log ring" ;;
     install_api) _word="sister API" ;;
     install_control) _word="control path" ;;
     install_api_firewall) _word="firewall" ;;
@@ -3632,7 +3632,7 @@ chmod +x "$DB/dnf"/*
 out="$(deps_run "$DB/dnf" Linux)"
 assert_contains "dnf: installs via 'dnf install -y'" "$out" "[dnf] install -y"
 assert_contains "dnf: pulls a dnf-flavoured package (gcc-c++)" "$out" "gcc-c++"
-# pacman is BOTH the check (`-Qi` -> missing) and the installer (`-Sy` -> log).
+assert_contains "dnf: pulls Perl" "$out" "msr-tools perl-interpreter"
 mkdir -p "$DB/pac"
 cat >"$DB/pac/pacman" <<'EOF'
 #!/bin/sh
@@ -3643,7 +3643,7 @@ chmod +x "$DB/pac"/*
 out="$(deps_run "$DB/pac" Linux)"
 assert_contains "pacman: installs via 'pacman -Sy --noconfirm --needed'" "$out" "[pacman] -Sy --noconfirm --needed"
 assert_contains "pacman: pulls base-devel" "$out" "base-devel"
-# No supported package manager: warn and return 0 (must NOT abort the whole setup run).
+assert_contains "pacman: pulls Perl" "$out" "base-devel perl"
 out="$(mk_pm_bin "$DB/none" && deps_run "$DB/none" Linux)"
 assert_contains "no manager: warns instead of failing" "$out" "No supported package manager"
 assert_contains "no manager: returns 0 (setup continues)" "$out" "rc=0"
@@ -6489,9 +6489,9 @@ mkbin_ap() { # <dir> <cmd...>: a dir of exit-0 fakes
         chmod +x "$d/$c"
     done
 }
-mkbin_ap "$AP/bin-all" git cmake make cc envsubst
-mkbin_ap "$AP/bin-envsubst" envsubst
-run_apdeps() { # <bin_dir> <xmrig_rebuild>; echoes output, exits with install_dependencies' rc
+mkbin_ap "$AP/bin-all" git cmake make cc envsubst perl
+mkbin_ap "$AP/bin-envsubst" envsubst perl
+run_apdeps() {
     (
         RIGFORGE_APPLIANCE=1
         source "$SCRIPT"
@@ -8856,6 +8856,7 @@ PATH="$STUBS:$PATH" source "$ROOT/tests/test-control-update.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-fetch-proxy.sh"
 PATH="$STUBS:$PATH" source "$ROOT/tests/test-package-mode.sh"
 source "$ROOT/tests/test-log-redact.sh"
+source "$ROOT/tests/test-log-ring.sh"
 echo "== unit: e2e-real git calls survive a nested sudo (#401) =="
 assert_eq "e2e-real callers snapshot four service states and hide bearer argv" "$(printf '%s|%s|%s|%s' "$(grep -c '^    _snapshot_control_state$' "$ROOT/tests/e2e-real.sh")" "$(grep -Ec 'systemctl is-(active|enabled).*&& CTL_.*=1' "$ROOT/tests/e2e-real.sh")" "$(grep -Ec 'curl .*Authorization: Bearer' "$ROOT/tests/e2e-real.sh")" "$(grep -Ec '(auth|_auth)=\(' "$ROOT/tests/e2e-real.sh")")" "2|4|0|0"
 bare_e2e_git=$(grep -nE 'git -C "\$HERE"' "$ROOT/tests/e2e-real.sh" | grep -v 'safe\.directory' || true)

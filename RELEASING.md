@@ -84,7 +84,9 @@ promoted to `main` and tagged. The steps below build the release commit on `deve
    `## [X.Y.Z] - YYYY-MM-DD` heading, then leave a fresh empty `## [Unreleased]` above it.
 4. Bump [`VERSION`](./VERSION) to `X.Y.Z`, and move the `git clone --branch vX.Y.Z` pin in
    `README.md` and `docs/getting-started.md` to the same tag (the suite fails on an unpinned clone
-   or a pin newer than `VERSION`).
+   or a pin newer than `VERSION`). The documentation replay does not clone that tag: it starts from the
+   highest published GitHub release below `VERSION`, checks the clone is at that tag's commit, and
+   upgrades to the commit under test, so it runs both before and after the tag exists.
 5. Commit the two together on `develop`:
 
    ```bash
@@ -193,18 +195,11 @@ Pushing the tag triggers the release pipeline
 ([`.github/workflows/release.yml`](./.github/workflows/release.yml)), which:
 
 - verifies the tagged commit is on `main` and that the tag matches `VERSION` (the build fails otherwise),
-- builds the release binaries with `make rust-musl` from the pinned toolchain: `--locked` release
-  builds of `x86_64-unknown-linux-musl` (required) and `aarch64-unknown-linux-musl` (a separate
-  non-required job, shipped only if it builds), each statically linked, stripped, and reporting
-  `--version` equal to `VERSION` (#708). CI also runs the static binary inside the pinned e2e
-  image and proves two builds of one commit are byte-identical (the
-  `Rust musl x86_64 static build` check),
 - packages the deploy bundle (`rigforge.sh`, `util/`, `systemd/`, `config.minimal.json`,
-  `config.reference.json`, `README.md`, `docs/`, `images/`, `LICENSE`, `VERSION`, plus every built
-  binary under `bin/`) as `rigforge-vX.Y.Z.zip` and `.tar.gz` (`tests/`, `.github/`, and other dev
-  files are excluded),
-- generates `SHA256SUMS` for every release asset — both archives and each attached binary —
-  (`scripts/build-release-bundle.sh`),
+  `config.reference.json`, `README.md`, `docs/`, `images/`, `LICENSE`, `VERSION`) as
+  `rigforge-vX.Y.Z.zip` and `.tar.gz` (`tests/`, `.github/`, and other dev files are excluded). The Rust
+  binary stays out until #709 delivers it,
+- generates `SHA256SUMS` for both archives (`scripts/build-release-bundle.sh`),
 - renders `rigforge.rb` for the Homebrew formula (`scripts/build-homebrew-formula.sh`), builds
   `rigforge_X.Y.Z_all.deb` from the tarball (`scripts/build-deb.sh`, which fails when its package version
   differs from `VERSION`; `tests/test-build-deb.sh` checks the built control file), and adds the `.deb`
@@ -345,6 +340,9 @@ updates a pull request from the fixed branch `homebrew/formula-bump` against `ma
 pushes to `main`. The formula is live for `brew tap` users only after that PR merges. Drafts,
 prereleases and a repository without the bot configured skip the job.
 
+Do not merge any bump, into `main` or `develop`, until #787 is done: once the tap serves it, `brew upgrade`
+replaces the folder that holds `config.json` and the backups of an unpinned install of v1.19.0 or older.
+
 Owner-only steps before the first bump (one time): create a GitHub App with contents and pull
 requests write access on this repository only, install it here, then add the repository variable
 `FORMULA_BOT_APP_ID` and the secret `FORMULA_BOT_PRIVATE_KEY`.
@@ -394,6 +392,13 @@ After publishing, `Verify install channels` (`verify-channel.yml`) checks the re
 To re-check a release by hand, run `Verify install channels` with **Run workflow** and the tag. The
 tag must be the current release: the apt legs install from the live `apt/` pointer and the tap leg
 requires `main`'s formula to pin the tag, so an older tag fails by design.
+
+While the formula is held at v1.19.0 (#787), a hand run for a later `vX.Y.Z` reports the brew tap legs
+failed (`the tap formula pins v1.19.0, not vX.Y.Z`) and opens `Release verification failed: vX.Y.Z`.
+Those legs say nothing about the publish. Nor do the apt legs while the feed is not live
+(`packaging/apt/fingerprint` reads `pending-key-generation`). Judge the run by its brew release asset
+legs, and by its apt legs once the feed is live, and close the issue only when those passed. A push to `main` that changes `Formula/rigforge.rb` runs the
+tap legs for the tag the formula pins, so it checks v1.19.0, not the new release.
 
 ## Notes
 

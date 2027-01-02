@@ -23,6 +23,7 @@
         "dashboard",
         "dev-fee",
         "effective-payout",
+        "log-ring",
         "network",
         "network-sequence",
         "refresh-baseline",
@@ -234,9 +235,10 @@
           "commands": [
             "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
           ],
-          "digest": "0668395bb51bd38b757cb7170e725baaf5705fcff4d9650b5fcda9a1339dd643",
+          "digest": "d42306a0b50593e46465101a4b67c2089817a5b1af35eb420798c664b616ec12",
           "files": [
-            "scripts/ci-categorize.sh"
+            "scripts/ci-categorize.sh",
+            "tests/test-restore-write.sh"
           ],
           "make_targets": [],
           "name": "Homebrew formula (${{ matrix.os }})",
@@ -382,6 +384,7 @@
             "tests/test-doctor-json.sh",
             "tests/test-e2e-docs-guest.sh",
             "tests/test-e2e-gate.sh",
+            "tests/test-e2e-shared-host.sh",
             "tests/test-env-override-gate.sh",
             "tests/test-fetch-native.sh",
             "tests/test-file-security-issue.sh",
@@ -629,57 +632,14 @@
     },
     "release.yml": {
       "jobs": {
-        "build-aarch64": {
-          "commands": [
-            "make rust-musl MUSL_TARGET=aarch64-unknown-linux-musl",
-            "make rust-version MUSL_TARGET=aarch64-unknown-linux-musl"
-          ],
-          "digest": "769945201335af8061d09ea4fc320742a57b731f7bca34c78f43bbec720648ff",
-          "files": [],
-          "make_targets": [
-            "rust-musl",
-            "rust-version"
-          ],
-          "name": "Build the aarch64 release binary (best effort)",
-          "platforms": [
-            "ubuntu-24.04-arm"
-          ],
-          "settings": [
-            "continue-on-error=true",
-            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            "uses=actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-          ],
-          "variants": []
-        },
-        "build-x86_64": {
-          "commands": [
-            "make rust-musl",
-            "make rust-version"
-          ],
-          "digest": "16687c785b94c49a1c178552aef880ff249a05f0ef5bf1a1c232113e266301ee",
-          "files": [],
-          "make_targets": [
-            "rust-musl",
-            "rust-version"
-          ],
-          "name": "Build the x86_64 release binary",
-          "platforms": [
-            "ubuntu-24.04"
-          ],
-          "settings": [
-            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            "uses=actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
-          ],
-          "variants": []
-        },
         "release": {
           "commands": [
-            "bash scripts/build-release-bundle.sh \"$TAG\" relbin/rigforge-\"$TAG\"-*-unknown-linux-musl",
+            "bash scripts/build-release-bundle.sh \"$TAG\"",
             "bash scripts/build-homebrew-formula.sh \"$TAG\" SHA256SUMS rigforge.rb \"rigforge-$TAG.tar.gz\"",
             "bash scripts/verify-apt-channel.sh local \"rigforge_${TAG#v}_all.deb\" ${prev:+\"$prev\"}",
             "bash scripts/verify-brew-channel.sh local \"$TAG\" SHA256SUMS \"rigforge-$TAG.tar.gz\""
           ],
-          "digest": "31ac546f896844e49e075bb2c184da19e404e5fcd1bccac45441b72290671b96",
+          "digest": "8d119e6e3e985ecaf81543db1cd70d0b2746e7049b8a3757124c77d728a5cbe6",
           "files": [
             "scripts/build-deb.sh",
             "scripts/build-homebrew-formula.sh",
@@ -693,7 +653,6 @@
             "ubuntu-24.04"
           ],
           "settings": [
-            "if=${{ !cancelled() && needs.build-x86_64.result == 'success' }}",
             "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
           ],
           "variants": []
@@ -906,6 +865,7 @@
             "tests/test-doctor-json.sh",
             "tests/test-e2e-docs-guest.sh",
             "tests/test-e2e-gate.sh",
+            "tests/test-e2e-shared-host.sh",
             "tests/test-env-override-gate.sh",
             "tests/test-fetch-native.sh",
             "tests/test-file-security-issue.sh",
@@ -1412,6 +1372,7 @@
         "tests/test-doctor-json.sh",
         "tests/test-e2e-docs-guest.sh",
         "tests/test-e2e-gate.sh",
+        "tests/test-e2e-shared-host.sh",
         "tests/test-env-override-gate.sh",
         "tests/test-fetch-native.sh",
         "tests/test-file-security-issue.sh",
@@ -1481,6 +1442,7 @@
         "PYTHONDONTWRITEBYTECODE=1 python3 tests/test-docs-replay.py",
         "bash tests/test-api-allowlist-probe.sh",
         "bash tests/test-e2e-docs-guest.sh",
+        "bash tests/test-e2e-shared-host.sh",
         "python3 tests/test-control-readiness.py",
         "python3 tests/test-worker-proof.py",
         "python3 tests/test-serve-poll.py",
@@ -1526,6 +1488,7 @@
         "tests/test-doctor-json.sh",
         "tests/test-e2e-docs-guest.sh",
         "tests/test-e2e-gate.sh",
+        "tests/test-e2e-shared-host.sh",
         "tests/test-env-override-gate.sh",
         "tests/test-fetch-native.sh",
         "tests/test-file-security-issue.sh",
@@ -1650,6 +1613,7 @@
       "tests/test-e2e-gate.sh",
       "tests/test-e2e-hammer.sh",
       "tests/test-e2e-selftest.sh",
+      "tests/test-e2e-shared-host.sh",
       "tests/test-env-override-gate.sh",
       "tests/test-feed-identity.sh",
       "tests/test-fetch-native.sh",
@@ -1664,6 +1628,7 @@
       "tests/test-jq-config-input.sh",
       "tests/test-l3-units.sh",
       "tests/test-log-redact.sh",
+      "tests/test-log-ring.sh",
       "tests/test-measure-refresh-baseline.sh",
       "tests/test-osv-file-issue.sh",
       "tests/test-package-mode.sh",

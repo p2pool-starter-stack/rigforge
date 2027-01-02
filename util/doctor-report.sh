@@ -31,11 +31,43 @@ _doctor_placement() {
     fi
 }
 
+_bundle_real() {
+    local p="$1" rest="$2"
+    while :; do
+        p="$p/${rest%%/*}"
+        [ ! -L "$p" ] || return 2
+        [ -e "$p" ] || return 3
+        [ "$rest" != "${rest#*/}" ] || break
+        [ -d "$p" ] || return 2
+        rest="${rest#*/}"
+    done
+    [ -f "$p" ] || return 2
+}
+
+_bundle_doctor_safe() {
+    local f rc
+    for f in xmrig/build/config.json xmrig/build/xmrig xmrig/build/.rigforge-apply.json xmrig/.rigforge-sha256 xmrig.log tune-overrides.json .rigforge-msr-preset; do
+        rc=0
+        _bundle_real "$1" "$f" || rc=$?
+        [ "$rc" != 2 ] || return 1
+    done
+}
+
+_bundle_doctor() {
+    if [ -n "$1" ] && ! _bundle_doctor_safe "$1"; then
+        _skip "doctor.txt(not-regular-file)"
+    elif ("$0" doctor </dev/null 2>&1 || true) | sed -e $'s/\x1b\[[0-9;]*m//g' >"$STAGE_DIR/doctor.txt"; then
+        _take doctor.txt
+    fi
+}
+
 _bundle_topology() {
-    local dir="$1/xmrig/build" bin out
+    local dir="$1/xmrig/build" bin out rc=0
+    _bundle_real "$1" xmrig/build/xmrig || rc=$?
+    [ "$rc" != 2 ] || { echo "not-regular-file" && return 1; }
     [ -x "$dir/xmrig" ] || { echo "miner-not-built" && return 1; }
     case "$(id -u)" in [1-9]*) ;; *)
-        dir=$(cd -P "$dir" && pwd -P) && [ ! -L "$dir/xmrig" ] && ! _rg_chain_unsafe "$dir/xmrig" >/dev/null || { echo "miner-not-root-owned" && return 1; }
+        dir=$(cd -P "$dir" && pwd -P) && ! _rg_chain_unsafe "$dir/xmrig" >/dev/null || { echo "miner-not-root-owned" && return 1; }
         ;;
     esac
     bin="$dir/xmrig" out="$dir/topology.xml"
@@ -49,15 +81,39 @@ _bundle_topology() {
     rm -f "$out"
 }
 
+_PERL_NEEDED="Perl with the Fcntl module is missing, so tuning files cannot be read. Install the 'perl' package (an appliance image must include it)."
+_has_perl() { perl -MFcntl -e 1 >/dev/null 2>&1; }
+
 _bundle_regular() {
     [ ! -L "$1" ] || return 2
-    [ -f "$1" ] || return 3
-    (
-        exec 9<"$1" || exit 3
-        { [ ! -L "$1" ] && [ "$1" -ef /dev/fd/9 ]; } || exit 2
-        shift
-        "$@" <&9
-    )
+    [ -f "$1" ] || { [ -e "$1" ] && return 2 || return 3; }
+    _bundle_open "" "$@"
+}
+
+_bundle_open() {
+    perl -MFcntl -e '
+        my ($top, $f) = (shift, shift);
+        if ($top ne "") {
+            chdir($top) or exit 3;
+            while ($f =~ s{^([^/]+)/}{}) {
+                my ($name, $d) = $1;
+                sysopen($d, $name, O_RDONLY | O_NOFOLLOW | O_DIRECTORY) && chdir($d) or exit(-l $name ? 2 : 3);
+            }
+        }
+        sysopen(my $h, $f, O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit(-l $f ? 2 : 3);
+        my @p = lstat($f);
+        my @o = stat($h);
+        @p && @o && -f $h && "@p[0,1]" eq "@o[0,1]" or exit 2;
+        if (!@ARGV) {
+            my ($b, $n);
+            binmode($h);
+            binmode(STDOUT);
+            print $b while $n = sysread($h, $b, 65536);
+            exit(defined $n && close(STDOUT) ? 0 : 3);
+        }
+        open(STDIN, "<&", $h) or exit 3;
+        exec { $ARGV[0] } @ARGV;
+        exit 3' -- "$@"
 }
 
 _bundle_member() {

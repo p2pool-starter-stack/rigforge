@@ -58,7 +58,7 @@ header or suite call is missing from it, and `test-suite-profile.sh` covers
 | **Unit + black-box suite** | [`run.sh`](run.sh) + [`test-contract-credentials.sh`](test-contract-credentials.sh) | Any host (macOS/Linux), no Docker; credential regression needs Python 3. **In CI.** | Config parsing, the XMRig-config generation matrix (every CPU/OS profile, simulated via PATH stubs), GRUB/HugePages math, the command surface, tune search, doctor: everything that doesn't need a real `/etc` or real hardware. The bulk of coverage. | `make test` (lint + suite) or `make test-suite` |
 | **Linux container e2e** | [`e2e/linux.sh`](e2e/linux.sh) → [`e2e/in-container.sh`](e2e/in-container.sh) | Disposable Ubuntu container, **needs Docker**. **In CI.** | The genuine Linux deploy path against a real (throwaway) `/etc` with real GNU tools (`sed -i`, `tee`, `envsubst`) + idempotency on re-run. Only the heavy/privileged bits (compile, package install, `systemctl`/`mount`) are stubbed. A second pass re-runs the container with `RIGFORGE_APPLIANCE=1` (#348) and proves the appliance contracts on that real `/etc`: units land in `/run/systemd/system`, no package installs, no fstab/limits.conf/logrotate writes, every enable carries `--runtime`. A third script, [`e2e/isolation.sh`](e2e/isolation.sh) (#668), puts the rig on a Docker `--internal` network whose only reachable peer is a SOCKS5 proxy fronting a stand-in GitHub (a TLS git smart-HTTP server plus the releases API). With `tor_socks5` set it runs `upgrade --check`, `setup`, a local `upgrade` with an XMRig pin change and the `control-upgrade` oneshot in its own empty environment, and proves from the proxy's log that every connection named a hostname. It also proves the block is real (a direct connection and a keyless `upgrade --check` fail), that an unreachable proxy fails closed without reaching the upstream, and that the live build survives the failed upgrade. | `make test-e2e` |
 | **Native macOS e2e** | [`e2e/macos.sh`](e2e/macos.sh) | A real Mac, **manual, local only. Not in CI** (macOS is best effort). | The macOS deploy path with genuine BSD tools the Linux CI can only stub: BSD `sed`, the macOS config profile, `mac_*` process control (real `nohup` + PID file), the launchd login agent, `backup`/`restore`. | `make test-e2e-macos` |
-| **Docs-replay guest battery** | [`docs_replay.py`](docs_replay.py) + [`e2e-docs-guest.sh`](e2e-docs-guest.sh) | Transient Ubuntu 24.04 KVM guest on the bench's `rigforge`/`tier4-kvm` lane, **In CI via bench-ci**; by hand with `virsh`. | The install-to-uninstall battery on a fresh host: the documented install verbatim with a dry run that changes nothing, reboot-persistent autostart, accepted shares at donation zero on a throwaway endpoint, allowlist enforcement from a second source (refused, then accepted), one applied and one reverted control change, the remote-upgrade noop and forged-tag legs, a remote upgrade onto the exact candidate commit, the candidate's setup re-run with its HugePages reservation through GRUB after a reboot, backup/restore, the uninstall revert across a reboot, and appliance mode with runtime-only units. Real hashrate, tuning, MSR read-back, RAPL and thermal checks stay with `e2e-real.sh`. | `make e2e-docs-replay` |
+| **Docs-replay guest battery** | [`docs_replay.py`](docs_replay.py) + [`e2e-docs-guest.sh`](e2e-docs-guest.sh) | Transient Ubuntu 24.04 KVM guest on the bench's `rigforge`/`tier4-kvm` lane, **In CI via bench-ci**; by hand with `virsh`. | The install-to-uninstall battery on a fresh host: the documented install, its clone started from the previous release, with a dry run that changes nothing, reboot-persistent autostart, accepted shares at donation zero on a throwaway endpoint, allowlist enforcement from a second source (refused, then accepted), one applied and one reverted control change, the remote-upgrade noop and forged-tag legs, a remote upgrade onto the exact candidate commit, the candidate's setup re-run with its HugePages reservation through GRUB after a reboot, backup/restore, the uninstall revert across a reboot, and appliance mode with runtime-only units. Real hashrate, tuning, MSR read-back, RAPL and thermal checks stay with `e2e-real.sh`. | `make e2e-docs-replay` |
 | **Coverage gate** | [`coverage.sh`](coverage.sh) | kcov in **Docker**. **In CI.** | Line coverage of `rigforge.sh` and its shell helpers by running `run.sh` under kcov; enforces the committed floor ([`coverage-floor.txt`](coverage-floor.txt)) plus a patch-coverage gate (diff-cover) on changed lines. | `make coverage` |
 | **Package upgrade** | [`test-package-upgrade.sh`](test-package-upgrade.sh) | Any host, no Docker. **In CI** (`make test-suite`). | [`../packaging/debian/postinst`](../packaging/debian/postinst) creates the state dir, reloads systemd and prints the first-run step on a first install, and queues only on a greater version with a config, never failing dpkg; `prerm` stops and disables only the units the package rendered, on remove only and `postrm` accepts every dpkg action and on purge deletes config, state, control state, every rendered unit, timer and path, the firewall rules and logrotate rule, and keeps an `xmrig.service` the package did not render; `package-upgrade` re-renders units and clears the marker on success, and on failure keeps it, records it for status/doctor and does not restart. | `bash tests/test-package-upgrade.sh` |
 | **Apt fetch retry** | [`test-apt-retry.sh`](test-apt-retry.sh) | Pure bash with a fake `apt-get`, no Docker. **In CI** (`make test-suite`). | The retry helper the deb install test uses retries on a simulated fetch failure, stops after three tries with the apt error, and never retries another apt failure. | `bash tests/test-apt-retry.sh` |
@@ -195,8 +195,8 @@ battery: the documented install, run by an ordinary user with `sudo`, reboot-per
 from a second source, one applied and one rolled-back control change, the remote-upgrade
 noop and forged-tag legs, a remote upgrade onto the exact candidate commit, backup/restore,
 the uninstall revert and appliance mode. It runs as the `rigforge`/`tier4-kvm` bench-ci job, and it can also be
-driven by hand on a Linux KVM controller with Python 3 and `virsh` access to the
-local system libvirt instance. The job requires these environment variables:
+driven by hand on a Linux KVM controller with Python 3, `virsh` access to the
+local system libvirt instance, and Git, with network access to GitHub to read the published releases. The job requires these environment variables:
 
 | Variable | Required value |
 |---|---|
@@ -216,15 +216,15 @@ do not supply a wallet, production endpoint or credential. Leave `ACCESS_TOKEN`
 and control disabled and use the default worker location. Only `pools`, `DONATION`,
 `api_allow_from`, `HOME_DIR` and optional `threads` are accepted; pool objects accept
 only `url`, `user` and `pass`. The guest must be able
-to download the documented release and its build dependencies, and the candidate
+to download the previous published release and its build dependencies, and the candidate
 commit must already be pushed, because the forward-upgrade leg fetches it from the
 documented clone's origin.
 
 The driver extracts the marked Bash blocks from the README and walkthrough,
-checks their quick-start commands agree, and executes them unchanged through the
-guest agent. It inserts the prepared config before the documented dry run and
-setup. The battery installs the release pinned by the documentation first — the
-documented install itself is never swapped for the candidate — then moves the
+checks their quick-start commands agree, and executes them through the
+guest agent, unchanged except for the clone's release tag. It inserts the prepared
+config before the documented dry run and setup. The battery installs the previous
+published release first, never the candidate, then moves the
 guest to the exact candidate commit through the control receiver, and runs the
 remaining legs there. Marker and command
 agreement lint runs in `tests/run.sh` without Python. The host-driver regression

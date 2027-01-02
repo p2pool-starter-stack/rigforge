@@ -104,7 +104,7 @@ for arg in upgrade failed-upgrade abort-install abort-upgrade disappear remove p
     done
 done
 maint prerm-remove prerm remove
-for u in xmrig.service rigforge-watchdog.timer rigforge-autotune.timer rigforge-api-refresh.timer rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path rigforge-control-update-check.path rigforge-api.service; do
+for u in xmrig.service rigforge-watchdog.timer rigforge-autotune.timer rigforge-api-refresh.timer rigforge-log-ring.service rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path rigforge-control-update-check.path rigforge-api.service; do
     check "prerm remove stops and disables $u" "$(grep -qx "systemctl disable --now $u" "$CALLS" && echo 0 || echo 1)"
 done
 for u in rigforge-upgrade.service rigforge-watchdog.service rigforge-autotune.service rigforge-api-refresh.service rigforge-control-apply.service rigforge-control-upgrade.service rigforge-control-restart.service rigforge-control-update.service rigforge-control-update-check.service; do
@@ -161,6 +161,7 @@ pkg_run() {
         install_service() { echo unit:service >>"$CALLS"; }
         install_autotune() { echo unit:autotune >>"$CALLS"; }
         install_watchdog() { echo unit:watchdog >>"$CALLS"; }
+        install_log_ring() { :; }
         install_api() { echo unit:api >>"$CALLS"; }
         install_control() { echo unit:control >>"$CALLS"; }
         install_api_firewall() { :; }
@@ -177,6 +178,7 @@ pkg_run() {
             ;;
         cmdfail) install_watchdog() { false; } ;;
         apifail) install_api() { return 1; } ;;
+        ringfail) install_log_ring() { return 1; } ;;
         esac
         package_upgrade
     )
@@ -188,7 +190,7 @@ rc=0
 pkg_run ok || rc=$?
 check "no marker: package-upgrade is a no-op" "$([ "$rc" -eq 0 ] && [ ! -s "$CALLS" ] && echo 0 || echo 1)"
 
-for mode in fail cmdfail apifail; do
+for mode in fail cmdfail apifail ringfail; do
     rm -f "$STATE/upgrade-failed"
     echo 2.0.0 >"$STATE/upgrade-pending"
     : >"$CALLS"

@@ -1,15 +1,15 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
 
 use rigforge_core::bundle::strip_ansi;
 use rigforge_core::redact::redact_reader;
 use rigforge_core::verbs::Context;
 
+use crate::regular::{Source, open_regular};
 use crate::support_cmd::Paths;
 
 const FACTS: &str = r#"f=$1; a=$2; out=$3; set --
@@ -118,8 +118,35 @@ fn helper(script: &Path, name: &str, args: &[&OsStr]) -> Command {
     command
 }
 
-fn redact_into(source: &Path, dest: &Path) -> bool {
-    let Ok(input) = File::open(source) else {
+fn status_code(script: &Path, name: &str, args: &[&OsStr]) -> Option<i32> {
+    helper(script, name, args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()
+        .and_then(|s| s.code())
+}
+
+fn read_below(
+    script: &Path,
+    root: &Path,
+    below: &str,
+    take: impl FnOnce(ChildStdout) -> bool,
+) -> Option<i32> {
+    let args = [root.as_os_str(), OsStr::new(below), OsStr::new("cat")];
+    let mut child = helper(script, "_bundle_open", &args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let taken = child.stdout.take().is_some_and(take);
+    let code = child.wait().ok()?.code();
+    code.filter(|c| taken || *c != 0)
+}
+
+fn redact_into(input: io::Result<impl Read>, dest: &Path) -> bool {
+    let Ok(input) = input else {
         return false;
     };
     let written = redact_reader(input).is_ok_and(|out| fs::write(dest, out).is_ok());
@@ -127,32 +154,6 @@ fn redact_into(source: &Path, dest: &Path) -> bool {
         let _ = fs::remove_file(dest);
     }
     written
-}
-
-enum Source {
-    Absent,
-    Link,
-    Regular(File),
-}
-
-fn open_regular(source: &Path) -> Source {
-    let before = match fs::symlink_metadata(source) {
-        Ok(meta) if meta.file_type().is_symlink() => return Source::Link,
-        Ok(meta) if meta.is_file() => meta,
-        _ => return Source::Absent,
-    };
-    let Ok(input) = File::open(source) else {
-        return Source::Absent;
-    };
-    match input.metadata() {
-        Ok(opened)
-            if opened.is_file() && opened.dev() == before.dev() && opened.ino() == before.ino() =>
-        {
-            Source::Regular(input)
-        }
-        Ok(_) => Source::Link,
-        Err(_) => Source::Absent,
-    }
 }
 
 fn stage_member(
@@ -231,20 +232,26 @@ pub(crate) fn collect(
         ledger.take("version.txt");
     }
 
-    let doctor = Command::new("bash")
-        .arg("-c")
-        .arg(DOCTOR)
-        .arg(OsStr::from_bytes(ctx.argv0))
-        .stdin(Stdio::null())
-        .output();
-    if let Ok(doctor) = doctor
-        && fs::write(stage.join("doctor.txt"), strip_ansi(&doctor.stdout)).is_ok()
+    if !wr.as_os_str().is_empty()
+        && status_code(script, "_bundle_doctor_safe", &[wr.as_os_str()]) != Some(0)
     {
-        ledger.take("doctor.txt");
+        ledger.skip("doctor.txt(not-regular-file)");
+    } else {
+        let doctor = Command::new("bash")
+            .arg("-c")
+            .arg(DOCTOR)
+            .arg(OsStr::from_bytes(ctx.argv0))
+            .stdin(Stdio::null())
+            .output();
+        if let Ok(doctor) = doctor
+            && fs::write(stage.join("doctor.txt"), strip_ansi(&doctor.stdout)).is_ok()
+        {
+            ledger.take("doctor.txt");
+        }
     }
 
     if redact_into(
-        &paths.state.join("config.json"),
+        File::open(paths.state.join("config.json")),
         &stage.join("config.redacted.json"),
     ) {
         ledger.take("config.redacted.json");
@@ -252,23 +259,43 @@ pub(crate) fn collect(
         ledger.skip("config.redacted.json(unparseable)");
     }
 
-    let built = wr.join("xmrig/build/config.json");
-    if !wr.as_os_str().is_empty() && built.is_file() {
-        if redact_into(&built, &stage.join("xmrig-config.redacted.json")) {
+    let built = "xmrig/build/config.json";
+    let built_rc = if wr.as_os_str().is_empty() {
+        None
+    } else {
+        status_code(script, "_bundle_real", &[wr.as_os_str(), OsStr::new(built)])
+    };
+    if built_rc == Some(2) {
+        ledger.skip("xmrig-config.redacted.json(not-regular-file)");
+    }
+    if built_rc == Some(0) {
+        let redacted = stage.join("xmrig-config.redacted.json");
+        let read = read_below(script, wr, built, |input| redact_into(Ok(input), &redacted));
+        if read == Some(0) {
             ledger.take("xmrig-config.redacted.json");
         } else {
-            ledger.skip("xmrig-config.redacted.json(unparseable)");
+            let _ = fs::remove_file(&redacted);
+            ledger.skip(if read == Some(2) {
+                "xmrig-config.redacted.json(not-regular-file)"
+            } else {
+                "xmrig-config.redacted.json(unparseable)"
+            });
         }
-        if let Ok(input) = File::open(&built)
-            && let Ok(output) = File::create(stage.join("xmrig-logging.json"))
-            && helper(script, "_xmrig_logging_in_effect", &[])
-                .stdin(input)
-                .stdout(output)
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-        {
+        let logging = stage.join("xmrig-logging.json");
+        let read = read_below(script, wr, built, |input| {
+            File::create(&logging).is_ok_and(|output| {
+                helper(script, "_xmrig_logging_in_effect", &[])
+                    .stdin(input)
+                    .stdout(output)
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            })
+        });
+        if read == Some(0) {
             ledger.take("xmrig-logging.json");
+        } else {
+            let _ = fs::remove_file(&logging);
         }
     }
 
@@ -293,12 +320,16 @@ pub(crate) fn collect(
     let bench = wr.join("rigforge-bench.json");
     let bench_out = stage.join("rigforge-bench.json");
     let bench_ok = bench.is_file()
-        && File::create(&bench_out).is_ok_and(|output| {
-            helper(script, "_bench_bundle", &[bench.as_os_str()])
-                .stdout(output)
-                .status()
-                .is_ok_and(|s| s.success())
-        });
+        && match open_regular(&bench) {
+            Source::Regular(input) => File::create(&bench_out).is_ok_and(|output| {
+                helper(script, "_bench_bundle", &[OsStr::new("/dev/stdin")])
+                    .stdin(input)
+                    .stdout(output)
+                    .status()
+                    .is_ok_and(|s| s.success())
+            }),
+            _ => false,
+        };
     if bench_ok {
         ledger.take("rigforge-bench.json");
     } else {

@@ -1,4 +1,6 @@
 import base64
+import http.client
+import io
 import ipaddress
 import json
 import os
@@ -89,6 +91,71 @@ class Candidate(unittest.TestCase):
                     patch.object(docs_replay.subprocess, "run", Mock(return_value=result)), \
                     self.assertRaises(ReplayError):
                 candidate(Path("/fixture"))
+
+
+class PreviousRelease(unittest.TestCase):
+    PEELED = "ab" * 20
+
+    def start(self, version, releases, listing=None):
+        if listing is None:
+            listing = lambda ref: f"{'11' * 20}\t{ref}\n{self.PEELED}\t{ref}^{{}}\n"
+        def git(command, **_):
+            self.assertEqual(command[:3], ["git", "ls-remote", docs_replay.CANONICAL])
+            return Mock(stdout=listing(command[3]))
+        body = releases if isinstance(releases, bytes) else json.dumps(releases).encode()
+        with tempfile.TemporaryDirectory() as root, patch.object(docs_replay.subprocess, "run", git), \
+                patch.object(docs_replay, "urlopen", return_value=io.BytesIO(body)) as request:
+            (Path(root) / "VERSION").write_text(version + "\n")
+            try:
+                return docs_replay.previous_release(Path(root))
+            finally:
+                for call in request.call_args_list:
+                    self.assertEqual(call.args, (docs_replay.RELEASES,))
+
+    @staticmethod
+    def release(tag, draft=False, prerelease=False):
+        return {"tag_name": tag, "draft": draft, "prerelease": prerelease}
+
+    def test_highest_published_release_below_the_version(self):
+        releases = [self.release("v1.20.0"), self.release("v1.19.2", draft=True),
+                    self.release("v1.19.1", prerelease=True), self.release("v1.9.0"),
+                    self.release("v1.19.0"), self.release("nightly")]
+        self.assertEqual(self.start("1.20.0", releases), ("v1.19.0", self.PEELED))
+        self.assertEqual(self.start("1.20.0", releases, lambda ref: f"{'22' * 20}\t{ref}\n"),
+                         ("v1.19.0", "22" * 20))
+        self.assertRaisesRegex(ReplayError, "three numbers", self.start, "1.20.0-rc1", releases)
+
+    def test_every_bad_answer_is_a_platform_failure(self):
+        good = [self.release("v1.19.0")]
+        for releases, listing in ((b"<html>", None), ({"message": "API rate limit exceeded"}, None), ([], None),
+                                  ([self.release("v1.20.0")], None), (good, lambda ref: ""),
+                                  (good, lambda ref: "not a listing\n"), (good, lambda ref: f"short\t{ref}\n")):
+            with self.subTest(releases=releases), \
+                    self.assertRaisesRegex(PlatformError, "^the previous published release is unavailable$"):
+                self.start("1.20.0", releases, listing)
+
+    def test_every_failed_request_is_a_platform_failure(self):
+        answer = json.dumps([self.release("v1.19.0")]).encode()
+        for target, error in (("urlopen", OSError("unreachable")), ("urlopen", TimeoutError()),
+                              ("urlopen", http.client.IncompleteRead(b"")),
+                              ("run", subprocess.TimeoutExpired("git", 60)),
+                              ("run", subprocess.CalledProcessError(128, "git"))):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as root, \
+                    patch.object(docs_replay, "urlopen", return_value=io.BytesIO(answer)) as request, \
+                    patch.object(docs_replay.subprocess, "run") as run:
+                (Path(root) / "VERSION").write_text("1.20.0\n")
+                (request if target == "urlopen" else run).side_effect = error
+                with self.assertRaisesRegex(PlatformError, "^the previous published release is unavailable$"):
+                    docs_replay.previous_release(Path(root))
+
+
+class Origin(unittest.TestCase):
+    def test_another_documented_origin_is_refused_before_any_request(self):
+        for origin in ("https://fixture.invalid/rigforge.git", docs_replay.CANONICAL + ".invalid"):
+            with self.subTest(origin=origin), patch.object(docs_replay, "previous_release") as lookup:
+                with self.assertRaisesRegex(ReplayError, "canonical"):
+                    docs_replay.from_previous_release(Path("/fixture"), f"git clone --branch v1.0.0 {origin}\n")
+                lookup.assert_not_called()
 
 
 class Agent(unittest.TestCase):
@@ -236,6 +303,7 @@ class Agent(unittest.TestCase):
 
 class Sequence(unittest.TestCase):
     CANDIDATE = "cd" * 20
+    START = "ef" * 20
 
     def setUp(self):
         self.root = Path(__file__).resolve().parent.parent
@@ -248,9 +316,10 @@ class Sequence(unittest.TestCase):
         self.config = json.dumps({
             "pools": [{"url": f"fixture-{os.getpid()}:12345", "user": "docs-replay", "pass": "x"}],
             "DONATION": 0, "api_allow_from": "127.0.0.1/32"}).encode()
-        patcher = patch.object(docs_replay, "candidate", return_value=self.CANDIDATE)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (("candidate", self.CANDIDATE), ("previous_release", ("v0.0.1", self.START))):
+            patcher = patch.object(docs_replay, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_failed_guest_measurement_stops_before_reboot(self):
         self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 6 + ["measure-rc=1\n"] + [""] * 3
@@ -259,8 +328,9 @@ class Sequence(unittest.TestCase):
         self.guest.reboot.assert_not_called()
 
     def test_full_battery_drives_both_reboots_in_order(self):
-        with patch("builtins.print"):
+        with patch("builtins.print") as printed:
             replay(self.root, self.guest, self.config)
+        printed.assert_any_call(f"PASS: documented clone started from published release v0.0.1 at {self.START}", flush=True)
         commands = recipes(self.root)
         scripts = [call.args[0] for call in self.guest.run.call_args_list]
         self.assertEqual(len(scripts), 37)
@@ -268,7 +338,14 @@ class Sequence(unittest.TestCase):
         self.assertNotIn("/tmp", scripts[0])
         def as_operator(script):
             return f"cd /\nrunuser -u docs-reader -- bash -se <<'READER'\numask 002\n{script}\nREADER\n"
-        self.assertTrue(scripts[1].endswith(as_operator(commands["clone"])))
+        start = docs_replay.from_previous_release(self.root, commands["clone"])[0]
+        self.assertIn("sudo git clone --branch v0.0.1 https://github.com/", start)
+        head_check = scripts[1].split(as_operator(start))[1]
+        for head, code in ((self.START, 0), (self.CANDIDATE, 1)):
+            with self.subTest(head=head):
+                self.assertEqual(subprocess.run(["bash", "-ec", f"git() {{ echo {head}; }}\n{head_check}"],
+                                                capture_output=True).returncode, code)
+        self.assertTrue(scripts[19].startswith(f'[ "$(git -C /opt/rigforge rev-parse HEAD)" != {self.CANDIDATE} ] ||'))
         self.assertEqual(scripts[4], as_operator("cd /opt/rigforge\n" + commands["dry-run"]))
         self.assertTrue(scripts[26].startswith(as_operator("cd /opt/rigforge\nsudo ./rigforge.sh backup --yes")))
         self.assertIn(as_operator("cd /opt/rigforge\nsudo ./rigforge.sh restore --yes backups/rigforge-backup-20261117-010203.tar.gz"), scripts[28])
@@ -365,7 +442,7 @@ class Sequence(unittest.TestCase):
 
     def test_failed_dry_run_check_prevents_setup(self):
         self.guest.run.side_effect = ["/opt/rigforge-docs.TEST\n"] + [""] * 4 + [ReplayError("changed")]
-        with self.assertRaisesRegex(ReplayError, "changed"):
+        with patch("builtins.print"), self.assertRaisesRegex(ReplayError, "changed"):
             replay(self.root, self.guest, self.config)
         self.guest.reboot.assert_not_called()
         self.assertEqual(self.guest.run.call_count, 6)
