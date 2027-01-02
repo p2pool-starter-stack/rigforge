@@ -19,18 +19,16 @@ class Rigforge < Formula
 
   def caveats
     <<~EOS
-      Installing does nothing to this machine. Configure and provision explicitly:
-        mkdir -p #{var}/rigforge
-        cp #{opt_libexec}/config.minimal.json #{var}/rigforge/config.json
-        sudo "$(command -v rigforge)" setup
+      Installing does nothing to this machine. For a new install, use a git clone for now, and
+      do not upgrade from v1.19.0 or older yet: run `brew pin rigforge`. That upgrade deletes
+      config.json and the backups, which those releases keep in the installed tree. Progress:
+        https://github.com/p2pool-starter-stack/rigforge/issues/787
       The root-run units execute code from this user-writable tree, so any process running as
       you could edit what root later runs: on a Linux rig prefer the git or apt route.
 
-      config.json, backups and data live in #{var}/rigforge and survive a brew upgrade, which
-      replaces only the code in #{opt_libexec}. Coming from a release that kept config.json in
-      the installed tree: run `rigforge backup` before upgrading and `rigforge restore` afterwards,
-      or copy the old file to #{var}/rigforge/config.json. A running miner is never
-      restarted automatically; run `sudo "$(command -v rigforge)" apply` yourself after reviewing the release notes.
+      From the first release after v1.19.0, config.json, backups and data live in #{var}/rigforge
+      and survive a brew upgrade, which replaces only the code in #{opt_libexec}.
+      A running miner is never restarted automatically.
     EOS
   end
 

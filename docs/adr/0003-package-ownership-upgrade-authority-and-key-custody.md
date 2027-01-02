@@ -27,7 +27,7 @@ Git-clone and appliance installs keep today's behaviour unchanged, with no marke
 ### D2. Upgrade and purge behaviour
 
 - An apt upgrade of an already-configured host queues the real upgrade **outside dpkg**: postinst writes an upgrade-pending marker under `/var/lib/rigforge` and starts the one-shot `rigforge upgrade` unit via `systemctl start --no-block` (#785). A first install (no config) is inert.
-- The miner **restarts automatically, but only after a successful upgrade** (owner, 2026-11-20). On failure the previous build keeps running, the marker and failure stay visible in `status`/`doctor`, postinst still exits 0 so dpkg never half-configures the package, and retry is one documented `rigforge upgrade` command. `apt-mark hold` defers.
+- The miner **restarts automatically, but only after a successful upgrade** (owner, 2026-11-20). After a failure the miner can be running the previous build or be stopped, the marker and failure stay visible in `status`/`doctor`, postinst still exits 0 so dpkg never half-configures the package, and retry is one documented `rigforge upgrade` command. `apt-mark hold` defers.
 - `brew upgrade` never restarts a running miner — it prints a hint; the auto-restart ruling applies to apt only (#787).
 - **Purge** deletes `/var/lib/rigforge` (`config.json` included; since #780 it is state that `setup` creates, never a shipped conffile) and any `/etc/rigforge` directory the package owns, and **never reverts system tuning** — not GRUB, hugepages, MSR or sysctl. Only `rigforge uninstall` undoes tuning (#784). Remove keeps config and state.
 

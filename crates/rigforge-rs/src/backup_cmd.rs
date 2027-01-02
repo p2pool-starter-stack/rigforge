@@ -2,7 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -11,6 +11,7 @@ use rigforge_core::echo::echo_e;
 use rigforge_core::text::cmd_subst;
 use rigforge_core::verbs::version_text;
 
+use crate::regular::{stage_copy, stage_tuning};
 use crate::sudo_handover::hand_to_sudo_user;
 
 const VERSION_FILE_CAP: u64 = 65536;
@@ -165,13 +166,16 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     for name in TUNING_FILES {
         let source = root.join(name);
         if fs::symlink_metadata(&source).is_ok_and(|m| m.file_type().is_file()) {
-            if stage_copy(&source, &stage.0.join(name)).is_err() {
-                return fail(
-                    env,
-                    joined(&[b"Could not stage ", name.as_bytes()]).as_slice(),
-                );
+            match stage_tuning(&source, &stage.0.join(name)) {
+                Ok(true) => included.push(name),
+                Ok(false) => {}
+                Err(_) => {
+                    return fail(
+                        env,
+                        joined(&[b"Could not stage ", name.as_bytes()]).as_slice(),
+                    );
+                }
             }
-            included.push(name);
         }
     }
     let version = read_version(Path::new(env.lib));
@@ -226,39 +230,6 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
         ]),
     );
     ExitCode::SUCCESS
-}
-
-fn umask() -> u32 {
-    fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status
-                .lines()
-                .find_map(|l| l.strip_prefix("Umask:"))
-                .and_then(|v| u32::from_str_radix(v.trim(), 8).ok())
-        })
-        .unwrap_or(0o022)
-}
-
-fn stage_copy(source: &Path, dest: &Path) -> std::io::Result<()> {
-    let before = fs::symlink_metadata(source)?;
-    if !before.file_type().is_file() {
-        return Err(std::io::Error::other("not a regular file"));
-    }
-    let input = File::open(source)?;
-    let opened = input.metadata()?;
-    if !opened.is_file() || opened.dev() != before.dev() || opened.ino() != before.ino() {
-        return Err(std::io::Error::other("not a regular file"));
-    }
-    let mode = opened.permissions().mode() & 0o777 & !umask();
-    let mut input = input;
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(dest)?;
-    std::io::copy(&mut input, &mut output)?;
-    Ok(())
 }
 
 fn publish(temp: &Path, archive: &Path) -> std::io::Result<()> {

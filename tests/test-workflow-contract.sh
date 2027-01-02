@@ -260,6 +260,7 @@ for want in \
     '"$RUNNER_TEMP/ci-python-tools/bin/pip" install -r tools/requirements-ci.txt' \
     '          brew test p2pool-starter-stack/rigforge/rigforge' \
     '          test "$(rigforge --version)" = "RigForge $want"' \
+    '          test -f "$(brew --prefix rigforge)/libexec/.rigforge-package"' \
     'PATCH_COVERAGE_MIN: "90"' \
     '    branches: [main, develop]'; do
     grep -qF "$want" "$CI" || fail "ci.yml gate weakened: '$want' is gone"

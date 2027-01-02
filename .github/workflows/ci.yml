@@ -1,5 +1,4 @@
 name: CI
-
 on:
   push:
     branches: [main, develop] # develop is the integration branch; main is the release branch
@@ -380,6 +379,7 @@ jobs:
           brew audit --strict p2pool-starter-stack/rigforge/rigforge
           want=$(sed -n 's/^  url ".*\/rigforge-v\([0-9.]*\)\.tar\.gz"$/\1/p' Formula/rigforge.rb)
           test "$(rigforge --version)" = "RigForge $want"
+          /bin/bash tests/test-restore-write.sh
           test -f "$(brew --prefix rigforge)/libexec/.rigforge-package"
           test "$(cat "$(brew --prefix rigforge)/libexec/.rigforge-package")" = brew
       - name: "assert: report whether sudo finds the brew command"

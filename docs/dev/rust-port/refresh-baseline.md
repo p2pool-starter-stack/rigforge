@@ -55,7 +55,7 @@ on, to show nothing since has moved the numbers.
 
 ## Fixture run, container (this script)
 
-Raw rows: `results/refresh-fixture-container.tsv`. A Linux container on an
+Raw rows: `refresh-fixture-container.tsv` (not kept in the tree). A Linux container on an
 8-core host, warm cache, 7 measured repetitions after 1
 discarded warm-up, three arms interleaved. Median, with the spread in
 brackets.
@@ -105,7 +105,7 @@ stand-ins skip checks the shell makes, so they are a ceiling, not a product.
 
 ## KVM guest
 
-Raw rows: `results/refresh-kvm-guest.tsv`, from `rigforge/tier4-kvm` job 5436
+Raw rows: `refresh-kvm-guest.tsv` (not kept in the tree), from `rigforge/tier4-kvm` job 5436
 at `78f7a55`. The documented clone in the guest checks out the released tag,
 so the `docs_replay` driver fetches the commit under test into a second
 directory after setup has installed `jq`, and measures there. Single arm,
@@ -124,7 +124,7 @@ passed; the job as a whole failed in a later check that also fails on
 
 ## Rig-class host
 
-Raw rows: `results/refresh-rig-class.tsv`, from `rigforge/tier4-e2e` job 5481
+Raw rows: `refresh-rig-class.tsv` (not kept in the tree), from `rigforge/tier4-e2e` job 5481
 at `32e2a48` (phase `refresh-baseline`, passed). A borrowed rig-class host,
 single arm (the tree under test, which contains #818), warm cache, 5 measured
 repetitions after 1 discarded warm-up, fixture inputs. An `xmrig` process was

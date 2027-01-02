@@ -498,7 +498,7 @@ Everything else works anywhere: `setup`, `apply`, `bench`, the offline `tune`, `
 version, both configs (structurally redacted: token and pool password removed, pool user/wallet
 masked to first-4…last-4), the five logging values in effect (`xmrig-logging.json`), a 500-line miner-log tail, tuning files, unit files, hardware basics, and
 XMRig's hwloc topology (`xmrig-topology.xml`, from `xmrig --export-topology`, which XMRig writes next to its binary; RigForge moves it into the bundle and leaves nothing in the build directory. When the miner is not built, the flag is missing or the export fails, for example without hwloc or without write access to the build directory, or when it runs as root and someone else could change the miner, the reason is listed under `not_collected` in `manifest.json`) —
-into a mode-600 tarball next to the script. When run with `sudo`, the finished tarball is handed to the invoking user, so it can be extracted and reviewed without `sudo`; its mode stays 600. If that hand-over fails, the bundle is still written, a warning names the file, and it stays root-owned. The tarball is written to a private temporary file and linked to its final name only when complete, so an existing file of the same name (two bundles in the same second) is never overwritten or made readable: the command stops and says so. A tuning file or miner log that is a symbolic link is not followed; it is listed under `not_collected` as `<name>(not-regular-file)`. It never collects the journal, shell history, or
+into a mode-600 tarball next to the script. When run with `sudo`, the finished tarball is handed to the invoking user, so it can be extracted and reviewed without `sudo`; its mode stays 600. If that hand-over fails, the bundle is still written, a warning names the file, and it stays root-owned. The tarball is written to a private temporary file and linked to its final name only when complete, so an existing file of the same name (two bundles in the same second) is never overwritten or made readable: the command stops and says so. Symbolic links below the worker folder are not followed; the worker folder itself may be reached through one. A tuning file or miner log that is not a regular file is listed under `not_collected` as `<name>(not-regular-file)`, a miner config that is not a regular file or sits in a linked folder as `xmrig-config.redacted.json(not-regular-file)`, and a linked benchmark record as `rigforge-bench.json(absent-or-invalid)`. When `doctor` would read a linked tuning file, miner config, miner program or `xmrig.log` there, the report is left out as `doctor.txt(not-regular-file)`. That check runs once, before `doctor` starts: a file or folder that another account swaps for a link while the command runs can still reach `doctor.txt`, and so can one quoted word from a log that `log-file` in the miner config names elsewhere. Run the command while nobody else changes the worker folder. A linked miner or miner folder gives `xmrig-topology.xml(not-regular-file)`. It never collects the journal, shell history, or
 unredacted configs, and never uploads anything. Extract and review it before attaching to a
 public issue.
 
@@ -630,10 +630,10 @@ The one-shot runs `rigforge package-upgrade`, which is `upgrade` outside dpkg: i
 only when the pin, compiled minimum or checksum requires it, re-renders every unit, and restarts
 the miner only after all of that succeeded, including the optional API and control units. It runs as root without `SUDO_USER`, so it takes the operator from the owner of `config.json` (which every `setup` and `upgrade` hands to the operator) and sets file ownership the way `upgrade` does. Follow it with `journalctl -u rigforge-upgrade`.
 
-If it fails, the previous build keeps running, the marker stays, `/var/lib/rigforge/upgrade-failed`
+If it fails, the miner can be running the previous build or be stopped. The marker stays, `/var/lib/rigforge/upgrade-failed`
 records the failure, and both `rigforge status` and `rigforge doctor` report it. dpkg is never
 failed by it. Retry with the one command `sudo rigforge upgrade`; a successful run clears the
-marker. To defer upgrades, `sudo apt-mark hold rigforge` (undo with `apt-mark unhold rigforge`).
+marker and does not start a stopped miner; `sudo rigforge start` does. To defer upgrades, `sudo apt-mark hold rigforge` (undo with `apt-mark unhold rigforge`).
 
 ---
 
@@ -824,7 +824,7 @@ How a change flows:
    in cleartext HTTP —
    isolate the mining LAN (#256; see [Security](../SECURITY.md#what-rigforge-exposes-and-what-it-doesnt)).
    **Failed authentication is rate limited per source address (#699):** after 10 failed attempts
-   within 60 seconds, every request from that address gets `429` until its oldest failure ages out
+   within 60 seconds, `GET` and `POST` requests from that address get `429` until its oldest failure ages out
    of the window, and each failure is logged to the journal with the source address (never the
    token). Update-scoped routes (`GET /update/status` and `POST /update`; `POST /update-check` joins them with
    #700) accept only `ACCESS_TOKEN` and the `ACCESS_TOKENS` names listed in `ACCESS_TOKENS_UPDATE`:

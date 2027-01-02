@@ -7,6 +7,82 @@ All notable changes to RigForge are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.20.0] - 2027-01-01
+
+### Upgrade notes
+
+- **A new install refuses a code folder that a normal user can write to (#783, #827).**
+  On Linux, `setup` and `upgrade` install units that run as root from the RigForge folder. They now stop when a non-root user could change that code or a folder above it, and name the first path that fails. Clone with `sudo` into `/opt`, as [Getting Started](docs/getting-started.md) now shows, or pass `--no-root-guard` to accept the folder as it is. That exception is recorded and also covers later upgrades. A git install whose miner service is already installed keeps working: if `/etc/rigforge-root-guard` does not exist yet, it is allowed once with a warning, the allowance is recorded in that file, and its remote upgrades continue. The check asks only whether a miner service is installed, not which folder it uses, and the file records one folder: the first clone on that machine that gets the allowance keeps it. Any other user-writable clone, the original install included, is then refused until you make it root-owned or run it with `--no-root-guard`, which moves the record to it. An install without `.git`, for example from the release archive, gets no such allowance: make its folder root-owned or pass `--no-root-guard`. See [Operations › Privileges](docs/operations.md#privileges).
+- **Homebrew: do not upgrade from 1.19.0 or older yet.**
+  Those releases keep `config.json` and the backups inside the folder that `brew upgrade` replaces. The tap still installs 1.19.0. Run `brew pin rigforge` now; the steps for the change come with the new formula (#787). See [Getting Started › Upgrading brew](docs/getting-started.md#upgrading-brew-from-v1190-or-older).
+- **`xmrig.randomx.mode: "auto"` picks light mode below about 2080 MiB of available memory (#683, #801).** On Linux, a miner that already runs in fast mode keeps it. When the available memory cannot be read, as on the default macOS path, `auto` keeps its setting and `setup` reports `available memory unknown`; on Linux `doctor` reports it too. The default stays `fast`.
+- **`restore` no longer takes `HOME_DIR` from the backup (#900).**
+  It keeps the value this install has, warns when the backup's was different, and puts the tuning files in this install's worker folder. If a rebuilt rig needs its own `HOME_DIR`, run `setup` with it before you restore.
+- **An invalid `xmrig.cpu.rx` is refused (#531, #773).** Examples are an empty list or a CPU number the machine does not have. Such a value used to reach XMRig unchecked.
+- **Environment overrides meant for the test suite, such as `SYSTEMD_DIR` and `XMRIG_VERSION`, now need `RIGFORGE_TEST_OVERRIDES=1` (#895).** The settings documented for operators are unchanged.
+
+### Added
+
+- **Update an appliance rig over the control port (#699, #955, #956, #957).**
+  `POST :8082/update` accepts a request for an operating-system update and answers at once. The appliance's own updater then downloads and checks the update, and `GET :8082/update/status` answers with the outcome, also after the reboot. Only `ACCESS_TOKEN` and the names in the new `ACCESS_TOKENS_UPDATE` list may use them. Requests are rate-limited, a second update is refused while one runs, and a rig that is not an appliance never runs one: it answers 403, or 202 and then the status `rejected` with a pointer to the git upgrade path.
+- **Restart the miner over the control port (#874, #921).**
+  `POST :8082/restart` restarts the miner. Only `ACCESS_TOKEN` and the names in the new `ACCESS_TOKENS_RESTART` list may call it. It has a cooldown and is refused during a thermal hold. The request can still be answered 202 then and be rejected afterwards, so poll `GET :8082/status?change_id=<id from the 202>`.
+- **Release a rig from its Pithead (#681, #954).**
+  `POST :8082/release` asks the rig to replace its `ACCESS_TOKEN`. Only `ACCESS_TOKEN` itself may call it. The answer 202 means accepted, not done; the outcome is in `status.json` on the rig and the new token in the file `released-token`. After a successful run the old `ACCESS_TOKEN` no longer works, unless an entry in `ACCESS_TOKENS` has the same value: named tokens stay valid until you remove them. The changes, upgrades and restarts it had staged are dropped. `control` and `control_upgrade` are off and `api_allow_from` is empty, so the control port stays closed until you set `api_allow_from` and turn `control` on again on the rig. Until then the read API ports are not limited to one address. On an appliance rig, change the token in the appliance's own configuration too, because a reboot can bring the old settings back. The miner can restart. A system update that was accepted earlier is not dropped and can still run. If the run fails, the old token can stay usable until you finish it on the rig, as [Operations](docs/operations.md) describes.
+- **Package routes for Debian, Ubuntu and Homebrew (#731, #732, #782, #785, #795, #805, #806, #808, #833).**
+  The release carries a `.deb`, and there is a Homebrew tap for macOS. Its formula does not install the build tools yet, so use a git clone for a new install on a Mac (#787). Installing changes nothing until you run `rigforge setup`. A later update of the `.deb` runs the RigForge upgrade by itself, which can rebuild and restart the miner. `upgrade`, dependency handling and remote upgrades recognize a packaged install. The signed apt feed is not live yet; [Getting Started › Choose an install route](docs/getting-started.md#choose-an-install-route) says what works today.
+- **State can live apart from the code (#780, #781, #826).**
+  `RIGFORGE_LIB` and `RIGFORGE_STATE` name the two folders. The `.deb` sets both and the Homebrew formula sets `RIGFORGE_STATE`; a git checkout behaves as before.
+- **On an appliance rig, `setup` loads the image's audit table for outgoing connections (#796, #910).**
+  The table counts and logs and blocks nothing. An image without it is left as it is.
+- **Per-thread CPU pins and topology evidence (#531, #773).**
+  An explicit `xmrig.cpu.rx` list with one CPU per thread is accepted. A list longer than the `threads` cap, or than the thread count XMRig picks by itself, is cut to its first entries. The support bundle includes the hardware topology that XMRig saw, when the miner can export it and a `timeout` command exists; otherwise `manifest.json` names the reason, such as `no-timeout-binary`.
+- **Changes replaced before they ran are reported as `superseded` (#817, #961).**
+  A replaced config change used to stay `pending` forever, and a replaced upgrade request left no record.
+- **`doctor` shows which CPUs the miner's threads run on (#531, #773)**, and warns when other accounts can read `config.json` (#838).
+
+### Changed
+
+- **XMRig 6.27.0 (#982, #983).**
+  `setup` and `upgrade` build it from source. On a shared host the miner stops while it builds, and stays stopped if the build fails, also when a remote upgrade then rolls back (#1000). Start it with `sudo ./rigforge.sh start`. Hashrate on an AMD EPYC test rig is the same as with 6.26.0. Solo mining with `daemon-zmq-port` is not tested with this version.
+- **The API refresh starts fewer programs (#818, #848)**, and the feed server and the control receiver no longer wake up twice a second (#852, #854). Both leave more of the CPU to the miner.
+- **On Linux, a root-owned code folder keeps the worker folder root-owned too (#894, #895).**
+  This needs every folder above the worker folder to belong to root and to be writable by root alone. The miner program, its checksum, the tune files and the log are no longer handed to the operator account there. Symbolic links inside the worker folder are removed with a warning, and a miner program that root does not own is rebuilt. `config.json` stays the operator's.
+- **HugePages boot settings survive Ubuntu cloud images (#914, #917).**
+  `setup` writes a GRUB drop-in when another drop-in would override its settings, and checks the generated boot entry. `uninstall` removes the drop-in and regenerates the boot menu (#915, #926).
+- **`stress` and the benchmarks use only the `cpu` section and the other XMRig settings that RigForge knows (#900).** Other settings, such as a custom `wrmsr` list, are left out, and GPU mining is off, so results can differ from earlier runs.
+- **`uninstall` removes the control state and leaves wildcard `memlock` lines alone (#825, #835).**
+
+### Security
+
+- **Secrets stay out of program arguments, messages and world-readable files.**
+  Pool passwords and the API token no longer pass through `jq` arguments (#884, #900). Pool addresses, pool user names and proxies still do. A rejected token, or a pool address or proxy in `config.json` written with a user name or password before an `@`, is no longer repeated in the error (#886, #888). The question for the pool address in the first `setup` still shows an address that it rejects. RigForge creates and restores `config.json` readable by its owner only (#837, #838, #900). `setup` and `upgrade` also try this on an existing file; check it with `ls -l config.json`.
+- **The API token goes to the miner's API port only while the miner runs (#838).** It used to go there every 15 seconds, also with the miner stopped.
+- **A control change to the proxy of a pool with a stored password must send that password again (#895).** Otherwise a changed proxy could have received a stored password.
+- **Root checks more of the names it uses inside folders that another account can write.**
+  More privileged steps check the control spool, the status records, the tune files, the swap marker, restore archives and the benchmark config before they use them (#837, #883, #887, #900). `backup` and `support-bundle` do not replace an existing archive, and refuse an archive name that is already a link (#978, #981). Both leave out a tuning file that is a symbolic link, and a support bundle also a miner log, miner config or benchmark record that is one (#948, #997). Reading these files now needs Perl with its `Fcntl` module, which Debian, Ubuntu, macOS and the Pithead appliance image have; whoever builds another image must include it. Run `restore` with `sudo` only where root alone can change the folder of `config.json`. The API firewall rules live in the root-owned unit folder (#895).
+- **The control port blocks an address after ten wrong tokens in a minute (#699).** It then answers 429 to GET and POST requests from that address, also with the right token, until the minute has passed. It works from the next `setup` or `upgrade` on, which renews the control unit.
+- **The feed server and the control receiver drop a client whose request has not arrived within ten seconds (#889).**
+
+### Fixed
+
+- **The thermal watchdog works when something else is wrong (#812, #834).**
+  An unrelated error in `config.json` used to stop it, so a hot miner kept running. A miner started during a hold is now stopped again, and a `max_temp_c` with a leading zero is read correctly.
+- **`tune` and `autotune` no longer overlap, and the next run undoes the candidate that a killed sweep left in place (#870).**
+- **Tuning results are compared fairly (#814, #815, #839, #843).**
+  A reading without a power figure is compared on raw hashrate, `autotune` measures a winner a second time before it adopts it, and a plain `tune` keeps the settings that an earlier run pinned.
+- **The `threads` cap respects the CPUs the service may use (#746, #764).** This closes the known issue of 1.19.0.
+- **`TUNE_` and `AUTOTUNE_` settings survive the `sudo` re-run (#823, #832).**
+- **RigForge refuses to edit a GRUB line it cannot parse and keeps the first backup (#813, #830).** The rewrite used to drop kernel parameters from such a line.
+- **A remote upgrade that could not fetch says so, and an unfinished install is run again (#816, #840).** Files that a remote upgrade creates belong to the owner of the checkout (#798, #800).
+- **The control receiver refuses more invalid values at once (#821, #942).**
+  It answers 400 to a `max_temp_c` written with spaces or with digits other than 0 to 9, and to `NaN` or `Infinity`. Some other invalid values, such as `watchdog_interval_min` 0, still get 202 first and the status `rejected` afterwards.
+- **`api-refresh` reports a failed write, and `restore` saves the current `config.json` before it replaces it (#820, #841).**
+- **An interrupted `restore` keeps the old tuning file instead of a half-written one (#996).**
+- **HugePages are sized correctly when the L3 cache is printed in GiB (#819, #831).**
+- **`uninstall` switches off each service on its own (#663, #742).**
+  One missing unit file used to leave the others enabled, and they showed as not found after a reboot.
+
 ## [1.19.0] - 2026-11-19
 
 ### Added

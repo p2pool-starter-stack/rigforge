@@ -228,7 +228,7 @@ if [ "$(uname -s)" = Linux ]; then
     printf '#!/bin/sh\nprintf %%s %s\n' "'{\"hashrate\":{\"total\":[1234.5,0,0]},\"connection\":{\"pool\":\"h:3333\"}}'" >"$REALBIN/curl"
     for _c in systemctl journalctl dmidecode ip lscpu; do printf '#!/bin/sh\nexit 1\n' >"$REALBIN/$_c"; done
     chmod +x "$REALBIN"/*
-    for _c in jq tr cat dirname basename awk sed head tail cut grep egrep date mv rm mkdir id uname sha256sum shasum getconf wc sort uniq readlink stat touch tee cp ln mktemp sleep xargs find ls nproc hostname env flock curl systemctl journalctl dmidecode ip lscpu; do
+    for _c in perl jq tr cat dirname basename awk sed head tail cut grep egrep date mv rm mkdir id uname sha256sum shasum getconf wc sort uniq readlink stat touch tee cp ln mktemp sleep xargs find ls nproc hostname env flock curl systemctl journalctl dmidecode ip lscpu; do
         _real="$(PATH="$REALBIN:$PATH" command -v "$_c" 2>/dev/null)" || continue
         printf '#!/bin/sh\necho %s >>"%s"\nexec "%s" "$@"\n' "$_c" "$LOG" "$_real" >"$BIN/$_c"
         chmod +x "$BIN/$_c"
@@ -237,6 +237,9 @@ if [ "$(uname -s)" = Linux ]; then
     mkdir -p "$RH/home" "$RH/ctl/changes" "$RH/data"
     printf '{ "HOME_DIR": "%s/home", "pools": [{"url": "a.example:3333", "pass": "secret-a"}, {"url": "b.example:4444", "pass": "secret-b", "tls": true}], "autotune": "performance", "watchdog": "enabled", "max_temp_c": 85, "rig_id": "rig-1" }\n' "$RH" >"$RH/config.json"
     cp "$ROOT/VERSION" "$RH/VERSION"
+    mkdir -p "$RH/home/worker"
+    printf '{"randomx":{"scratchpad_prefetch_mode":1}}' >"$RH/home/worker/tune-overrides.json"
+    printf '{"target":"perf","best":{"hashrate":1},"results":[{}]}' >"$RH/home/worker/rigforge-tune.json"
     printf '{"change_id":"s","status":"applied","reason":null}' >"$RH/ctl/status.json"
     for i in $(seq 1 20); do printf '{"change_id":"c%s","status":"applied","reason":null}' "$i" >"$RH/ctl/changes/c$i.json"; done
     run_tick() {
@@ -246,14 +249,16 @@ if [ "$(uname -s)" = Linux ]; then
     count() { grep -c "^$1\$" "$LOG" || true; }
     run_tick
     eq "tick: the feed files are all written" "$(ls "$RH/data" | tr '\n' ' ')" "health.json summary-authed.json summary.json tune.json "
+    eq "tick: both tune files reach the feed" "$(jq -c '[.rigforge.tune.applied.randomx.scratchpad_prefetch_mode, .rigforge.tune.target]' "$RH/data/summary.json")" '[1,"perf"]'
     eq "tick: the history reaches the feed" "$(jq -r '.rigforge.control_history | length' "$RH/data/summary.json")" "20"
     eq "tick: the version comes from the VERSION file" "$(jq -r '.rigforge.version' "$RH/data/summary.json")" "$(cat "$ROOT/VERSION")"
     TOTAL="$(wc -l <"$LOG" | tr -d ' ')"
-    le "tick: external programs per refresh stay below the bound" "$TOTAL" 100
-    le "tick: jq starts per refresh stay below the bound" "$(count jq)" 55
+    le "tick: external programs per refresh stay below the bound" "$TOTAL" 102
+    le "tick: jq starts per refresh stay below the bound" "$(count jq)" 57
     le "tick: tr starts per refresh stay below the bound" "$(count tr)" 5
     le "tick: dirname is started once at most" "$(count dirname)" 1
     le "tick: cat starts per refresh stay below the bound" "$(count cat)" 3
+    le "tick: perl starts once per tune file" "$(count perl)" 2
     rm -f "$RH/VERSION"
     run_tick
     eq "tick: a missing VERSION file reads as unknown" "$(jq -r '.rigforge.version' "$RH/data/summary.json")" "unknown"

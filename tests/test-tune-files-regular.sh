@@ -108,16 +108,43 @@ reset
 printf '{"randomx":{"scratchpad_prefetch_mode":1}}\n' >"$OVR"
 printf '{"target":"perf","best":{"hashrate":5},"results":[1]}\n' >"$LOG"
 printf '{"marker":"replacement"}\n' >"$D/replacement.json"
-eval '[() {
-    if builtin [ -e "$D/swap-armed" ] && builtin [ "$2" = -ef ]; then
-        rm -f "$D/swap-armed" "$OVR"
-        cp "$D/replacement.json" "$OVR"
-    fi
-    builtin [ "$@"
-}'
+printf '%s\n' 'BEGIN {' \
+    '    *CORE::GLOBAL::lstat = sub {' \
+    '        if (unlink $ENV{SWAP_ARMED}) { unlink $_[0]; system("cp", $ENV{SWAP_SRC}, $_[0]) }' \
+    '        CORE::lstat($_[0]);' \
+    '    };' \
+    '}' '1;' >"$D/Swap.pm"
 : >"$D/swap-armed"
-out=$(feed)
-unset -f [
+out=$(SWAP_ARMED="$D/swap-armed" SWAP_SRC="$D/replacement.json" PERL5LIB="$D" PERL5OPT=-MSwap feed)
 check "a swap to another file between open and check reads as absent" "null" "$(printf '%s' "$out" | "$real_jq" -c '.applied')"
+
+mkdir "$D/noperl"
+printf '#!/bin/sh\nexit 2\n' >"$D/noperl/perl"
+chmod +x "$D/noperl/perl"
+lacks() { case "$2" in *"$3"*) check "$1" yes yes ;; *) check "$1" "$3" "$2" ;; esac }
+out=$(
+    PATH="$D/noperl:$PATH"
+    RIGFORGE_APPLIANCE=1
+    XMRIG_REBUILD=false
+    install_dependencies 2>&1
+)
+lacks "an appliance with a cached build names the missing Perl" "$out" "missing from the image: "
+lacks "the missing tool is Perl" "$out" "perl(Fcntl)"
+reset
+printf '{}\n' >"$OVR"
+printf '{}\n' >"$RIGFORGE_HOME/config.json"
+out=$(
+    PATH="$D/noperl:$PATH"
+    _worker_root_from_config() { echo "$WORKER_ROOT"; }
+    backup 2>&1
+)
+lacks "a backup without Perl says what to install" "$out" "Install the 'perl' package"
+out=$(
+    PATH="$D/noperl:$PATH"
+    OS_TYPE=Linux
+    systemctl() { return 1; }
+    doctor 2>&1
+)
+lacks "doctor without Perl says what to install" "$out" "Install the 'perl' package"
 
 exit "$fail"
