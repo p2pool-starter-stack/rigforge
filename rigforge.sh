@@ -811,11 +811,11 @@ _detect_pkg_manager() {
         DEP_INSTALL="sudo apt-get update -qq -o DPkg::Lock::Timeout=300$(_tor_apt_proxy_opts) && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=300$(_tor_apt_proxy_opts) -o Dpkg::Options::='--force-confdef' -o Dpkg::Options::='--force-confold'"
         DEP_CHECK="dpkg -s"
     elif command -v dnf &>/dev/null; then
-        DEP_LIST="git cmake libuv-devel openssl-devel hwloc-devel gettext gcc gcc-c++ make automake kernel-devel msr-tools"
+        DEP_LIST="git cmake libuv-devel openssl-devel hwloc-devel gettext gcc gcc-c++ make automake kernel-devel msr-tools perl-interpreter"
         DEP_INSTALL="sudo dnf install -y$(_tor_dnf_proxy_opt)"
         DEP_CHECK="rpm -q"
     elif command -v pacman &>/dev/null; then
-        DEP_LIST="git cmake libuv openssl hwloc gettext base-devel"
+        DEP_LIST="git cmake libuv openssl hwloc gettext base-devel perl"
         DEP_INSTALL="sudo $(_tor_proxy_env) pacman -Sy --noconfirm --needed"
         DEP_CHECK="pacman -Qi"
     else
@@ -850,6 +850,7 @@ _missing_appliance_tools() {
     for t in $tools; do
         command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
     done
+    _has_perl || missing="$missing perl(Fcntl)"
     printf '%s' "$missing"
 }
 
@@ -3446,7 +3447,8 @@ backup() {
     cp "$CONFIG_JSON" "$STAGE_DIR/config.json"
     for f in tune-overrides.json rigforge-tune.json rigforge-bios.json; do
         if [ -n "$wr" ] && { [ -e "$wr/$f" ] || [ -L "$wr/$f" ]; }; then
-            if _bundle_regular "$wr/$f" cat >"$STAGE_DIR/$f" 2>/dev/null; then
+            _has_perl || error "$_PERL_NEEDED"
+            if _bundle_regular "$wr/$f" >"$STAGE_DIR/$f" 2>/dev/null; then
                 included="$included $f"
             else
                 rm -f "$STAGE_DIR/$f"
@@ -3534,28 +3536,28 @@ support_bundle() {
     trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     _take() { collected="$collected $1"; }
     _skip() { skipped="$skipped $1"; }
-
     cmd_version >"$STAGE_DIR/version.txt" && _take version.txt
-    ("$0" doctor </dev/null 2>&1 || true) | sed -e $'s/\x1b\[[0-9;]*m//g' >"$STAGE_DIR/doctor.txt" && _take doctor.txt
+    _bundle_doctor "$wr"
     if _redact_config <"$CONFIG_JSON" >"$STAGE_DIR/config.redacted.json" 2>/dev/null; then
         _take config.redacted.json
     else
         rm -f "$STAGE_DIR/config.redacted.json"
         _skip "config.redacted.json(unparseable)"
     fi
-    if [ -n "$wr" ] && [ -f "$wr/xmrig/build/config.json" ]; then
-        if _redact_config <"$wr/xmrig/build/config.json" >"$STAGE_DIR/xmrig-config.redacted.json" 2>/dev/null; then
+    local xc=xmrig/build/config.json xc_rc=3
+    [ -z "$wr" ] || { xc_rc=0 && _bundle_real "$wr" "$xc" || xc_rc=$?; }
+    [ "$xc_rc" -ne 2 ] || _skip "xmrig-config.redacted.json(not-regular-file)"
+    if [ "$xc_rc" -eq 0 ]; then
+        if _bundle_open "$wr" "$xc" cat 2>/dev/null | _redact_config >"$STAGE_DIR/xmrig-config.redacted.json" 2>/dev/null; then
             _take xmrig-config.redacted.json
         else
+            [ "${PIPESTATUS[0]}" -eq 2 ] && _skip "xmrig-config.redacted.json(not-regular-file)" || _skip "xmrig-config.redacted.json(unparseable)"
             rm -f "$STAGE_DIR/xmrig-config.redacted.json"
-            _skip "xmrig-config.redacted.json(unparseable)"
         fi
-    fi
-    if [ -n "$wr" ] && [ -f "$wr/xmrig/build/config.json" ] && _xmrig_logging_in_effect <"$wr/xmrig/build/config.json" >"$STAGE_DIR/xmrig-logging.json" 2>/dev/null; then
-        _take xmrig-logging.json
+        { _bundle_open "$wr" "$xc" cat 2>/dev/null | _xmrig_logging_in_effect >"$STAGE_DIR/xmrig-logging.json" 2>/dev/null && _take xmrig-logging.json; } || rm -f "$STAGE_DIR/xmrig-logging.json"
     fi
     [ -z "$wr" ] || _bundle_member "$wr/xmrig.log" xmrig.log.tail tail -n 500
-    if [ -f "$wr/rigforge-bench.json" ] && _bench_bundle "$wr/rigforge-bench.json" >"$STAGE_DIR/rigforge-bench.json"; then
+    if [ -f "$wr/rigforge-bench.json" ] && _bundle_regular "$wr/rigforge-bench.json" cat 2>/dev/null | _bench_bundle /dev/stdin >"$STAGE_DIR/rigforge-bench.json"; then
         _take rigforge-bench.json
     else
         rm -f "$STAGE_DIR/rigforge-bench.json"
@@ -3567,7 +3569,7 @@ support_bundle() {
     for f in "$SERVICE_NAME.service" rigforge-autotune.service rigforge-autotune.timer; do
         [ -f "$SYSTEMD_DIR/$f" ] && cp "$SYSTEMD_DIR/$f" "$STAGE_DIR/$f" 2>/dev/null && _take "$f"
     done
-    { [ -n "$wr" ] && topo_why=$(_bundle_topology "$wr" "$STAGE_DIR/xmrig-topology.xml") && _take xmrig-topology.xml; } || _skip "xmrig-topology.xml(${topo_why:-no-worker-root})"
+    { [ -n "$wr" ] && topo_why=$(trap - ERR && _bundle_topology "$wr" "$STAGE_DIR/xmrig-topology.xml") && _take xmrig-topology.xml; } || _skip "xmrig-topology.xml(${topo_why:-no-worker-root})"
     {
         uname -a
         if [ "$OS_TYPE" = Linux ]; then
@@ -4839,9 +4841,9 @@ _api_power_json() { # <hashrate|"">
 _api_tune_json() {
     local ovr="$WORKER_ROOT/tune-overrides.json" logf="$WORKER_ROOT/rigforge-tune.json"
     local applied="" target=null best=null n=null aten=false atgt="" asched="" anext="" logc=""
-    [ -f "$ovr" ] && { [ ! -L "$ovr" ] && [ "$ovr" -ef /dev/fd/9 ] && IFS= read -r -d '' applied <&9; } 2>/dev/null 9<"$ovr" || true
+    applied=$(_bundle_regular "$ovr" 2>/dev/null) || applied=""
     [ -n "$applied" ] && applied=$(jq -ce . <<<"$applied" 2>/dev/null) || applied=null
-    [ -f "$logf" ] && { [ ! -L "$logf" ] && [ "$logf" -ef /dev/fd/9 ] && IFS= read -r -d '' logc <&9; } 2>/dev/null 9<"$logf" || true
+    logc=$(_bundle_regular "$logf" 2>/dev/null) || logc=""
     if [ -n "$logc" ] && jq -e . <<<"$logc" >/dev/null 2>&1; then
         target=$(jq -c '.target // null' <<<"$logc" 2>/dev/null || echo null)
         best=$(jq -c '.best.hashrate // null' <<<"$logc" 2>/dev/null || echo null)
@@ -5114,6 +5116,7 @@ doctor() {
     esac
 
     _pkg_upgrade_doctor || issues=$((issues + 1))
+    _has_perl || { _ck_warn "$_PERL_NEEDED" perl && issues=$((issues + 1)); }
     local svc_up=n
     if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
         svc_up=y

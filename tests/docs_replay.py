@@ -9,6 +9,7 @@ import subprocess
 import time
 import uuid
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 from xml.etree import ElementTree
 
 
@@ -16,6 +17,8 @@ PROBE_TAG = "v99.99.99"
 ALLOWED_SECOND_SOURCE = "169.254.241.3"
 READER = "docs-reader"
 CLONE = "/opt/rigforge"
+CANONICAL = "https://github.com/p2pool-starter-stack/rigforge.git"
+RELEASES = "https://api.github.com/repos/p2pool-starter-stack/rigforge/releases?per_page=100"
 
 
 class ReplayError(Exception):
@@ -156,6 +159,42 @@ def source_commit(root):
     return result.stdout.strip()
 
 
+def previous_release(root):
+    number = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", (root / "VERSION").read_text().strip())
+    if not number:
+        raise ReplayError("VERSION is not three numbers")
+    version = tuple(map(int, number.groups()))
+    try:
+        with urlopen(RELEASES, timeout=60) as response:
+            releases = json.load(response)
+        tags = {}
+        for release in releases:
+            found = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", release["tag_name"])
+            if found and not release["draft"] and not release["prerelease"]:
+                tags[tuple(map(int, found.groups()))] = release["tag_name"]
+        tag = tags[max(published for published in tags if published < version)]
+        ref = f"refs/tags/{tag}"
+        listing = subprocess.run(["git", "ls-remote", CANONICAL, ref, ref + "^{}"],
+                                 capture_output=True, text=True, timeout=60, check=True).stdout
+        refs = dict(line.split("\t")[::-1] for line in listing.splitlines())
+        commit = refs.get(ref + "^{}") or refs[ref]
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("not a commit")
+    except Exception as exc:
+        raise PlatformError("the previous published release is unavailable") from exc
+    return tag, commit
+
+
+def from_previous_release(root, clone):
+    documented = re.search(r"git clone --branch (v[0-9.]+) (https://\S+)", clone)
+    if not documented:
+        raise ReplayError("documented clone is not pinned to a release tag")
+    if documented[2] != CANONICAL:
+        raise ReplayError("documented clone origin is not the canonical repository")
+    tag, commit = previous_release(root)
+    return clone.replace(f"--branch {documented[1]} ", f"--branch {tag} "), tag, commit
+
+
 def as_reader(script):
     return f"cd /\nrunuser -u {READER} -- bash -se <<'READER'\numask 002\n{script}\nREADER\n"
 
@@ -163,6 +202,7 @@ def as_reader(script):
 def replay(root, guest, config):
     commands = recipes(root)
     commit = candidate(root)
+    commands["clone"], start, start_commit = from_previous_release(root, commands["clone"])
     allow_from = json.loads(config)["api_allow_from"]
     token = uuid.uuid4().hex
     info = guest.virsh("dominfo", guest.domain)
@@ -181,7 +221,11 @@ def replay(root, guest, config):
     helper = base64.b64encode((root / "tests/e2e-docs-guest.sh").read_bytes()).decode()
     prepared = base64.b64encode(config).decode()
     guest.run(f"chmod 755 {quoted}\ncd {quoted}\nprintf %s {helper} | base64 -d >check.sh\n"
-              f"mkdir -m 700 state\n" + as_reader(commands["clone"]), timeout=300, label="documented clone")
+              f"mkdir -m 700 state\n" + as_reader(commands["clone"]) +
+              f'[ "$(git -C {CLONE} rev-parse HEAD)" = {start_commit} ] ||'
+              f" {{ echo 'the documented clone is not {start} at {start_commit}'; exit 1; }}\n",
+              timeout=300, label="documented clone")
+    print(f"PASS: documented clone started from published release {start} at {start_commit}", flush=True)
     guest.run(f"cd {CLONE}\numask 077\nprintf %s {prepared} | base64 -d >config.json\nchown {READER} config.json\n", label="write prepared config")
     check = f"bash {quoted}/check.sh"
     args = f"{CLONE} {quoted}/state"
@@ -226,7 +270,9 @@ def replay(root, guest, config):
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=refused E2E_CONTROL_PROBE_TAG={PROBE_TAG} "
               f"{check} upgrade-leg {args}\n", timeout=900, label="upgrade refused leg")
     print("PASS: remote-upgrade chain reached noop and refused a forged tag with the checkout intact", flush=True)
-    guest.run(f"E2E_EXPECTED_HEAD={commit} {check} mirror-setup {args}\n", timeout=600, label="local upgrade mirror")
+    guest.run(f"[ \"$(git -C {CLONE} rev-parse HEAD)\" != {commit} ] ||"
+              " { echo 'the starting release is already the candidate'; exit 1; }\n"
+              f"E2E_EXPECTED_HEAD={commit} {check} mirror-setup {args}\n", timeout=600, label="local upgrade mirror")
     guest.run(f"E2E_CONTROL_TOKEN={token} E2E_UPGRADE_LEG=forward E2E_EXPECTED_HEAD={commit} E2E_CONTROL_TIMEOUT=900 "
               f"{check} upgrade-leg {args}\n", timeout=1200, label="remote upgrade to the candidate")
     guest.run(f"{check} mirror-restore {args}\n", timeout=600, label="restore origin")

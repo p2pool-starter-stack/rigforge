@@ -410,6 +410,18 @@
       "needs": []
     },
     {
+      "name": "restore-write",
+      "file": "tests/test-restore-write.sh",
+      "phases": [],
+      "timeout_seconds": 120,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "state-lib",
       "file": "tests/test-state-lib.sh",
       "phases": [],

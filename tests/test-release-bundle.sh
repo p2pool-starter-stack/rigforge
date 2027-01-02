@@ -60,34 +60,27 @@ printf 'PASS: a partial download verifies with --ignore-missing\n'
 rm -rf dl
 rm -f "$x86" rigforge-v1.2.3.* SHA256SUMS
 
-rc=0
-bash "$BUILD" v1.2.3 2>/dev/null || rc=$?
-[[ $rc != 0 ]] || fail "a bundle without binaries was accepted"
-rc=0
-printf 'x\n' >"$x86"
-chmod -x "$x86"
-bash "$BUILD" v1.2.3 "$x86" 2>/dev/null || rc=$?
-[[ $rc = 1 ]] || fail "a non-executable binary was accepted"
-chmod +x "$x86"
-rc=0
-bash "$BUILD" v1.2.3 rigforge-v1.2.3-x86_64-unknown-linux-gnu 2>/dev/null || rc=$?
-[[ $rc = 1 ]] || fail "a wrongly named binary was accepted"
-rc=0
-bash "$BUILD" v1.2 "$x86" 2>/dev/null || rc=$?
-[[ $rc = 1 ]] || fail "a non-stable tag was accepted"
-rc=0
+refused() {
+    local want="$1" rc=0 out
+    shift
+    out=$(bash "$BUILD" "$@" 2>&1) || rc=$?
+    [[ $rc = 1 && $out == *"$want"* ]] || fail "expected a refusal with '$want', got rc $rc: $out"
+}
+misnamed=rigforge-v1.2.3-x86_64-unknown-linux-gnu
 mkdir -p a b
-printf 'x\n' >"a/$x86"
-printf 'x\n' >"b/$x86"
-chmod +x "a/$x86" "b/$x86"
-bash "$BUILD" v1.2.3 "a/$x86" "b/$x86" 2>/dev/null || rc=$?
-[[ $rc = 1 ]] || fail "duplicate binary names were accepted"
-printf 'PASS: missing, non-executable, misnamed and duplicate binaries fail\n'
+for f in "$x86" "$misnamed" "a/$x86" "b/$x86"; do
+    printf 'x\n' >"$f"
+    chmod +x "$f"
+done
+chmod -x "$x86"
+refused "binary is missing or not executable" v1.2.3 "$x86"
+chmod +x "$x86"
+refused "binary must be named" v1.2.3 "$misnamed"
+refused "tag must be a stable" v1.2 "$x86"
+refused "duplicate binary name" v1.2.3 "a/$x86" "b/$x86"
+printf 'PASS: non-executable, misnamed and duplicate binaries fail\n'
 
 arm9=rigforge-v9.9.9-aarch64-unknown-linux-musl
-rc=0
-bash "$BUILD" v9.9.9 >/dev/null 2>&1 || rc=$?
-[[ $rc != 0 ]] || fail "a bare tag with no binaries was accepted"
 printf 'arm9-binary\n' >"$arm9"
 chmod +x "$arm9"
 bash "$BUILD" v9.9.9 "$arm9" >/dev/null || fail "an aarch64-only bundle failed"
@@ -97,5 +90,36 @@ grep -qx "rigforge-v9.9.9/bin/$arm9" <<<"$tarlist" ||
 grep -q "x86_64" <<<"$tarlist" &&
     fail "aarch64-only bundle shipped an x86_64 binary"
 printf 'PASS: an aarch64-only bundle ships just the aarch64 binary\n'
+
+rm -f SHA256SUMS
+bash "$BUILD" v3.2.1 >/dev/null || fail "a bundle without binaries failed"
+tar -tzf rigforge-v3.2.1.tar.gz | sort >tar.list
+unzip -Z1 rigforge-v3.2.1.zip | sort >zip.list
+cmp -s tar.list zip.list || fail "the two archives hold different files"
+for f in rigforge.sh config.minimal.json config.reference.json README.md LICENSE VERSION $(cd "$ROOT" && find util systemd images -type f ! -name '*.pyc'); do
+    grep -qx "rigforge-v3.2.1/$f" tar.list || fail "the bundle without binaries lost $f"
+done
+grep -qx "rigforge-v3.2.1/docs/dev/rust-port/refresh-baseline.md" tar.list || fail "the bundle lost the benchmark summary"
+grep -q "^rigforge-v3.2.1/bin" tar.list && fail "the bundle without binaries has a bin/"
+grep -q "/results/" tar.list && fail "the bundle ships raw benchmark results"
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c SHA256SUMS >/dev/null || fail "SHA256SUMS does not verify the bundle without binaries"
+else
+    shasum -a 256 -c SHA256SUMS >/dev/null || fail "SHA256SUMS does not verify the bundle without binaries"
+fi
+[ "$(cut -d' ' -f3 SHA256SUMS | tr '\n' ' ')" = "rigforge-v3.2.1.zip rigforge-v3.2.1.tar.gz " ] ||
+    fail "SHA256SUMS lists more than the two archives"
+printf 'PASS: a bundle without binaries ships the deploy tree alone\n'
+
+[ "$(grep -F build-release-bundle.sh "$ROOT/.github/workflows/release.yml")" = "          bash scripts/build-release-bundle.sh \"\$TAG\"" ] ||
+    fail "the release ships a Rust binary before #709"
+[ "$(sed -n '/^ *assets=/,$p' "$ROOT/.github/workflows/release.yml" | sed 's/^ *//')" = 'assets=("rigforge-$TAG.zip" "rigforge-$TAG.tar.gz" "rigforge_${TAG#v}_all.deb" SHA256SUMS rigforge.rb)
+gh release create "$TAG" $pre --draft \
+--title "RigForge $TAG" \
+--notes-file RELEASE_NOTES.md \
+"${assets[@]}"' ] || fail "the release attaches something else than the archives, the package, the formula and the checksums"
+[ "$(grep -cE 'gh release (create|upload)|action-gh-release' "$ROOT/.github/workflows/release.yml")" = 1 ] || fail "the release attaches files in a second step"
+grep -qiE 'cargo|rust|musl|unknown-linux|download-artifact' "$ROOT/.github/workflows/release.yml" && fail "the release workflow builds or fetches a Rust binary"
+printf 'PASS: the release workflow ships no Rust binary\n'
 
 printf 'PASS: all release-bundle checks passed\n'
