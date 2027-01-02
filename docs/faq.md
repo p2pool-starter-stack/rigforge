@@ -103,7 +103,7 @@ binary checksum fails, use [`upgrade`](operations.md#upgrading-xmrig-check-out-t
 ## If I lose the disk (or have many machines), do I have to set up and tune each one again?
 
 No, that's what `backup`/`restore` are for. `sudo ./rigforge.sh backup` (without `sudo` in a clone that belongs to you) snapshots the only
-expensive-to-recreate state (your `config.json` and the tuning result) into `./backups`. A `sudo` backup is handed to the invoking user, so the archive can be carried to another machine without `sudo` (if that hand-over is refused, a warning says so and the archive stays root-owned; a umask that removes other users' access, such as 027 or 077, leaves the `backups` folder closed to them when the first backup creates it, so `sudo` is still needed to reach the archive). After data loss,
+expensive-to-recreate state (your `config.json` and the tuning result) into `./backups`. A `sudo` backup is handed to the invoking user, so the archive can be carried to another machine without `sudo` (if that hand-over is refused, a warning says so and the archive stays root-owned; when the first backup runs under a umask that removes other users' access, such as 027 or 077, the `backups` folder stays closed to them, so `sudo` is still needed to reach the archive). After data loss,
 `restore` it and re-run `setup` instead of re-tuning from scratch. For a fleet, tune one machine, back it
 up, and `restore` the archive on each identical machine so they all share the same config and tuning.
 Tuning is CPU-specific, so only reuse it between identical CPUs. See
