@@ -12,7 +12,7 @@ use rigforge_core::text::cmd_subst;
 use rigforge_core::verbs::version_text;
 
 use crate::regular::{stage_copy, stage_tuning};
-use crate::sudo_handover::hand_to_sudo_user;
+use crate::sudo_handover::{hand_to_sudo_user, open_to_sudo_user};
 
 const VERSION_FILE_CAP: u64 = 65536;
 
@@ -189,6 +189,7 @@ pub fn run(env: &Env<'_>, args: &[Vec<u8>]) -> ExitCode {
     if fs::create_dir_all(&dir).is_err() {
         return fail(env, &joined(&[b"Could not create ", bytes(&dir)]));
     }
+    open_to_sudo_user(&dir);
     let Some(stamp) = command_text("date", &["+%Y%m%d-%H%M%S"]) else {
         return fail(env, b"Could not read the date.");
     };

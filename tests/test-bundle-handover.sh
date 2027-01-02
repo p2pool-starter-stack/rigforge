@@ -3,7 +3,7 @@
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-TMP=$(mktemp -d)
+TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
 PASS=0
 FAIL=0
@@ -28,11 +28,15 @@ cat >"$TMP/bin/chown" <<'EOF'
 printf 'chown %s\n' "$*" >>"$CHOWN_LOG"
 [ -z "${CHOWN_REFUSE:-}" ] || exit 1
 EOF
+cat >"$TMP/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+[ -z "${READ_REFUSE:-}" ] || exit 1
+EOF
 cat >"$TMP/ln-blocked/ln" <<'EOF'
 #!/usr/bin/env bash
 exit 1
 EOF
-chmod +x "$TMP/bin/id" "$TMP/bin/chown" "$TMP/ln-blocked/ln"
+chmod +x "$TMP/bin/id" "$TMP/bin/chown" "$TMP/bin/sudo" "$TMP/ln-blocked/ln"
 
 publish() {
     local uid="$1" sudo_user="$2" ln_blocked="$3"
@@ -63,6 +67,34 @@ check "root with SUDO_USER, chown refused: publish still succeeds" "$(publish 0 
 check "root with SUDO_USER, chown refused: the hand-over is reported" "$(grep -c '^warning: could not hand ' "$TMP/refused.err")" "1"
 check "ln blocked and chown refused: mv fallback still succeeds" "$(publish 0 rfop x mvrefused 1)" "0|600|chown -h rfop $TMP/mvrefused.tar.gz|$TMP/mvrefused.tar.gz"
 check "root with SUDO_USER: a successful hand-over is silent" "$(cat "$TMP/sudo.err")" ""
+
+backups_mode() {
+    local uid="$1" state="$TMP/$2"
+    mkdir -p "$state"
+    if [ "${3:-}" = link ]; then
+        mkdir -m 700 "$state-elsewhere" && ln -s "$state-elsewhere" "$state/backups"
+    elif [ "${3:-}" = closed ]; then
+        mkdir -m 700 "$state/backups"
+    fi
+    (
+        export PATH="$TMP/bin:$PATH" STUB_UID="$uid" SUDO_USER=rfop
+        source "$ROOT/util/doctor-report.sh"
+        set -e
+        umask 077
+        _bundle_backups_dir "$state"
+    ) >/dev/null 2>&1
+    local rc=$? mode
+    mode=$(stat -L -c '%a' "$state/backups" 2>/dev/null || stat -L -f '%Lp' "$state/backups")
+    printf '%s|%s\n' "$rc" "$mode"
+}
+
+check "root with SUDO_USER: a new backups folder is opened despite umask 077" "$(backups_mode 0 fresh)" "0|755"
+check "root with SUDO_USER: a closed backups folder is opened" "$(backups_mode 0 shut closed)" "0|755"
+check "root with SUDO_USER: a linked backups folder is left closed" "$(backups_mode 0 linked link)" "0|700"
+check "non-root: the backups folder keeps its mode" "$(backups_mode 1000 plain closed)" "0|700"
+
+READ_REFUSE=1 publish 0 rfop "" unreadable >/dev/null
+check "handed over but unreadable by the user: reported" "$(grep -c '^warning: rfop cannot read ' "$TMP/unreadable.err")" "1"
 
 if [ "$FAIL" -gt 0 ]; then exit 1; fi
 printf '%d passed\n' "$PASS"

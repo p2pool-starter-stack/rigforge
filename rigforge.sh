@@ -3460,7 +3460,7 @@ backup() {
         '{rigforge: $v, source_host: $host, files: ($files | split(" "))}' >"$STAGE_DIR/rigforge-backup.json" 2>/dev/null || true
 
     local stamp archive
-    mkdir -p "$(_state_dir)/backups"
+    _bundle_backups_dir "$(_state_dir)"
     stamp=$(date +%Y%m%d-%H%M%S)
     archive="$(_state_dir)/backups/rigforge-backup-$stamp.tar.gz"
     BUNDLE_TMP=$(mktemp "$(_state_dir)/backups/.rigforge-backup.XXXXXX")

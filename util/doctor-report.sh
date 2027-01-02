@@ -125,9 +125,25 @@ _bundle_member() {
     [ "$rc" -ne 2 ] || _skip "$name(not-regular-file)"
 }
 
+_bundle_handover() {
+    [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]
+}
+
+_bundle_backups_dir() {
+    mkdir -p "$1/backups" || return 1
+    _bundle_handover || return 0
+    local state
+    state=$(cd -- "$1" && pwd -P) || return 0
+    (cd -- "$1/backups" && [ "$(pwd -P)" = "${state%/}/backups" ] && chmod go+rx .) 2>/dev/null || return 0
+}
+
 _bundle_reown() {
-    [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] || return 0
-    chown -h "$SUDO_USER" "$1" 2>/dev/null || printf 'warning: could not hand %s to %s; it stays root-owned\n' "$1" "$SUDO_USER" >&2
+    _bundle_handover || return 0
+    chown -h "$SUDO_USER" "$1" 2>/dev/null || {
+        printf 'warning: could not hand %s to %s; it stays root-owned\n' "$1" "$SUDO_USER" >&2
+        return 0
+    }
+    sudo -n -u "$SUDO_USER" test -r "$1" 2>/dev/null || printf 'warning: %s cannot read %s without sudo; check the permissions of the folders above it\n' "$SUDO_USER" "$1" >&2
     return 0
 }
 

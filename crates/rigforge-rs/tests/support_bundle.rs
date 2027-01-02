@@ -197,6 +197,7 @@ fn handover_run(
     populate(&rig);
     rig.stub("id", &format!("if [ \"$1\" = -u ]; then echo {uid}; fi"));
     rig.stub("chown", chown_body);
+    rig.stub("sudo", "true");
     if ln_blocked {
         rig.stub("ln", "exit 1");
     }

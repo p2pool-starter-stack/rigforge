@@ -3,11 +3,11 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 #[cfg(target_vendor = "apple")]
-const OPEN_FLAGS: i32 = 0x4 | 0x100;
+pub(crate) const OPEN_FLAGS: i32 = 0x4 | 0x100;
 #[cfg(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64")))]
-const OPEN_FLAGS: i32 = 0o4000 | 0o100000;
+pub(crate) const OPEN_FLAGS: i32 = 0o4000 | 0o100000;
 #[cfg(all(target_os = "linux", any(target_arch = "x86", target_arch = "x86_64")))]
-const OPEN_FLAGS: i32 = 0o4000 | 0o400000;
+pub(crate) const OPEN_FLAGS: i32 = 0o4000 | 0o400000;
 
 pub(crate) enum Source {
     Absent,

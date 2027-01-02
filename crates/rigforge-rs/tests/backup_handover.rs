@@ -86,9 +86,11 @@ fn rust_backup_as(
         &format!("if [ \"$1\" = -u ]; then echo {uid}; fi"),
     );
     stub(tree, "chown", chown_body);
+    stub(tree, "sudo", "[ ! -e \"${CHOWN_LOG%/*}/read-refused\" ]");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rigforge-rs"));
     cmd.arg("backup")
         .env("RIGFORGE_HOME", tree)
+        .env_remove("RIGFORGE_STATE")
         .env("PATH", stubbed_path(tree))
         .env("TMPDIR", tmp)
         .env("NO_COLOR", "1")
@@ -167,4 +169,47 @@ fn a_refused_hand_over_keeps_the_backup_and_warns() {
     );
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("warning: could not hand"), "{err}");
+}
+
+fn closed_dir(path: &Path) {
+    fs::create_dir_all(path).expect("dir");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("chmod");
+}
+
+fn mode_of(path: &Path) -> u32 {
+    fs::metadata(path).expect("meta").permissions().mode() & 0o777
+}
+
+#[test]
+fn sudo_backup_opens_a_closed_backups_folder() {
+    let t = tree("closed-folder");
+    let tmp = scratch("closed-folder-tmp");
+    worker_config(&t, true);
+    closed_dir(&t.join("backups"));
+    let out = rust_backup_as(&t, &tmp, Some("rfop"), "0", LOGGING_CHOWN);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(mode_of(&t.join("backups")), 0o755);
+}
+
+#[test]
+fn sudo_backup_leaves_a_linked_backups_folder_closed() {
+    let t = tree("linked-folder");
+    let tmp = scratch("linked-folder-tmp");
+    worker_config(&t, true);
+    closed_dir(&t.join("elsewhere"));
+    std::os::unix::fs::symlink(t.join("elsewhere"), t.join("backups")).expect("link");
+    let out = rust_backup_as(&t, &tmp, Some("rfop"), "0", LOGGING_CHOWN);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(mode_of(&t.join("elsewhere")), 0o700);
+}
+
+#[test]
+fn a_backup_the_invoking_user_cannot_read_is_reported() {
+    let t = tree("unreadable-handover");
+    let tmp = scratch("unreadable-handover-tmp");
+    worker_config(&t, true);
+    fs::write(t.join("read-refused"), "").expect("marker");
+    let out = rust_backup_as(&t, &tmp, Some("rfop"), "0", LOGGING_CHOWN);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("warning: rfop cannot read "));
 }
