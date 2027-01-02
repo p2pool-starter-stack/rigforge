@@ -1,0 +1,19 @@
+[Unit]
+Description=RigForge bounded log ring writer (redacted, cursor-readable)
+
+[Service]
+ExecStart=/usr/bin/python3 $SCRIPT_DIR/util/log-ring.py $LOG_RING_ARGS
+Restart=on-failure
+RestartSec=5
+Nice=19
+RuntimeDirectory=rigforge-api
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

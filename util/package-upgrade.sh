@@ -12,7 +12,8 @@ _pkg_operator() {
 
 _pkg_restart_gate() {
     [ "${RIGFORGE_PKG_UPGRADE:-}" = 1 ] || return 0
-    [ "$1:$2" != 0:0 ] || return 0
+    [ "$1:$2:$3" != 0:0:0 ] || return 0
+    [ "$3" -eq 0 ] || _log_ring_failed upgrade
     [ "$2" -eq 0 ] || _control_failed upgrade
     [ "$1" -eq 0 ] || _sister_api_failed upgrade || true
     return 1
