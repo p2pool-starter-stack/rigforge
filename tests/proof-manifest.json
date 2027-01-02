@@ -434,9 +434,9 @@
         "name: CI",
         "on:",
         "  push:",
-        "    branches: [main, develop] # develop is the integration branch; main is the release branch",
+        "    branches: [main, develop]",
         "  pull_request:",
-        "  workflow_dispatch: # dispatched onto bot branches (xmrig-bump #225) whose token-created PRs can't self-trigger",
+        "  workflow_dispatch:",
         "permissions:",
         "  contents: read"
       ]
@@ -1051,9 +1051,9 @@
         "name: Security",
         "on:",
         "  push:",
-        "    branches: [main, develop] # develop is the integration branch; main is the release branch",
+        "    branches: [main, develop]",
         "  pull_request:",
-        "  workflow_dispatch: # dispatched onto bot branches (xmrig-bump #225) whose token-created PRs can't self-trigger",
+        "  workflow_dispatch:",
         "    inputs:",
         "      file_issue:",
         "        description: \"Also file or close the workflow-audit issue, as the scheduled run does\"",
@@ -1239,7 +1239,7 @@
             "make -j\"$(nproc)\" >/dev/null",
             "bash scripts/xmrig-bump.sh prepare \"$branch\" \"$CURRENT\" \"$TAG\" \"$COMMIT\""
           ],
-          "digest": "c7f4fd163705011fb348e323e1e4cf38aeb7d36fde2e77e44a7f8cc5528ed31c",
+          "digest": "3c79d0151607f8380cf0fc5b181aa6815d9d9bacd37e94dd2e7fce385539a6e0",
           "files": [
             "scripts/file-security-issue.sh",
             "scripts/xmrig-bump.sh"
@@ -1251,8 +1251,10 @@
           ],
           "settings": [
             "if=steps.detect.outputs.stale == 'true'",
+            "if=steps.detect.outputs.stale == 'true' && steps.detect.outputs.prepared != 'true'",
             "if=steps.detect.outputs.stale == 'true' || inputs.notes_tag != ''",
-            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+            "uses=actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "uses=actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e"
           ],
           "variants": []
         }

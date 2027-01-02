@@ -58,8 +58,12 @@ git push -q origin trunk
 export ORIGIN_URL="$SCRATCH/origin.git"
 remote() { git -C "$SCRATCH/origin.git" "$@"; }
 
+! bash "$SCRIPT" pushed "$BR" v1.1.0 "$NEW" || fail "pushed must fail before any run has pushed the bump branch"
 printf 'tampered by the build\n' >other.txt
 bash "$SCRIPT" prepare "$BR" v1.0.0 v1.1.0 "$NEW" >/dev/null 2>&1 || fail "prepare must succeed on a fresh bump"
+bash "$SCRIPT" pushed "$BR" v1.1.0 "$NEW" || fail "pushed must succeed once a run has pushed the bump branch, so the next run skips the build"
+! bash "$SCRIPT" pushed "$BR" v1.1.0 "$OLD" || fail "pushed must fail when the branch pins another commit, so a moved tag is rebuilt not relabelled"
+! bash "$SCRIPT" pushed "$BR" v1.2.0 "$NEW" || fail "pushed must fail when the branch pins another tag, so a moved tag is rebuilt not relabelled"
 [ "$(remote show "$BR:other.txt")" = orig ] ||
     fail "only rigforge.sh may be committed; a file the build touched must never ride along"
 [ "$(remote diff --name-only trunk "$BR")" = rigforge.sh ] ||
@@ -110,5 +114,39 @@ grep -q 'xmrig-bump.sh newer' "$WF" || fail "the workflow must use the version-o
 grep -q 'xmrig-bump.sh state' "$WF" || fail "the workflow must honour a declined bump"
 grep -q 'fetch-depth: 0' "$WF" || fail "the reuse check compares with the common ancestor, so the checkout needs the full history"
 grep -q 'xmrig-bump.sh prepare' "$WF" || fail "the workflow must prepare the branch through the tested script"
+grep -q 'xmrig-bump.sh pushed' "$WF" || fail "the workflow must detect an already-pushed bump branch"
+grep -q 'actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e' "$WF" || fail "the bump PR must be opened with an app token, not the workflow token"
+grep -q 'app-id: ${{ vars.FORMULA_BOT_APP_ID }}' "$WF" || fail "the app token must come from the configured bot app"
+grep -q 'private-key: ${{ secrets.FORMULA_BOT_PRIVATE_KEY }}' "$WF" || fail "the app token must come from the configured bot app key"
+grep -q 'GH_TOKEN: ${{ steps.app.outputs.token }}' "$WF" || fail "the PR-open step must use the app token"
+! grep -q 'gh workflow run' "$WF" || fail "an app-token PR triggers pull_request checks by itself; manual dispatch must go"
+grep -q "steps.detect.outputs.prepared != 'true'" "$WF" || fail "the build-verify step must be skipped when a prior run already pushed the branch"
+grep -q 'echo "prepared=true" >>"$GITHUB_OUTPUT"' "$WF" || fail "the detect step must write the prepared output the build step reads"
+grep -q 'steps.detect.outputs.prepared' "$WF" || fail "the build gate and the PR body must read the same prepared output"
+grep -q 'PREPARED: ${{ steps.detect.outputs.prepared }}' "$WF" || fail "the PR body must read the prepared output through env, not inline in the run block"
+grep -q 'if \[ "$PREPARED" = true \]' "$WF" || fail "the PR body must branch on the PREPARED env value"
+! grep -q 'if \[ "${{ steps.detect.outputs.prepared }}" = true \]' "$WF" || fail "no template expansion may appear inside a run block"
+grep -q 'Push the bump branch with the workflow token' "$WF" ||
+    fail "the bump branch must be pushed in its own step with the workflow token, so a run that cannot mint the app token still leaves the verified branch behind"
+[ "$(grep -c 'xmrig-bump.sh prepare' "$WF")" = 1 ] ||
+    fail "the branch must be prepared and pushed in exactly one step"
+notes_line=$(grep -n 'Flag security wording' "$WF" | cut -d: -f1)
+guard_line=$(grep -n 'Require the bot app credentials' "$WF" | cut -d: -f1)
+build_line=$(grep -n 'Build-verify the new pin' "$WF" | cut -d: -f1)
+push_line=$(grep -n 'Push the bump branch with the workflow token' "$WF" | cut -d: -f1)
+prepare_line=$(grep -n 'xmrig-bump.sh prepare' "$WF" | cut -d: -f1)
+app_line=$(grep -n 'id: app' "$WF" | cut -d: -f1)
+open_line=$(grep -n 'Open the bump PR' "$WF" | cut -d: -f1)
+[ "$notes_line" -lt "$guard_line" ] && [ "$guard_line" -lt "$build_line" ] && [ "$build_line" -lt "$push_line" ] && [ "$push_line" -lt "$app_line" ] && [ "$app_line" -lt "$open_line" ] ||
+    fail "the notes step must precede the app guard, the guard must precede the build, the branch must be pushed after the build and before the app token is minted, and the PR must be opened last"
+[ "$prepare_line" -gt "$push_line" ] && [ "$prepare_line" -lt "$app_line" ] ||
+    fail "the push step must prepare the branch, so the pushed branch exists before the app token is minted"
+push_block=$(sed -n "${push_line},${app_line}p" "$WF")
+grep -qF 'GH_TOKEN: ${{ github.token }}' <<<"$push_block" ||
+    fail "the branch push must authenticate with the workflow token; the app token is minted only to open the PR"
+grep -qxF "        if: steps.detect.outputs.stale == 'true'" <<<"$push_block" ||
+    fail "the branch push must run for every stale bump, so a run whose app token fails still leaves the verified branch behind"
+! grep -q 'continue-on-error' "$WF" ||
+    fail "a failed app token or PR step must end the run red, not pass with continue-on-error"
 
 printf 'PASS: xmrig bump guards\n'

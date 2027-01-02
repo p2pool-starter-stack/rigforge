@@ -345,7 +345,8 @@ replaces the folder that holds `config.json` and the backups of an unpinned inst
 
 Owner-only steps before the first bump (one time): create a GitHub App with contents and pull
 requests write access on this repository only, install it here, then add the repository variable
-`FORMULA_BOT_APP_ID` and the secret `FORMULA_BOT_PRIVATE_KEY`.
+`FORMULA_BOT_APP_ID` and the secret `FORMULA_BOT_PRIVATE_KEY`. The daily XMRig pin bump
+(`xmrig-bump.yml`) opens its PR with the same App and credentials, so one setup covers both.
 
 ## Verifying both install channels
 
