@@ -364,7 +364,7 @@ from the checkout.
 After publishing, `Verify install channels` (`verify-channel.yml`) checks the real channels:
 
 - The apt legs run as the last job of `Publish APT feed` (a reusable-workflow call, so a rollback dispatch is verified too). They add the live feed, download the real
-  key into `/etc/apt/keyrings`, assert the file holds exactly one key and that its fingerprint equals `packaging/apt/fingerprint` on `main`,
+  key into a throwaway keyring, export the key for `packaging/apt/fingerprint` on `main`, refuse the served file unless it is byte-identical to that export, and install only the exported bytes into `/etc/apt/keyrings`,
   then run the lifecycle, upgrading from the previous version in `apt/versions`. `rigforge doctor --json`
   must run; its exit status may be 0 or 1 because a freshly installed host has no built worker yet,
   as `tests/test-deb-install.sh` also accepts. The legs assert on the report: `config-mode` is `warn`
