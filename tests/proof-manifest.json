@@ -234,7 +234,7 @@
           "commands": [
             "bash scripts/ci-categorize.sh \"$GITHUB_JOB\""
           ],
-          "digest": "dc32365ecbc1f1224e58555a95dd63ed3675c365c8b9081ac8f80d8490f6fe13",
+          "digest": "d42306a0b50593e46465101a4b67c2089817a5b1af35eb420798c664b616ec12",
           "files": [
             "scripts/ci-categorize.sh",
             "tests/test-restore-write.sh"

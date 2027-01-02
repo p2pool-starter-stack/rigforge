@@ -3536,7 +3536,6 @@ support_bundle() {
     trap 'rm -rf "$STAGE_DIR" "$BUNDLE_TMP"' EXIT
     _take() { collected="$collected $1"; }
     _skip() { skipped="$skipped $1"; }
-
     cmd_version >"$STAGE_DIR/version.txt" && _take version.txt
     _bundle_doctor "$wr"
     if _redact_config <"$CONFIG_JSON" >"$STAGE_DIR/config.redacted.json" 2>/dev/null; then
