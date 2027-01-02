@@ -3536,23 +3536,25 @@ support_bundle() {
     _skip() { skipped="$skipped $1"; }
 
     cmd_version >"$STAGE_DIR/version.txt" && _take version.txt
-    ("$0" doctor </dev/null 2>&1 || true) | sed -e $'s/\x1b\[[0-9;]*m//g' >"$STAGE_DIR/doctor.txt" && _take doctor.txt
+    _bundle_doctor "$wr"
     if _redact_config <"$CONFIG_JSON" >"$STAGE_DIR/config.redacted.json" 2>/dev/null; then
         _take config.redacted.json
     else
         rm -f "$STAGE_DIR/config.redacted.json"
         _skip "config.redacted.json(unparseable)"
     fi
-    local xc="$wr/xmrig/build/config.json"
-    if [ -n "$wr" ] && [ -f "$xc" ]; then
+    local xc="$wr/xmrig/build/config.json" xc_rc=3
+    [ -z "$wr" ] || { xc_rc=0 && _bundle_real "$wr" xmrig/build/config.json || xc_rc=$?; }
+    [ "$xc_rc" -ne 2 ] || _skip "xmrig-config.redacted.json(not-regular-file)"
+    if [ "$xc_rc" -eq 0 ]; then
         if _bundle_regular "$xc" cat 2>/dev/null | _redact_config >"$STAGE_DIR/xmrig-config.redacted.json" 2>/dev/null; then
             _take xmrig-config.redacted.json
         else
             rm -f "$STAGE_DIR/xmrig-config.redacted.json"
-            _skip "xmrig-config.redacted.json($([ -L "$xc" ] && echo not-regular-file || echo unparseable))"
+            _skip "xmrig-config.redacted.json(unparseable)"
         fi
+        { _bundle_regular "$xc" cat 2>/dev/null | _xmrig_logging_in_effect >"$STAGE_DIR/xmrig-logging.json" 2>/dev/null && _take xmrig-logging.json; } || rm -f "$STAGE_DIR/xmrig-logging.json"
     fi
-    { [ -n "$wr" ] && _bundle_regular "$xc" cat 2>/dev/null | _xmrig_logging_in_effect >"$STAGE_DIR/xmrig-logging.json" 2>/dev/null && _take xmrig-logging.json; } || rm -f "$STAGE_DIR/xmrig-logging.json"
     [ -z "$wr" ] || _bundle_member "$wr/xmrig.log" xmrig.log.tail tail -n 500
     if [ -f "$wr/rigforge-bench.json" ] && _bundle_regular "$wr/rigforge-bench.json" cat 2>/dev/null | _bench_bundle /dev/stdin >"$STAGE_DIR/rigforge-bench.json"; then
         _take rigforge-bench.json

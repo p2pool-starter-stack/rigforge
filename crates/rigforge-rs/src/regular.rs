@@ -17,9 +17,9 @@ pub(crate) enum Source {
 
 pub(crate) fn open_regular(source: &Path) -> Source {
     let before = match fs::symlink_metadata(source) {
-        Ok(meta) if meta.file_type().is_symlink() => return Source::Link,
         Ok(meta) if meta.is_file() => meta,
-        _ => return Source::Absent,
+        Ok(_) => return Source::Link,
+        Err(_) => return Source::Absent,
     };
     open_checked(source, &before)
 }

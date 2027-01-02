@@ -31,11 +31,43 @@ _doctor_placement() {
     fi
 }
 
+_bundle_real() {
+    local p="$1" rest="$2"
+    while :; do
+        p="$p/${rest%%/*}"
+        [ ! -L "$p" ] || return 2
+        [ -e "$p" ] || return 3
+        [ "$rest" != "${rest#*/}" ] || break
+        [ -d "$p" ] || return 2
+        rest="${rest#*/}"
+    done
+    [ -f "$p" ] || return 2
+}
+
+_bundle_doctor_safe() {
+    local f rc
+    for f in xmrig/build/config.json xmrig/build/xmrig xmrig/build/.rigforge-apply.json xmrig/.rigforge-sha256 xmrig.log tune-overrides.json .rigforge-msr-preset; do
+        rc=0
+        _bundle_real "$1" "$f" || rc=$?
+        [ "$rc" != 2 ] || return 1
+    done
+}
+
+_bundle_doctor() {
+    if [ -n "$1" ] && ! _bundle_doctor_safe "$1"; then
+        _skip "doctor.txt(not-regular-file)"
+    elif ("$0" doctor </dev/null 2>&1 || true) | sed -e $'s/\x1b\[[0-9;]*m//g' >"$STAGE_DIR/doctor.txt"; then
+        _take doctor.txt
+    fi
+}
+
 _bundle_topology() {
-    local dir="$1/xmrig/build" bin out
+    local dir="$1/xmrig/build" bin out rc=0
+    _bundle_real "$1" xmrig/build/xmrig || rc=$?
+    [ "$rc" != 2 ] || { echo "not-regular-file" && return 1; }
     [ -x "$dir/xmrig" ] || { echo "miner-not-built" && return 1; }
     case "$(id -u)" in [1-9]*) ;; *)
-        dir=$(cd -P "$dir" && pwd -P) && [ ! -L "$dir/xmrig" ] && ! _rg_chain_unsafe "$dir/xmrig" >/dev/null || { echo "miner-not-root-owned" && return 1; }
+        dir=$(cd -P "$dir" && pwd -P) && ! _rg_chain_unsafe "$dir/xmrig" >/dev/null || { echo "miner-not-root-owned" && return 1; }
         ;;
     esac
     bin="$dir/xmrig" out="$dir/topology.xml"
@@ -51,7 +83,7 @@ _bundle_topology() {
 
 _bundle_regular() {
     [ ! -L "$1" ] || return 2
-    [ -f "$1" ] || return 3
+    [ -f "$1" ] || { [ -e "$1" ] && return 2 || return 3; }
     perl -MFcntl -e '
         my $f = shift;
         sysopen(my $h, $f, O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit(-l $f ? 2 : 3);

@@ -118,6 +118,15 @@ fn helper(script: &Path, name: &str, args: &[&OsStr]) -> Command {
     command
 }
 
+fn status_code(script: &Path, name: &str, args: &[&OsStr]) -> Option<i32> {
+    helper(script, name, args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()
+        .and_then(|s| s.code())
+}
+
 fn redact_into(input: io::Result<File>, dest: &Path) -> bool {
     let Ok(input) = input else {
         return false;
@@ -205,16 +214,22 @@ pub(crate) fn collect(
         ledger.take("version.txt");
     }
 
-    let doctor = Command::new("bash")
-        .arg("-c")
-        .arg(DOCTOR)
-        .arg(OsStr::from_bytes(ctx.argv0))
-        .stdin(Stdio::null())
-        .output();
-    if let Ok(doctor) = doctor
-        && fs::write(stage.join("doctor.txt"), strip_ansi(&doctor.stdout)).is_ok()
+    if !wr.as_os_str().is_empty()
+        && status_code(script, "_bundle_doctor_safe", &[wr.as_os_str()]) != Some(0)
     {
-        ledger.take("doctor.txt");
+        ledger.skip("doctor.txt(not-regular-file)");
+    } else {
+        let doctor = Command::new("bash")
+            .arg("-c")
+            .arg(DOCTOR)
+            .arg(OsStr::from_bytes(ctx.argv0))
+            .stdin(Stdio::null())
+            .output();
+        if let Ok(doctor) = doctor
+            && fs::write(stage.join("doctor.txt"), strip_ansi(&doctor.stdout)).is_ok()
+        {
+            ledger.take("doctor.txt");
+        }
     }
 
     if redact_into(
@@ -227,7 +242,16 @@ pub(crate) fn collect(
     }
 
     let built = wr.join("xmrig/build/config.json");
-    if !wr.as_os_str().is_empty() && built.is_file() {
+    let built_rc = if wr.as_os_str().is_empty() {
+        None
+    } else {
+        let below = OsStr::new("xmrig/build/config.json");
+        status_code(script, "_bundle_real", &[wr.as_os_str(), below])
+    };
+    if built_rc == Some(2) {
+        ledger.skip("xmrig-config.redacted.json(not-regular-file)");
+    }
+    if built_rc == Some(0) {
         let redacted = stage.join("xmrig-config.redacted.json");
         match open_regular(&built) {
             Source::Link => ledger.skip("xmrig-config.redacted.json(not-regular-file)"),
