@@ -16,6 +16,7 @@ PROBE_TAG = "v99.99.99"
 ALLOWED_SECOND_SOURCE = "169.254.241.3"
 READER = "docs-reader"
 CLONE = "/opt/rigforge"
+CANONICAL = "https://github.com/p2pool-starter-stack/rigforge.git"
 
 
 class ReplayError(Exception):
@@ -183,7 +184,9 @@ def from_previous_release(root, clone, commit):
     documented = re.search(r"git clone --branch (v[0-9.]+) (https://\S+)", clone)
     if not documented:
         raise ReplayError("documented clone is not pinned to a release tag")
-    start = previous_release(root, documented[2], commit)
+    if documented[2] != CANONICAL:
+        raise ReplayError("documented clone origin is not the canonical repository")
+    start = previous_release(root, CANONICAL, commit)
     return clone.replace(f"--branch {documented[1]} ", f"--branch {start} ")
 
 

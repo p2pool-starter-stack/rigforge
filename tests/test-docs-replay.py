@@ -112,6 +112,15 @@ class PreviousRelease(unittest.TestCase):
             self.assertRaises(PlatformError, docs_replay.previous_release, Path("/fixture"), "url", "ff" * 20)
 
 
+class Origin(unittest.TestCase):
+    def test_another_documented_origin_is_refused_before_any_request(self):
+        for origin in ("https://fixture.invalid/rigforge.git", docs_replay.CANONICAL + ".invalid"):
+            with self.subTest(origin=origin), patch.object(docs_replay, "previous_release") as lookup:
+                with self.assertRaisesRegex(ReplayError, "canonical"):
+                    docs_replay.from_previous_release(Path("/fixture"), f"git clone --branch v1.0.0 {origin}\n", "ff" * 20)
+                lookup.assert_not_called()
+
+
 class Agent(unittest.TestCase):
     def setUp(self):
         self.guest = Guest("00000000-0000-4000-8000-000000000001")
