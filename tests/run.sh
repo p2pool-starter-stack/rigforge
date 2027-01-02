@@ -3640,7 +3640,7 @@ chmod +x "$DB/dnf"/*
 out="$(deps_run "$DB/dnf" Linux)"
 assert_contains "dnf: installs via 'dnf install -y'" "$out" "[dnf] install -y"
 assert_contains "dnf: pulls a dnf-flavoured package (gcc-c++)" "$out" "gcc-c++"
-# pacman is BOTH the check (`-Qi` -> missing) and the installer (`-Sy` -> log).
+assert_contains "dnf: pulls Perl" "$out" "msr-tools perl-interpreter"
 mkdir -p "$DB/pac"
 cat >"$DB/pac/pacman" <<'EOF'
 #!/bin/sh
@@ -3651,7 +3651,7 @@ chmod +x "$DB/pac"/*
 out="$(deps_run "$DB/pac" Linux)"
 assert_contains "pacman: installs via 'pacman -Sy --noconfirm --needed'" "$out" "[pacman] -Sy --noconfirm --needed"
 assert_contains "pacman: pulls base-devel" "$out" "base-devel"
-# No supported package manager: warn and return 0 (must NOT abort the whole setup run).
+assert_contains "pacman: pulls Perl" "$out" "base-devel perl"
 out="$(mk_pm_bin "$DB/none" && deps_run "$DB/none" Linux)"
 assert_contains "no manager: warns instead of failing" "$out" "No supported package manager"
 assert_contains "no manager: returns 0 (setup continues)" "$out" "rc=0"
