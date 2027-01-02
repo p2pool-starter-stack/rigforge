@@ -4,6 +4,7 @@ mod backup_cmd;
 mod fetch_cmd;
 mod regular;
 mod restore_cmd;
+mod sudo_handover;
 mod support_cmd;
 mod support_collect;
 

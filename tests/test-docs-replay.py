@@ -347,7 +347,7 @@ class Sequence(unittest.TestCase):
                                                 capture_output=True).returncode, code)
         self.assertTrue(scripts[19].startswith(f'[ "$(git -C /opt/rigforge rev-parse HEAD)" != {self.CANDIDATE} ] ||'))
         self.assertEqual(scripts[4], as_operator("cd /opt/rigforge\n" + commands["dry-run"]))
-        self.assertTrue(scripts[26].startswith(as_operator("cd /opt/rigforge\nsudo ./rigforge.sh backup --yes")))
+        self.assertEqual(scripts[26], as_operator("cd /opt/rigforge\nsudo ./rigforge.sh backup --yes </dev/null\narchive=$(ls -1 backups/rigforge-backup-*.tar.gz | sort | tail -1)\ntest \"$(stat -c %a:%U \"$archive\")\" = \"600:$(id -un)\" && tar -tzf \"$archive\" >/dev/null && printf '%s\\n' \"$archive\""))
         self.assertIn(as_operator("cd /opt/rigforge\nsudo ./rigforge.sh restore --yes backups/rigforge-backup-20261117-010203.tar.gz"), scripts[28])
         self.assertIn("test ! -e /etc/rigforge-root-guard", scripts[23])
         for index in (6, 23):

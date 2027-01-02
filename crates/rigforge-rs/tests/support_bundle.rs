@@ -2,6 +2,9 @@
 
 mod support_common;
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
 use support_common::*;
 
 #[test]
@@ -178,4 +181,128 @@ fn the_exported_topology_is_collected_like_bash() {
     let manifest = text(&rust.members["manifest.json"]);
     assert!(manifest.contains("\"xmrig-topology.xml\""), "{manifest}");
     assert!(!manifest.contains("xmrig-topology.xml("), "{manifest}");
+}
+
+const LOGGING_CHOWN: &str = "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"";
+const REFUSING_CHOWN: &str = "printf 'chown %s\\n' \"$*\" >>\"$CHOWN_LOG\"; exit 1";
+
+fn handover_run(
+    name: &str,
+    sudo_user: Option<&str>,
+    ln_blocked: bool,
+    uid: &str,
+    chown_body: &str,
+) -> (u32, String, String) {
+    let rig = Rig::new(name, FULL);
+    populate(&rig);
+    rig.stub("id", &format!("if [ \"$1\" = -u ]; then echo {uid}; fi"));
+    rig.stub("chown", chown_body);
+    rig.stub("sudo", "true");
+    if ln_blocked {
+        rig.stub("ln", "exit 1");
+    }
+    let mut cmd = rig.command("rust", &["support-bundle"]);
+    cmd.env("CHOWN_LOG", rig.root.join("chown.log"));
+    match sudo_user {
+        Some(user) => cmd.env("SUDO_USER", user),
+        None => cmd.env_remove("SUDO_USER"),
+    };
+    let out = cmd.output().expect("rust runs");
+    assert!(out.status.success(), "{out:?}");
+    let archives = rig.archives();
+    assert_eq!(archives.len(), 1);
+    let mode = fs::metadata(&archives[0])
+        .expect("meta")
+        .permissions()
+        .mode()
+        & 0o777;
+    let log = fs::read_to_string(rig.root.join("chown.log")).unwrap_or_default();
+    (
+        mode,
+        log.replace(&rig.root.display().to_string(), "ROOT"),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn sudo_bundle_is_handed_to_the_invoking_user() {
+    let (mode, log, err) = handover_run("handover", Some("rfop"), false, "0", LOGGING_CHOWN);
+    assert_eq!(mode, 0o600);
+    assert!(
+        log.starts_with("chown -h rfop ROOT/rigforge-support-") && log.lines().count() == 1,
+        "{log:?}"
+    );
+    assert!(!err.contains("warning"), "{err}");
+}
+
+#[test]
+fn sudo_bundle_is_handed_to_the_invoking_user_when_ln_is_blocked() {
+    let (mode, log, _) = handover_run("handover-mv", Some("rfop"), true, "0", LOGGING_CHOWN);
+    assert_eq!(mode, 0o600);
+    assert!(
+        log.starts_with("chown -h rfop ROOT/rigforge-support-") && log.lines().count() == 1,
+        "{log:?}"
+    );
+}
+
+#[test]
+fn bundle_ownership_is_untouched_without_a_sudo_user() {
+    assert_eq!(
+        handover_run("handover-none", None, false, "0", LOGGING_CHOWN).1,
+        ""
+    );
+    assert_eq!(
+        handover_run("handover-root", Some("root"), false, "0", LOGGING_CHOWN).1,
+        ""
+    );
+}
+
+#[test]
+fn bundle_ownership_is_untouched_for_a_non_root_invoker() {
+    assert_eq!(
+        handover_run("handover-user", Some("rfop"), false, "1000", LOGGING_CHOWN).1,
+        ""
+    );
+}
+
+#[test]
+fn a_refused_bundle_hand_over_keeps_the_bundle_and_warns() {
+    let (mode, log, err) =
+        handover_run("handover-refused", Some("rfop"), false, "0", REFUSING_CHOWN);
+    assert_eq!(mode, 0o600);
+    assert!(
+        log.starts_with("chown -h rfop ROOT/rigforge-support-"),
+        "{log:?}"
+    );
+    assert!(err.contains("warning: could not hand"), "{err}");
+}
+
+#[test]
+fn a_refused_bundle_hand_over_on_the_mv_path_keeps_the_bundle() {
+    let (mode, log, err) = handover_run(
+        "handover-mv-refused",
+        Some("rfop"),
+        true,
+        "0",
+        REFUSING_CHOWN,
+    );
+    assert_eq!(mode, 0o600);
+    assert!(
+        log.starts_with("chown -h rfop ROOT/rigforge-support-"),
+        "{log:?}"
+    );
+    assert!(err.contains("warning: could not hand"), "{err}");
+}
+
+#[test]
+fn a_bundle_the_invoking_user_cannot_read_is_reported() {
+    let (mode, _, err) = handover_run(
+        "handover-unreadable",
+        Some("rfop"),
+        false,
+        "0",
+        "printf '#!/bin/sh\\nexit 1\\n' >\"${0%/*}/sudo\"",
+    );
+    assert_eq!(mode, 0o600);
+    assert!(err.contains("warning: rfop cannot read "), "{err}");
 }
