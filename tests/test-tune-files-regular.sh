@@ -121,7 +121,7 @@ check "a swap to another file between open and check reads as absent" "null" "$(
 mkdir "$D/noperl"
 printf '#!/bin/sh\nexit 2\n' >"$D/noperl/perl"
 chmod +x "$D/noperl/perl"
-lacks() { case "$2" in *"$3"*) check "$1" yes yes ;; *) check "$1" "$3" "$2" ;; esac; }
+lacks() { case "$2" in *"$3"*) check "$1" yes yes ;; *) check "$1" "$3" "$2" ;; esac }
 out=$(
     PATH="$D/noperl:$PATH"
     RIGFORGE_APPLIANCE=1
