@@ -62,7 +62,6 @@ pub(crate) fn stage_tuning(source: &Path, dest: &Path) -> std::io::Result<bool> 
     let Err(error) = stage_copy(source, dest) else {
         return Ok(true);
     };
-    let _ = fs::remove_file(dest);
     if fs::symlink_metadata(source).is_ok_and(|m| m.file_type().is_file()) {
         return Err(error);
     }
@@ -80,25 +79,43 @@ pub(crate) fn stage_copy(source: &Path, dest: &Path) -> std::io::Result<()> {
         .create_new(true)
         .mode(mode)
         .open(dest)?;
-    std::io::copy(&mut input, &mut output)?;
-    Ok(())
+    std::io::copy(&mut input, &mut output)
+        .map(drop)
+        .inspect_err(|_| {
+            let _ = fs::remove_file(dest);
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{DirBuilderExt, symlink};
     use std::process::Command;
     use std::sync::mpsc;
     use std::time::Duration;
 
-    fn checked_then_swapped(name: &str, swap: fn(&Path, &Path) -> io::Result<()>) -> Source {
-        let dir = std::env::temp_dir().join(format!("rigforge-open-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+    fn private_dir(dir: &Path) -> io::Result<()> {
+        fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+
+    fn scratch(name: &str) -> io::Result<std::path::PathBuf> {
+        let since = std::time::UNIX_EPOCH.elapsed().map_err(io::Error::other)?;
+        let dir = std::env::temp_dir().join(format!(
+            "rigforge-{name}-{}-{}",
+            std::process::id(),
+            since.as_nanos()
+        ));
+        private_dir(&dir).map(|()| dir)
+    }
+
+    fn checked_then_swapped(
+        name: &str,
+        swap: fn(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<Source> {
+        let dir = scratch(name)?;
         let (path, kept) = (dir.join("record"), dir.join("kept"));
-        let before = fs::create_dir_all(&dir)
-            .and_then(|()| fs::write(&path, b"{}"))
+        let before = fs::write(&path, b"{}")
             .and_then(|()| fs::symlink_metadata(&path))
             .and_then(|meta| fs::rename(&path, &kept).map(|()| meta));
         let (send, receive) = mpsc::channel();
@@ -108,35 +125,38 @@ mod tests {
             std::thread::spawn(move || send.send(open_checked(&path, &before)));
         }
         let opened = receive.recv_timeout(Duration::from_secs(5));
-        let _ = fs::remove_dir_all(&dir);
+        fs::remove_dir_all(&dir)?;
         assert!(opened.is_ok(), "{name}: the open blocked or never ran");
-        opened.unwrap_or(Source::Absent)
+        Ok(opened.unwrap_or(Source::Absent))
     }
 
     #[test]
-    fn a_fifo_put_there_after_the_check_neither_blocks_nor_is_read() {
+    fn a_fifo_put_there_after_the_check_neither_blocks_nor_is_read() -> io::Result<()> {
         let opened = checked_then_swapped("fifo", |path, _| {
             let status = Command::new("mkfifo").arg(path).status()?;
             status
                 .success()
                 .then_some(())
                 .ok_or(io::ErrorKind::Other.into())
-        });
+        })?;
         assert!(!matches!(opened, Source::Regular(_)));
+        Ok(())
     }
 
     #[test]
-    fn a_link_to_the_same_file_put_there_after_the_check_is_refused() {
-        let opened = checked_then_swapped("link", |path, kept| symlink(kept, path));
+    fn a_link_to_the_same_file_put_there_after_the_check_is_refused() -> io::Result<()> {
+        let opened = checked_then_swapped("link", |path, kept| symlink(kept, path))?;
         assert!(matches!(opened, Source::Link));
+        Ok(())
     }
 
     #[test]
     fn a_tuning_file_that_stopped_being_regular_is_skipped() -> std::io::Result<()> {
-        let dir =
-            std::env::temp_dir().join(format!("rigforge-swapped-tune-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir)?;
+        let dir = scratch("swapped-tune")?;
+        assert!(
+            private_dir(&dir).is_err(),
+            "an existing directory is refused"
+        );
         let (kept, source, dest) = (dir.join("kept"), dir.join("tune"), dir.join("staged"));
         fs::write(&kept, b"{}")?;
         std::os::unix::fs::symlink(&kept, &source)?;
@@ -147,6 +167,7 @@ mod tests {
             stage_tuning(&kept, &dest).is_err(),
             "a failure on a regular file stops"
         );
-        Ok(())
+        assert_eq!(fs::read(&dest)?, b"{}", "an existing destination is kept");
+        fs::remove_dir_all(&dir)
     }
 }
