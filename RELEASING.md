@@ -85,8 +85,8 @@ promoted to `main` and tagged. The steps below build the release commit on `deve
 4. Bump [`VERSION`](./VERSION) to `X.Y.Z`, and move the `git clone --branch vX.Y.Z` pin in
    `README.md` and `docs/getting-started.md` to the same tag (the suite fails on an unpinned clone
    or a pin newer than `VERSION`). The documentation replay does not clone that tag: it starts from the
-   newest published release tag at or below `VERSION` that is not the commit under test, and upgrades
-   to that commit, so it runs both before and after the tag exists.
+   highest published GitHub release below `VERSION`, checks the clone is at that tag's commit, and
+   upgrades to the commit under test, so it runs both before and after the tag exists.
 5. Commit the two together on `develop`:
 
    ```bash

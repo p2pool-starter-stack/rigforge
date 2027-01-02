@@ -190,7 +190,7 @@ from a second source, one applied and one rolled-back control change, the remote
 noop and forged-tag legs, a remote upgrade onto the exact candidate commit, backup/restore,
 the uninstall revert and appliance mode. It runs as the `rigforge`/`tier4-kvm` bench-ci job, and it can also be
 driven by hand on a Linux KVM controller with Python 3, `virsh` access to the
-local system libvirt instance, and Git with network access to list the published release tags. The job requires these environment variables:
+local system libvirt instance, and Git, with network access to GitHub to read the published releases. The job requires these environment variables:
 
 | Variable | Required value |
 |---|---|
