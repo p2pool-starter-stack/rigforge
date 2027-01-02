@@ -23,6 +23,7 @@ mkdir -p "$OUT"
     API_ALLOW_FROM=10.0.0.5 ACCESS_TOKEN=tok-secret
     AUTOTUNE_MODE=performance AUTOTUNE_TARGET=perf
     WATCHDOG_MODE=enabled WATCHDOG_INTERVAL_MIN=5
+    LOGS_MODE=enabled LOG_RING_MB=2
     RIGFORGE_APPLIANCE=0
     _wait_sister_api() { :; }
     _ensure_miner_user() { :; }
@@ -31,4 +32,5 @@ mkdir -p "$OUT"
     install_watchdog
     install_api
     install_control
+    install_log_ring
 ) >"$OUT/.log" 2>&1

@@ -170,6 +170,18 @@
       "needs": []
     },
     {
+      "name": "e2e-shared-host",
+      "file": "tests/test-e2e-shared-host.sh",
+      "phases": [],
+      "timeout_seconds": 60,
+      "inputs": [],
+      "exit_codes": {
+        "0": "pass",
+        "1": "fail"
+      },
+      "needs": []
+    },
+    {
       "name": "control-readiness",
       "file": "tests/test-control-readiness.py",
       "phases": [],
@@ -606,6 +618,7 @@
         "access-tokens",
         "thread-profile",
         "refresh-baseline",
+        "log-ring",
         "shared-host",
         "selftest",
         "all"

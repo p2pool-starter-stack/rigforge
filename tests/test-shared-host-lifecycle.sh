@@ -8,6 +8,7 @@ D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
 export RIGFORGE_HOME="$D" RIGFORGE_APPLIANCE=1
 source "$SCRIPT"
+REAL_SHARED_HOST_RUN=$(declare -f _shared_host_run)
 
 fail() {
     printf 'shared host lifecycle regression: %s\n' "$1" >&2
@@ -164,6 +165,7 @@ printf 'MemTotal: 16777216 kB\n' >"$D/meminfo16"
 [ "$(SHARED_HOST=true SHARED_MEMORY_MAX_MB=3072 MEMINFO="$D/meminfo16" compute_build_jobs 8)" = 1 ] || fail 'shared build sized from host RAM'
 [ "$(SHARED_HOST=true SHARED_MEMORY_MAX_MB=8192 MEMINFO="$D/meminfo16" compute_build_jobs 8)" = 4 ] || fail 'shared build ignored its ceiling'
 (
+    trap - EXIT
     git() {
         case "$1" in
         clone)
@@ -182,12 +184,273 @@ printf 'MemTotal: 16777216 kB\n' >"$D/meminfo16"
     }
     _shared_host_run() { printf '%s\n' "$*" >>"$D/compile-calls"; }
     generate_xmrig_config() { :; }
-    _activate_xmrig_build() { :; }
+    _activate_xmrig_build() { _compile_disarm_restart; }
     MEMINFO="$D/meminfo16" SHARED_HOST=true SHARED_MEMORY_MAX_MB=3072 XMRIG_REBUILD=true XMRIG_VERSION=v0 XMRIG_COMMIT=fixture DONATION=3
     compile_xmrig >/dev/null
 )
 [ "$(head -n1 "$D/compile-calls")" = "stop $SERVICE_NAME.service" ] || fail 'shared build started beside a running miner'
 grep -qFx 'make -j1' "$D/compile-calls" || fail 'shared build parallelism exceeded the memory ceiling'
+
+install_compile_stubs() {
+    git() {
+        case "$1" in
+        clone)
+            mkdir -p xmrig.new/src
+            printf 'constexpr const int kDefaultDonateLevel = 1;\nconstexpr const int kMinimumDonateLevel = 1;\n' >xmrig.new/src/donate.h
+            ;;
+        -C) printf '%s\n' "$XMRIG_COMMIT" ;;
+        esac
+    }
+    nproc() { printf '8\n'; }
+    _read_temp() { printf '%s\n' "$TEMP"; }
+    MAX_TEMP_C=80
+    systemctl() {
+        case "$1" in
+        is-active) [ "$(cat "$D/miner-state")" = active ] ;;
+        stop) printf 'stop %s\n' "${@:2}" >>"$D/compile-calls" && printf 'inactive\n' >"$D/miner-state" ;;
+        start)
+            printf 'start %s\n' "$2" >>"$D/compile-calls"
+            [ "${START_FAILS:-0}" != 1 ] || return 1
+            printf 'active\n' >"$D/miner-state"
+            ;;
+        esac
+    }
+    _reown_worker() { printf 'reown\n' >>"$D/compile-calls"; }
+    eval "$REAL_SHARED_HOST_RUN"
+    build_step() {
+        printf '%s\n' "$*" >>"$D/compile-calls"
+        if [ "${HOLD_DURING:-0}" = 1 ] && [ "$1" = make ]; then touch "$WORKER_ROOT/watchdog.thermal-hold"; fi
+        [ "$FAIL_STEP" != "$1" ] || return 3
+    }
+    cmake() { build_step cmake "$@"; }
+    make() { build_step make "$@"; }
+    systemd-run() {
+        cat >/dev/null
+        while [ "$1" != shared-host-run ]; do
+            case "$1" in --unit=*) printf 'unit %s\n' "${1#--unit=}" >>"$D/compile-calls" ;; esac
+            shift
+        done
+        shift
+        "$@"
+    }
+    generate_xmrig_config() {
+        [ "$FAIL_STEP" != generate ] || return 1
+    }
+    mv() {
+        if [ "$FAIL_STEP" = activate ] && [ "$1" = xmrig ]; then return 1; fi
+        if [ "$FAIL_STEP" = swap ] && [ "$1" = xmrig.new ]; then return 1; fi
+        command mv "$@"
+    }
+}
+
+install_upgrade_stubs() {
+    _persist_appliance_mode() { :; }
+    check_prerequisites() { :; }
+    _root_guard_check() { :; }
+    parse_config() { :; }
+    _shared_host_prepare() { :; }
+    decide_rebuild() { :; }
+    prepare_workspace() { :; }
+    compile_xmrig() { :; }
+    generate_xmrig_config() { :; }
+    install_api_firewall() { :; }
+    install_service() { :; }
+    install_autotune() { :; }
+    install_watchdog() { :; }
+    install_api() { :; }
+    install_control() { :; }
+    _reown_worker() { :; }
+    _pkg_restart_gate() { :; }
+    _post_upgrade_retune() { :; }
+    _shared_host_remove() { :; }
+    _control_failed() { :; }
+    _sister_api_failed() { :; }
+    _pkg_upgrade_clear() { :; }
+}
+
+compile_restart_case() {
+    local step="$1" miner="$2" hold="$3" temp="$4" shared="$5" want_start="$6" want_final="$7" label="$8" rc reown_at start_at w
+    : >"$D/compile-calls"
+    rm -f "$D/caller-trap"
+    w=$(mktemp -d "$D/cw.XXXXXX")
+    mkdir -p "$w/xmrig/build"
+    printf 'previous\n' >"$w/xmrig/build/xmrig"
+    printf '%s\n' "$miner" >"$D/miner-state"
+    [ "$hold" = yes ] && touch "$w/watchdog.thermal-hold"
+    HOLD_DURING=0
+    [ "$hold" != during ] || HOLD_DURING=1
+    set +e
+    (
+        set -e
+        trap - EXIT
+        [ "${CALLER_TRAP:-0}" != 1 ] || trap 'printf "caller %s\n" "$?" >>"$D/caller-trap"' EXIT
+        install_compile_stubs
+        WORKER_ROOT="$w" FAIL_STEP="$step" TEMP="$temp"
+        before=$(trap -p EXIT)
+        MEMINFO="$D/meminfo16" SHARED_HOST="$shared" SHARED_MEMORY_MAX_MB=3072 XMRIG_REBUILD=true XMRIG_VERSION=v0 XMRIG_COMMIT=fixture DONATION=3 compile_xmrig
+        after=$(trap -p EXIT)
+        case "$after" in *_compile_restart_on_exit*) printf 'trap left armed\n' >>"$D/compile-calls" ;; esac
+        [ "$after" = "$before" ] || printf 'trap changed\n' >>"$D/compile-calls"
+        printf 'finished\n' >>"$D/compile-calls"
+    ) >"$D/build-out" 2>"$D/build-err"
+    rc=$?
+    set -e
+    if [ "$want_start" = yes ] && [ "${START_FAILS:-0}" != 1 ]; then
+        grep -q 'started again on the previous build' "$D/build-err" || fail "$label: the restart was not reported to the caller"
+    elif grep -q 'started again on the previous build' "$D/build-err"; then
+        fail "$label: a restart that did not happen was reported"
+    fi
+    if [ "${START_FAILS:-0}" = 1 ]; then
+        grep -q 'start it by hand' "$D/build-err" || fail "$label: the failed restart did not reach the caller's stderr"
+    fi
+    if [ "$hold" != no ] && [ "$step" != none ] && [ "$shared" = true ] && [ "$miner" = active ]; then
+        grep -q 'thermal protection holds the miner stopped' "$D/build-err" || fail "$label: the thermal-hold warning did not reach the caller's stderr"
+    fi
+    case "$step" in
+    cmake | make) [ "$rc" -eq 3 ] || fail "$label: the build's exit status 3 became $rc" ;;
+    esac
+    if [ "$want_start" = yes ]; then
+        local stop_at unit
+        unit=$(sed -n 's/^unit //p' "$D/compile-calls" | tail -n1)
+        case "$unit" in rigforge-build-*-cmake | rigforge-build-*-make) ;; *) fail "$label: the build step ran in an unnamed unit" ;; esac
+        stop_at=$({ grep -nFx "stop $unit.service" "$D/compile-calls" || true; } | head -n1 | cut -d: -f1)
+        start_at=$({ grep -n '^start ' "$D/compile-calls" || true; } | head -n1 | cut -d: -f1)
+        [ -n "$stop_at" ] && [ -n "$start_at" ] && [ "$stop_at" -lt "$start_at" ] || fail "$label: the miner started before the build unit was stopped"
+    fi
+    if [ "$step" = none ]; then
+        [ "$rc" -eq 0 ] || fail "$label: a successful build exited $rc"
+        grep -qFx finished "$D/compile-calls" || fail "$label: a successful build did not finish"
+        [ ! -e "$w/xmrig.new" ] || fail "$label: a successful build did not swap in the new XMRig build"
+    else
+        [ "$rc" -ne 0 ] || fail "$label: a failed build reported success"
+        if grep -qFx finished "$D/compile-calls"; then
+            fail "$label: the build went on past the failed $step"
+        fi
+        [ "$(cat "$w/xmrig/build/xmrig" 2>/dev/null)" = previous ] || fail "$label: the old build is not in place after the failed build"
+    fi
+    if grep -qFx 'trap left armed' "$D/compile-calls"; then fail "$label: the restart trap stayed armed after the build"; fi
+    if grep -qFx 'trap changed' "$D/compile-calls"; then fail "$label: the build did not leave the caller's EXIT trap as it was"; fi
+    if [ "${CALLER_TRAP:-0}" = 1 ]; then
+        [ "$(cat "$D/caller-trap" 2>/dev/null)" = "caller $rc" ] || fail "$label: the caller's EXIT trap did not run with status $rc"
+    fi
+    if [ "$want_start" = yes ]; then
+        grep -qFx "start $SERVICE_NAME.service" "$D/compile-calls" || fail "$label: the miner did not run again"
+        reown_at=$({ grep -nFx reown "$D/compile-calls" || true; } | head -n1 | cut -d: -f1)
+        start_at=$({ grep -n '^start ' "$D/compile-calls" || true; } | head -n1 | cut -d: -f1)
+        [ -n "$reown_at" ] && [ -n "$start_at" ] && [ "$reown_at" -lt "$start_at" ] || fail "$label: the miner started before its config ownership was restored"
+    elif grep -q '^start ' "$D/compile-calls"; then
+        fail "$label: the miner was started when it should have stayed stopped"
+    fi
+    [ "$(cat "$D/miner-state")" = "$want_final" ] || fail "$label: the miner ended $(cat "$D/miner-state"), not $want_final"
+}
+
+upgrade_probe_case() {
+    : >"$D/upgrade-restart"
+    (
+        set +e
+        install_upgrade_stubs
+        systemctl() { return "$UPGRADE_ACTIVE_RC"; }
+        _upgrade_restart() { printf '%s\n' "$1" >"$D/upgrade-restart"; }
+        XMRIG_REBUILD=false XMRIG_VERSION=v0 XMRIG_COMMIT=fixture
+        UPGRADE_ACTIVE_RC="$1" upgrade >/dev/null 2>&1
+    )
+    [ "$(cat "$D/upgrade-restart")" = "$2" ] || fail "$3"
+}
+
+rollback_case() {
+    local d status
+    d=$(mktemp -d "$D/rollback.XXXXXX")
+    mkdir -p "$d/state/spool" "$d/processing" "$d/upgrade-state" "$d/worker"
+    chmod 700 "$d/processing" "$d/upgrade-state"
+    printf '1.0.0' >"$d/VERSION"
+    printf '{"HOME_DIR":"%s","pools":[{"url":"h:3333"}]}\n' "$d" >"$d/config.json"
+    printf '{"version":"v9.9.9"}\n' >"$d/state/spool/upgrade-abc123def4567890.json"
+    printf '%s\n' "$1" >"$D/miner-state"
+    : >"$D/compile-calls"
+    rm -f "$D/upgrade-restart"
+    set +e
+    (
+        set -e
+        trap - EXIT
+        install_compile_stubs
+        FAIL_STEP=make TEMP=50
+        WORKER_ROOT="$d/worker"
+        HOLD_DURING=0
+        [ "$2" != yes ] || HOLD_DURING=1
+        MEMINFO="$D/meminfo16" SHARED_HOST=true SHARED_MEMORY_MAX_MB=3072 XMRIG_REBUILD=true XMRIG_VERSION=v0 XMRIG_COMMIT=fixture DONATION=3 compile_xmrig >/dev/null
+    ) >/dev/null 2>&1
+    set -e
+    (
+        set +e
+        set +u
+        install_upgrade_stubs
+        RIGFORGE_APPLIANCE=0 OS_TYPE=Linux SCRIPT_DIR="$d" CONFIG_JSON="$d/config.json" WORKER_ROOT="$d/worker" SHARED_HOST=true
+        RIGFORGE_CONTROL_STATE="$d/state" RIGFORGE_CONTROL_PROCESSING="$d/processing" RIGFORGE_CONTROL_UPGRADE_STATE="$d/upgrade-state"
+        CONTROL_UPGRADE_MIN_INTERVAL=0 UDO=0
+        systemctl() {
+            case "$1" in
+            is-active) [ "$(cat "$D/miner-state")" = active ] ;;
+            esac
+        }
+        _upgrade_restart() {
+            printf '%s\n' "$1" >"$D/upgrade-restart"
+            [ "$1" != yes ] || printf 'active\n' >"$D/miner-state"
+        }
+        _wait_miner_live() { [ "$(cat "$D/miner-state")" = active ]; }
+        _control_upgrade_do() {
+            UDO=$((UDO + 1))
+            if [ "$UDO" -eq 1 ]; then return 1; fi
+            upgrade >/dev/null 2>&1
+        }
+        git() {
+            case "$*" in
+            *describe*) echo v0.0.1 ;;
+            *rev-parse*) echo deadbeefcafe ;;
+            *) return 0 ;;
+            esac
+        }
+        stat() {
+            case "$*" in
+            *"%u:%g:%a:%h"*) echo 0:0:600:1 ;;
+            *"%u:%g:%a"*) echo 0:0:700 ;;
+            *) /usr/bin/stat "$@" ;;
+            esac
+        }
+        control_upgrade >/dev/null 2>&1
+    )
+    status=$(jq -r .status "$d/state/status.json" 2>/dev/null || true)
+    if [ "$3" = yes ]; then
+        grep -qFx "start $SERVICE_NAME.service" "$D/compile-calls" || fail "$4: the failed build did not start the miner again"
+        [ "$(cat "$D/upgrade-restart")" = yes ] || fail "$4: the rollback did not see the miner running"
+        [ "$status" = rolled_back ] || fail "$4: the rollback ended as '$status', not rolled_back"
+        [ "$(cat "$D/miner-state")" = active ] || fail "$4: the rolled-back miner is not running"
+    else
+        if grep -q '^start ' "$D/compile-calls"; then fail "$4: a miner that stayed stopped was started"; fi
+        [ "$(cat "$D/upgrade-restart")" = no ] || fail "$4: the rollback restarted a miner that stayed stopped"
+        [ "$(cat "$D/miner-state")" = inactive ] || fail "$4: a miner that stayed stopped is running"
+        [ "$status" != rolled_back ] || fail "$4: the rollback reported rolled_back with the miner stopped"
+    fi
+}
+
+compile_restart_case make active no 50 true yes active 'a failed shared-host make left the miner stopped'
+compile_restart_case cmake active no 50 true yes active 'a failed shared-host cmake left the miner stopped'
+compile_restart_case generate active no 50 true yes active 'a failed config stage left the miner stopped'
+compile_restart_case activate active no 50 true yes active 'a failed activation ran past the failed step or left the miner stopped'
+compile_restart_case swap active no 50 true yes active 'a failed swap-in moved the previous build back and started the miner'
+compile_restart_case make active no 95 true yes active 'a hot miner with no thermal hold stayed stopped after a failed build'
+compile_restart_case make active yes 95 true no inactive 'a failed build restarted a miner the thermal protection held'
+compile_restart_case make active during 50 true no inactive 'a thermal hold written during the failed build kept the miner stopped'
+compile_restart_case make inactive no 50 true no inactive 'a failed build started a miner that was stopped before the build'
+compile_restart_case make active no 50 false no active 'a failed dedicated-host build stopped the miner'
+compile_restart_case none active no 50 true no inactive 'a successful shared-host build started the miner by itself'
+CALLER_TRAP=1 compile_restart_case none active no 50 true no inactive 'a successful shared-host build dropped the caller EXIT trap'
+CALLER_TRAP=1 compile_restart_case make active no 50 true yes active 'a failed build ran the caller EXIT trap with the wrong status'
+START_FAILS=1 compile_restart_case make active no 50 true yes inactive 'a restart that fails after a failed build'
+upgrade_probe_case 0 yes 'an upgrade did not see a running miner, so a rollback would leave it stopped'
+upgrade_probe_case 1 no 'an upgrade restarted a miner that was not running'
+rollback_case active no yes 'a remote upgrade that fails in the build did not roll back to a running miner'
+rollback_case active yes no 'a thermal hold taken during the failed build was overridden by the rollback'
+rollback_case inactive no no 'a miner stopped before the upgrade was started by the failed build or its rollback'
 
 printf 'external slice\n' >"$SYSTEMD_DIR/rigforge.slice"
 _shared_host_remove

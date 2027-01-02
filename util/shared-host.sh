@@ -211,13 +211,53 @@ _shared_host_run() {
         "$@"
         return
     fi
-    printf '%s\0' "${TUNE_POWER_CMD:-}" | sudo systemd-run --quiet --wait --pipe --collect --service-type=exec --slice=rigforge.slice \
+    printf '%s\0' "${TUNE_POWER_CMD:-}" | sudo systemd-run --quiet --wait --pipe --collect --service-type=exec --slice=rigforge.slice ${_COMPILE_UNIT:+--unit="$_COMPILE_UNIT-$1"} \
         --property=Nice=19 --property=MemoryAccounting=true --working-directory="$PWD" \
         --setenv="RIGFORGE_OPERATOR=$REAL_USER" --setenv="RIGFORGE_APPLIANCE=$RIGFORGE_APPLIANCE" \
         --setenv="AUTOTUNE_TARGET=${AUTOTUNE_TARGET:-}" ${RIGFORGE_STATE:+--setenv="RIGFORGE_STATE=$RIGFORGE_STATE"} ${RIGFORGE_LIB:+--setenv="RIGFORGE_LIB=$RIGFORGE_LIB"} \
         --setenv="AUTOTUNE_SAMPLES=${AUTOTUNE_SAMPLES:-}" --setenv="AUTOTUNE_INTERVAL=${AUTOTUNE_INTERVAL:-}" \
         --setenv="AUTOTUNE_WARMUP=${AUTOTUNE_WARMUP:-}" --setenv="AUTOTUNE_MARGIN=${AUTOTUNE_MARGIN:-}" --setenv="AUTOTUNE_MODES=${AUTOTUNE_MODES:-}" \
         "$(_lib_dir)/rigforge.sh" shared-host-run "$@"
+}
+
+_compile_arm_restart() {
+    _COMPILE_PREV_EXIT=$(trap -p EXIT)
+    _COMPILE_RESTART_ARMED=1
+    _COMPILE_UNIT="rigforge-build-$$"
+    exec 6>&1 7>&2
+    trap '_compile_restart_on_exit $?' EXIT
+}
+
+_compile_disarm_restart() {
+    [ "${_COMPILE_RESTART_ARMED:-0}" = 1 ] || return 0
+    _COMPILE_RESTART_ARMED=0
+    _COMPILE_UNIT=""
+    exec 6>&- 7>&-
+    trap - EXIT
+    [ -z "${_COMPILE_PREV_EXIT:-}" ] || eval "$_COMPILE_PREV_EXIT"
+}
+
+_compile_restart_on_exit() {
+    local rc="$1" prev="${_COMPILE_PREV_EXIT:-}" cmd=""
+    exec 1>&6 2>&7
+    sudo systemctl stop "$_COMPILE_UNIT-cmake.service" "$_COMPILE_UNIT-make.service" 2>/dev/null || true
+    if [ -f "$WORKER_ROOT/watchdog.thermal-hold" ]; then
+        warn "Shared host: the build failed; the thermal protection holds the miner stopped, so it stays stopped."
+    else
+        _reown_worker || true
+        if sudo systemctl start "$SERVICE_NAME.service"; then
+            warn "Shared host: the build failed - the miner was started again on the previous build."
+        else
+            warn "Shared host: the build failed and starting the miner on the previous build also failed; start it by hand."
+        fi
+    fi
+    if [ -n "$prev" ]; then
+        eval "set -- $prev"
+        cmd="$3"
+        (exit "$rc") && :
+        eval "$cmd" || :
+    fi
+    exit "$rc"
 }
 
 _shared_host_exec() {

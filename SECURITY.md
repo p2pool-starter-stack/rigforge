@@ -100,7 +100,10 @@ RigForge is built to be reproducible and tamper-evident:
   hash before it builds; GitHub Actions are SHA-pinned; CI tool installs (shellcheck, shfmt, gitleaks)
   are version- and checksum-verified. Dependabot keeps the action pins current and flags advisories,
   and a daily workflow watches upstream XMRig releases — a new version arrives as a bot-opened,
-  build-verified PR (never fetched-and-run; a human merges, the normal gates apply). When a
+  build-verified PR, opened with a GitHub App token so the required checks run on it (never
+  fetched-and-run; a human merges, the normal gates apply). The build-verified branch is pushed with the
+  workflow token before the App token is minted. If the App token cannot open the PR, the run fails
+  and the next run retries opening it from the pushed branch without building again. When a
   release's notes mention CVEs or security fixes, the bump PR also carries the `security` label and the
   run opens a tracking issue. Unpinned distro packages (apt, dnf, pacman) take their advisories and
   fixes from the distro's own security updates.

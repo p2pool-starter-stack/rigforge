@@ -153,6 +153,8 @@ if [ "${BASH_SOURCE[0]}" != "${0}" ]; then _RIGFORGE_SOURCED=1; fi
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/impl-handover.sh"
 # shellcheck source=util/shared-host.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/shared-host.sh"
+# shellcheck source=util/log-ring.sh
+source "${RIGFORGE_LIB:-$(_script_dir)}/util/log-ring.sh"
 # shellcheck source=util/randomx.sh
 source "${RIGFORGE_LIB:-$(_script_dir)}/util/randomx.sh"
 # shellcheck source=util/grub-dropin.sh
@@ -431,7 +433,7 @@ parse_config() {
         error "$CONFIG_JSON is not valid JSON."
     fi
     _tor_socks5 >/dev/null
-    _jvals '(.HOME_DIR // "DYNAMIC_HOME"), (.DONATION // 0), (.ACCESS_TOKEN // ""), (.api_allow_from // ""), (.autotune // "disabled"), (.watchdog // "disabled"), (.watchdog_interval_min // 5), (.max_temp_c // ""), (.hugepages_reserve_extra_mb // 0), (.hugepages_pool_ceiling_mb // 0), (.threads // ""), (.add_to_path // false), (.api // "disabled"), (.api_port // 8081), (.api_bind // "0.0.0.0"), (.control // "disabled"), (.control_port // 8082), (.control_bind // "0.0.0.0"), (.control_upgrade // "disabled"), (.miner_user // ""), (.rig_id | if type == "string" and test("\\S") then . else "" end)' "$CONFIG_JSON"
+    _jvals '(.HOME_DIR // "DYNAMIC_HOME"), (.DONATION // 0), (.ACCESS_TOKEN // ""), (.api_allow_from // ""), (.autotune // "disabled"), (.watchdog // "disabled"), (.watchdog_interval_min // 5), (.max_temp_c // ""), (.hugepages_reserve_extra_mb // 0), (.hugepages_pool_ceiling_mb // 0), (.threads // ""), (.add_to_path // false), (.api // "disabled"), (.api_port // 8081), (.api_bind // "0.0.0.0"), (.control // "disabled"), (.control_port // 8082), (.control_bind // "0.0.0.0"), (.control_upgrade // "disabled"), (.miner_user // ""), (.rig_id | if type == "string" and test("\\S") then . else "" end), (.logs // "disabled"), (.log_ring_mb // 2)' "$CONFIG_JSON"
     _CV=("${_JV[@]}")
 
     RAW_HOME=${_CV[0]}
@@ -668,20 +670,15 @@ parse_config() {
         _randomx_auto_pick_log
     fi
     export RX_MODE
+    _parse_log_ring_config
     RIG_ID=${_CV[20]}
 
     _shared_host_parse
     _warn_unknown_config_keys
 }
 
-# Typo lint (#138): a key parse_config doesn't read is silently ignored — worst case a security key
-# ("ACESS_TOKEN") that the operator believes is protecting them. Warn (never error: an unknown key
-# is at worst a no-op, and erroring would brick fleet applies on any future rename), name each
-# unknown key with a case-insensitive did-you-mean, and point at the reference. Keys starting with
-# `_` are the comment convention (config.reference.json's own _docs); RIG_NAME is reserved for the
-# #1 image seed. Warn NAMES only, never values — a fat-fingered token must not land in a log.
 _warn_unknown_config_keys() {
-    local known="pools ACCESS_TOKEN ACCESS_TOKENS ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id"
+    local known="pools ACCESS_TOKEN ACCESS_TOKENS ACCESS_TOKENS_UPDATE ACCESS_TOKENS_RESTART DONATION autotune add_to_path HOME_DIR api api_port api_bind api_allow_from miner_user RIG_NAME watchdog watchdog_interval_min max_temp_c control control_port control_bind control_upgrade tor_socks5 hugepages_reserve_extra_mb hugepages_pool_ceiling_mb threads shared_host xmrig rig_id logs log_ring_mb"
     local known_pool="url user pass keepalive tls enabled tls-fingerprint socks5 rig-id nicehash algo coin sni daemon daemon-poll-interval daemon-job-timeout daemon-zmq-port"
     local k lk m hit hint unknown_seen=0 kl
     kl=$(printf '%s' "$known" | tr '[:upper:]' '[:lower:]')
@@ -763,9 +760,10 @@ _activate_xmrig_build() {
         [ -z "$archived" ] || mv "$archived" xmrig
         error "Could not swap in the new XMRig build."
     }
+    _compile_disarm_restart
     rm -f xmrig.swap
     local keep="${KEEP_ARCHIVES:-3}" archives
-    # shellcheck disable=SC2012  # archive names are controlled (xmrig-YYYYmmdd_HHMMSS); ls -t orders by recency
+    # shellcheck disable=SC2012
     archives="$(ls -dt xmrig-* 2>/dev/null || true)"
     if [ -n "$archives" ]; then
         printf '%s\n' "$archives" | tail -n +"$((keep + 1))" | while IFS= read -r old; do
@@ -943,6 +941,7 @@ compile_xmrig() {
         if [ "${SHARED_HOST:-false}" = true ] && systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
             log "Shared host: stopping the miner so the build gets the whole memory ceiling."
             sudo systemctl stop "$SERVICE_NAME.service" || error "Could not stop the miner before the shared-host build."
+            _compile_arm_restart
         fi
         mkdir -p xmrig.new/build && cd xmrig.new/build
         _shared_host_run cmake .. -DWITH_HWLOC=ON >>"$BUILD_LOG" 2>&1
@@ -956,8 +955,6 @@ compile_xmrig() {
     (cd "$WORKER_ROOT/xmrig.new/build" && generate_xmrig_config stage)
     _activate_xmrig_build
 }
-
-# --- Setup: XMRig config generation (CPU / NUMA / MSR layout) ---
 
 _config_render_fail() {
     rm -f "$1"
@@ -1898,7 +1895,7 @@ _persist_appliance_mode() {
     fi
 }
 main() {
-    local _arg _api_rc=0 _control_rc=0 config_before="" config_after="" XMRIG_CONFIG_CHANGED=false no_guard=""
+    local _arg _log_ring_rc=0 _api_rc=0 _control_rc=0 config_before="" config_after="" XMRIG_CONFIG_CHANGED=false no_guard=""
     for _arg in "$@"; do
         case "$_arg" in
         --dry-run)
@@ -1944,6 +1941,7 @@ main() {
     install_autotune
     CURRENT_STEP="configuring the watchdog"
     install_watchdog
+    install_log_ring || _log_ring_rc=1
     CURRENT_STEP="configuring the sister API"
     install_api || _api_rc=1
     CURRENT_STEP="configuring the control path"
@@ -1957,16 +1955,13 @@ main() {
     _reown_worker
     CURRENT_STEP="finishing up"
     finish_deployment
+    [ "$_log_ring_rc" -eq 0 ] || _log_ring_failed setup
     [ "$_control_rc" -eq 0 ] || _control_failed setup
     [ "$_api_rc" -eq 0 ] || _sister_api_failed setup || true
-    [ "$_api_rc:$_control_rc" = 0:0 ]
+    [ "$_log_ring_rc:$_api_rc:$_control_rc" = 0:0:0 ]
 }
 
-# --- Lifecycle: upgrade & uninstall ---
-
-# Wait until the worker API reports a live (non-zero) hashrate, up to ~90s — used after a restart so a
-# freshly-started miner (still allocating the RandomX dataset) is warm before we measure it. True once live.
-_wait_miner_live() { # [tries]
+_wait_miner_live() {
     local i hr tries="${1:-30}"
     for i in $(seq 1 "$tries"); do
         hr=$(_read_api_hashrate)
@@ -2019,7 +2014,7 @@ _upgrade_restart() { # <was-active: yes|no>
 }
 
 upgrade() {
-    local arg _api_rc=0 _control_rc=0 no_guard=""
+    local arg _log_ring_rc=0 _api_rc=0 _control_rc=0 no_guard=""
     for arg in "$@"; do
         case "$arg" in
         --check)
@@ -2048,6 +2043,7 @@ upgrade() {
     install_service
     install_autotune
     install_watchdog
+    install_log_ring || _log_ring_rc=1
     install_api || _api_rc=1
     install_control || _control_rc=1
     install_api_firewall
@@ -2057,21 +2053,17 @@ upgrade() {
         log "XMRig $XMRIG_VERSION (commit ${XMRIG_COMMIT:0:12}) was already built — regenerated the config and reinstalled the units."
     fi
     _reown_worker
-    { _pkg_restart_gate "$_api_rc" "$_control_rc" && _upgrade_restart "$was_active"; } || return 1
+    { _pkg_restart_gate "$_api_rc" "$_control_rc" "$_log_ring_rc" && _upgrade_restart "$was_active"; } || return 1
     [ "$OS_TYPE" != Linux ] || [ "${SHARED_HOST:-false}" = true ] || _shared_host_remove
     _post_upgrade_retune
     _reown_worker
+    [ "$_log_ring_rc" -eq 0 ] || _log_ring_failed upgrade
     [ "$_control_rc" -eq 0 ] || _control_failed upgrade
     [ "$_api_rc" -eq 0 ] || _sister_api_failed upgrade || true
-    [ "$_api_rc:$_control_rc" = 0:0 ] && _pkg_upgrade_clear
+    [ "$_log_ring_rc:$_api_rc:$_control_rc" = 0:0:0 ] && _pkg_upgrade_clear
 }
 
-# Map a HOME_DIR value to its worker root, validating it first. HOME_DIR becomes a filesystem path we
-# mkdir / cd / write / `sudo rm -rf` under, so it must be the sentinel DYNAMIC_HOME (or empty/null) or a
-# clean absolute path — no spaces, shell metacharacters, or `..` traversal. Echoes the worker root, or
-# returns 1 (invalid) so every consumer fails closed rather than acting on a typo- or attacker-controlled
-# path. Shared by parse_config and the privileged uninstall/backup/restore/doctor consumers.
-_worker_root_for_home() { # <raw HOME_DIR> -> echoes "<root>", or returns 1 if invalid
+_worker_root_for_home() {
     local raw="$1" trimmed
     if [ "$raw" = "DYNAMIC_HOME" ] || [ -z "$raw" ] || [ "$raw" = "null" ]; then
         echo "$(_state_dir)/data/worker"
@@ -2140,14 +2132,13 @@ uninstall() {
     local _mu
     _mu=$(jq -r '.miner_user // empty' "$CONFIG_JSON" 2>/dev/null || true)
     if [ -n "$_mu" ] && id -u "$_mu" >/dev/null 2>&1; then
-        # Exact-removal discipline: we only delete what we provably created, and we can't prove
-        # that for a user. An inert nologin user is safer than a wrong userdel.
         log "Left system user '$_mu' in place — remove it yourself with: sudo userdel $_mu"
     fi
-    if [ -f "$SYSTEMD_DIR/rigforge-api.socket" ] || [ -f "$SYSTEMD_DIR/rigforge-api.service" ]; then
-        _disable_units rigforge-api.socket rigforge-api.service rigforge-api-refresh.timer
+    if [ -f "$SYSTEMD_DIR/rigforge-api.socket" ] || [ -f "$SYSTEMD_DIR/rigforge-api.service" ] || [ -f "$SYSTEMD_DIR/rigforge-log-ring.service" ]; then
+        _disable_units rigforge-api.socket rigforge-api.service rigforge-api-refresh.timer rigforge-log-ring.service
         sudo rm -f "$SYSTEMD_DIR/rigforge-api.socket" "$SYSTEMD_DIR/rigforge-api@.service" \
-            "$SYSTEMD_DIR/rigforge-api.service" "$SYSTEMD_DIR/rigforge-api-refresh.service" "$SYSTEMD_DIR/rigforge-api-refresh.timer"
+            "$SYSTEMD_DIR/rigforge-api.service" "$SYSTEMD_DIR/rigforge-api-refresh.service" "$SYSTEMD_DIR/rigforge-api-refresh.timer" \
+            "$SYSTEMD_DIR/rigforge-log-ring.service"
     fi
     if [ -f "$SYSTEMD_DIR/rigforge-control.service" ] || [ -f "$SYSTEMD_DIR/rigforge-control-apply.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-upgrade.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-restart.path" ] || [ -f "$SYSTEMD_DIR/rigforge-control-update.path" ]; then
         _disable_units rigforge-control.service rigforge-control-apply.path rigforge-control-upgrade.path rigforge-control-restart.path rigforge-control-update.path
@@ -3954,7 +3945,7 @@ _apply_plan() {
     else
         echo " 2. restart the miner manually ('$0 restart') — no service on $OS_TYPE"
     fi
-    echo " 3. reconcile the autotune timer + watchdog + sister API + control path + firewall to config (autotune: $AUTOTUNE_MODE, api: $API_MODE, control: $CONTROL_MODE)"
+    echo " 3. reconcile the autotune timer + watchdog + log ring + sister API + control path + firewall to config (autotune: $AUTOTUNE_MODE, logs: $LOGS_MODE, api: $API_MODE, control: $CONTROL_MODE)"
     echo "Dry run — nothing was changed. Run 'sudo $0 apply' to apply."
 }
 
@@ -3975,11 +3966,12 @@ apply() {
         install_api_firewall early >/dev/null || true
     fi
     _apply_runtime preserve-run-state || return 1
-    local _wd_rc=0 _api_rc=0 _control_rc=0
+    local _wd_rc=0 _log_ring_rc=0 _api_rc=0 _control_rc=0
     [ "$OS_TYPE" != Linux ] || [ "${SHARED_HOST:-false}" = true ] || _shared_host_remove
     if [ "$OS_TYPE" = Linux ]; then
         install_autotune >/dev/null 2>&1 || true
         install_watchdog >/dev/null 2>&1 || _wd_rc=1
+        install_log_ring || _log_ring_rc=1
         install_api || _api_rc=1
         install_control >/dev/null || _control_rc=1
         install_api_firewall || true
@@ -3991,6 +3983,10 @@ apply() {
         RIGFORGE_APPLY_FAIL_REASON="could not re-render the watchdog units"
         warn "The miner watchdog units could NOT be re-rendered ($SYSTEMD_DIR/rigforge-watchdog.{service,timer}) — the watchdog is still on its PREVIOUS schedule, whatever config.json now says. Check free disk space and sudo rights, then re-run 'sudo $0 apply'."
     fi
+    [ "$_log_ring_rc" -eq 0 ] || {
+        RIGFORGE_APPLY_FAIL_REASON="could not reconcile the log ring"
+        _log_ring_failed apply
+    }
     if [ "$_api_rc" -ne 0 ]; then
         RIGFORGE_APPLY_FAIL_REASON="could not start the sister API"
         warn "The configured sister API could NOT be reconciled; check journalctl -u rigforge-api.service, then re-run 'sudo $0 apply'."
@@ -4000,7 +3996,7 @@ apply() {
         _control_failed apply
     fi
     [ "${RIGFORGE_RESTART_FAILED:-0}" -eq 0 ] || : "${RIGFORGE_APPLY_FAIL_REASON:=could not restart the miner}"
-    [ "$_wd_rc:$_api_rc:$_control_rc" = 0:0:0 ] && [ "${RIGFORGE_RESTART_FAILED:-0}" -eq 0 ]
+    [ "$_wd_rc:$_log_ring_rc:$_api_rc:$_control_rc" = 0:0:0:0 ] && [ "${RIGFORGE_RESTART_FAILED:-0}" -eq 0 ]
 }
 
 _apply_pool_check() {
@@ -5115,6 +5111,7 @@ doctor() {
         ;;
     esac
 
+    _log_ring_doctor || issues=$((issues + 1))
     _pkg_upgrade_doctor || issues=$((issues + 1))
     _has_perl || { _ck_warn "$_PERL_NEEDED" perl && issues=$((issues + 1)); }
     local svc_up=n
