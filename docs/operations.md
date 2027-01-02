@@ -662,7 +662,7 @@ sudo ./rigforge.sh backup           # -> ./backups/rigforge-backup-YYYYMMDD-HHMM
 ```
 
 The archive is owner-only (`chmod 600`) and includes `config.json`, the tuning files, and a small
-manifest (RigForge version + source host). When run with `sudo`, the finished archive is handed to the invoking user, so it can be carried to another machine without `sudo`; its mode stays 600. If that hand-over fails, the backup is still written, a warning names the file, and it stays root-owned. Back up after first-run setup and again after each `tune`.
+manifest (RigForge version + source host). When run with `sudo`, the finished archive is handed to the invoking user, so it can be carried to another machine without `sudo`; its mode stays 600. The archive holds the access token and the pool password, so only someone who may read those should be allowed to run `backup` through `sudo`. If that hand-over fails, the backup is still written, a warning names the file, and it stays root-owned. The `backups` folder is created by `sudo` with your umask, never looser than 022: with a stricter umask (027 or 077, for example) it is root-only, and `sudo` is still needed to reach the archive inside it. Back up after first-run setup and again after each `tune`.
 
 `restore` puts it back. Point it at an archive:
 

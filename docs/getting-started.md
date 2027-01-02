@@ -223,7 +223,7 @@ On Linux, clone with `sudo` into a folder that only root can change, such as `/o
 services that run this code as root, so from v1.20.0 on it refuses a clone in your home folder and names
 the first path that fails ([Privileges](operations.md#privileges)). The clone belongs to root, so use `sudo` for `git`,
 `backup`, `restore` and `support-bundle`. `setup` gives `config.json` to you, so you can edit it without
-`sudo`, and `backup` and `support-bundle` hand their finished archives to you too, so you can read them without `sudo` (a refused hand-over prints a warning and leaves the archive root-owned). On macOS, clone into your home folder and leave out `sudo` before `git`.
+`sudo`, and `backup` and `support-bundle` hand their finished archives to you too, so you can read them without `sudo` (a refused hand-over prints a warning and leaves the archive root-owned; a `backup` made under a umask stricter than 022 sits in a `backups` folder that only root can enter, so `sudo` is still needed). On macOS, clone into your home folder and leave out `sudo` before `git`.
 
 Do not clone into `/tmp` or `/var/tmp`. The miner's unit sets `PrivateTmp=true`, which
 hides both from the service, so with the default `HOME_DIR` (the worker lives
